@@ -20,12 +20,14 @@ const RUSH_PREVIEW_IFRAME_ID = 'rush-preview-iframe';
 // Debug RUM 函数：将错误事件上报到 Agent API
 const __debugRum = function(event: Record<string, unknown>, context: Record<string, unknown>) {
   // 只在 Rush 预览 iframe 中执行
-  if (typeof window !== 'undefined' && window.name !== RUSH_PREVIEW_IFRAME_ID || event.type !== 'error') {
+  if ((typeof window !== 'undefined' && window.name !== RUSH_PREVIEW_IFRAME_ID) || event.type !== 'error') {
     return;
   }
 
   try {
-    fetch('https://jotl97ayswo1-preview.rush.zhenguanyu.com//agent/api/rum/events', {
+    const endpoint = `${window.location.origin}/agent/api/rum/events`;
+
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -33,12 +35,13 @@ const __debugRum = function(event: Record<string, unknown>, context: Record<stri
         event: event,
         context: context,
         timestamp: Date.now()
-      })
-    }).catch(function(err) {
-      console.warn('[RUM Debug] Failed to report error:', err);
+      }),
+      keepalive: true
+    }).catch(function() {
+      // RUM debug 上报失败不应影响业务流程，也不应在页面上制造“运行成功但报错”的噪音。
     });
-  } catch (err) {
-    console.warn('[RUM Debug] Failed to report error:', err);
+  } catch {
+    // 忽略 debug 上报异常，真实业务错误仍会由 Octopus RUM 正常处理。
   }
 };
 
