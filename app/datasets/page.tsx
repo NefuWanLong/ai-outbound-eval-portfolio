@@ -162,7 +162,8 @@ export default function DatasetsPage() {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [cases, setCases] = useState<CaseItem[]>([]);
   const [selectedId, setSelectedId] = useState('');
-  const [search, setSearch] = useState('');
+  const [datasetSearch, setDatasetSearch] = useState('');
+  const [caseSearch, setCaseSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [labelFilter, setLabelFilter] = useState('');
   const [message, setMessage] = useState('');
@@ -198,7 +199,7 @@ export default function DatasetsPage() {
   async function loadCases(datasetId = selectedId) {
     if (!datasetId) return;
     const params = new URLSearchParams();
-    if (search) params.set('search', search);
+    if (caseSearch) params.set('search', caseSearch);
     if (statusFilter) params.set('status', statusFilter);
     if (labelFilter) params.set('label', labelFilter);
     const res = await fetch(`/api/datasets/${datasetId}/cases?${params.toString()}`);
@@ -281,13 +282,12 @@ export default function DatasetsPage() {
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
-    loadCases().catch((err) => setMessage(err.message));
   }
 
   const selected = datasets.find((item) => item.id === selectedId);
   const filteredDatasets = useMemo(() => datasets.filter((item) => (
-    `${item.name} ${item.description || ''} ${(item.tags || []).join(' ')}`.toLowerCase().includes(search.toLowerCase())
-  )), [datasets, search]);
+    `${item.name} ${item.description || ''} ${(item.tags || []).join(' ')}`.toLowerCase().includes(datasetSearch.toLowerCase())
+  )), [datasets, datasetSearch]);
 
   const statCards = [
     { label: '总 case', value: selected?.totalCases || 0, Icon: Tags, tone: 'slate' },
@@ -329,7 +329,7 @@ export default function DatasetsPage() {
             <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <form onSubmit={handleSearchSubmit} className="mb-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
                 <Search className="h-4 w-4" />
-                <input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Dataset / Case" />
+                <input value={datasetSearch} onChange={(e) => setDatasetSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Dataset" />
               </form>
 
               <div className="space-y-3">
@@ -423,6 +423,10 @@ export default function DatasetsPage() {
                     <p className="mt-1 text-sm text-slate-500">缺少 JSON 或有效答案时，case 会保留在列表里但不可测试。</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    <div className="flex min-w-[220px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500">
+                      <Search className="h-4 w-4" />
+                      <input value={caseSearch} onChange={(e) => setCaseSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} className="w-full bg-transparent outline-none" placeholder="搜索 case_id / 正确答案" />
+                    </div>
                     <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
                       <option value="">全部状态</option>
                       {Object.entries(statusMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}
