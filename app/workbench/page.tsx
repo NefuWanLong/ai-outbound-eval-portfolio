@@ -16,7 +16,10 @@ type ModelOption = { id: string; name: string; vendor: string; note: string };
 
 const MODEL_CATALOG: Record<Provider, ModelOption[]> = {
   codex: [
-    { id: 'openai-gpt-5.5', name: 'GPT 5.5', vendor: 'OpenAI', note: '默认，综合能力最强' },
+    { id: 'openai-gpt-5.6-luna', name: 'GPT 5.6 Luna', vendor: 'OpenAI', note: '最新 5.6 系列' },
+    { id: 'openai-gpt-5.6-sol', name: 'GPT 5.6 Sol', vendor: 'OpenAI', note: '最新 5.6 系列' },
+    { id: 'openai-gpt-5.6-terra', name: 'GPT 5.6 Terra', vendor: 'OpenAI', note: '最新 5.6 系列' },
+    { id: 'openai-gpt-5.5', name: 'GPT 5.5', vendor: 'OpenAI', note: '稳定默认' },
     { id: 'openai-gpt-5.4', name: 'GPT 5.4', vendor: 'OpenAI', note: '稳定主力模型' },
     { id: 'openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'OpenAI', note: '更快、更省成本' },
     { id: 'openai-gpt-5.3-codex-spark', name: 'Codex Spark', vendor: 'OpenAI', note: '代码/Agent 场景' },

@@ -17,7 +17,7 @@ export interface EvaluateResponse {
 }
 
 const DEFAULT_MODELS: Record<Provider, string> = {
-  codex: 'openai-gpt-5.5',
+  codex: 'openai-gpt-5.6-luna',
   claude: 'anthropic-claude-opus-5',
 };
 
