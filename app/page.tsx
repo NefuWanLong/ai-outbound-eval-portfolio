@@ -1,3 +1,3 @@
-import StylePreviewPage from './style-preview/page';
+import WorkbenchPage from './workbench/page';
 
-export default StylePreviewPage;
+export default WorkbenchPage;

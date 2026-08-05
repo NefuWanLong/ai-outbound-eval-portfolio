@@ -31,10 +31,18 @@
 - 逐项确认 Prompt 调试/评测平台 MVP 需求
 - 已确认 Dataset、JSON case、CSV 标签、Provider、运行方式、版本和对比逻辑
 
-### Phase 7: 风格预览页 - in_progress
+### Phase 7: 风格预览页 - complete
 - 创建 `/style-preview` 临时页面
 - 使用假数据展示三种视觉方向：专业后台风、AI 工具风、极简工程风
-- 完成后运行日志检查、build 验证与服务健康检查
+- 用户因预览环境仍不可见，最终直接选择方案 2：AI 工具风
+
+### Phase 8: AI 工具风正式页面骨架 - complete
+- 将正式页面视觉方向设为 AI 工具风
+- 创建 `/workbench` 工作台页面
+- 创建 `/prompts` Prompt 管理页面
+- 创建 `/datasets` Dataset 管理页面
+- 将首页 `/` 指向 `/workbench`
+- 已完成日志检查、build 和服务健康验证
 
 
 ### Phase 4: 集成权限控制 - complete

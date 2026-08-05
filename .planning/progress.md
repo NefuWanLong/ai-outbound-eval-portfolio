@@ -18,4 +18,7 @@
 - 用户要求先做风格预览页以便选择整体视觉风格，开始实现 `/style-preview`。
 - 已创建 `app/style-preview/page.tsx`，包含 3 个静态视觉预览：专业后台风、AI 工具风、极简工程风。
 - `pnpm run build` 已通过，`/style-preview` 出现在构建路由中；仅有已知 SWC GLIBC 与 middleware deprecated warning。
-- 已验证开发服务仍在 `http://localhost:8000` 运行；未登录访问 `/style-preview` 返回 307 跳转到统一登录，符合当前登录认证预期。
+- 已按方案 2：AI 工具风创建正式页面骨架：`/workbench`、`/prompts`、`/datasets`。
+- 首页 `/` 已恢复指向正式工作台内容（不再作为临时风格预览入口）；`/style-preview` 仍保留为公开预览页。
+- `pnpm run build` 已通过，新增路由均出现在构建输出中：`/workbench`、`/prompts`、`/datasets`。
+- 开发服务健康检查：`curl -I http://localhost:8000` 返回 307 登录重定向，符合已接入登录/权限后的预期；`/style-preview` 与 `/api/rush-bridge` 返回 200。
