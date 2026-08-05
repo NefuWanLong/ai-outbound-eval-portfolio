@@ -27,17 +27,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (existing) {
       await query(
         `update jotl97ayswo1_cases set csv_label = $3, csv_description = $4, csv_ground_truth = $5, csv_source_trace_url = $6, csv_case_category_raw = $7, status = $8, testable = $9, updated_at = now() where id = $1`,
-        [existing.id, id, finalState.csvLabel, row.description || null, row.ground_truth || null, row.source_trace_url || null, row.case_category || null, finalState.status, finalState.testable]
+        [existing.id, id, finalState.csvLabel, row.ground_truth || null, row.description || null, row.source_trace_url || null, row.case_category || null, finalState.status, finalState.testable]
       );
     } else {
       await query(
         `insert into jotl97ayswo1_cases (dataset_id, case_id, csv_label, csv_description, csv_ground_truth, csv_source_trace_url, csv_case_category_raw, status, testable)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [id, caseId, finalState.csvLabel, row.description || null, row.ground_truth || null, row.source_trace_url || null, row.case_category || null, finalState.status, finalState.testable]
+        [id, caseId, finalState.csvLabel, row.ground_truth || null, row.description || null, row.source_trace_url || null, row.case_category || null, finalState.status, finalState.testable]
       );
     }
     report.success += 1;
-    report.items.push({ caseId, status: finalState.status, label: finalState.csvLabel });
+    report.items.push({ caseId, status: finalState.status, label: finalState.csvLabel, answer: row.description || null });
   }
 
   await query(
