@@ -1,7 +1,7 @@
 # Prompt 调试平台集成计划
 
 ## Goal
-为当前项目集成登录认证（web-builder:unified-login-add）与权限控制（web-builder:permission-add）能力，并为后续逐步确认 prompt 调试平台细节保留规划记录。
+为当前项目集成登录认证（web-builder:unified-login-add）与权限控制（web-builder:permission-add）能力，并逐步完成 Prompt 评测/回归测试平台的核心能力。当前重点是新增运行结果查看能力，展示运行模型、Prompt 版本、Dataset、准确率与 case 级明细。
 
 ## Phases
 
@@ -11,56 +11,60 @@
 - 创建 task_plan.md、findings.md、progress.md
 
 ### Phase 2: 创建 Next.js 全栈项目骨架 - complete
-- 因当前目录无 package.json，先使用 `nextjs-fullstack` 模板创建项目
+- 使用 `nextjs-fullstack` 模板创建项目
 - 安装依赖并启动开发服务器
-- 因环境 GLIBC 不支持 Next.js 16 native SWC + Turbopack，将 dev 脚本改为 `next dev -p 8000 --webpack`
+- 因环境 GLIBC 不支持 Next.js native SWC/Turbopack，将 dev/build 脚本改为 webpack 模式
 
-### Phase 3: 集成登录认证 - complete
+### Phase 3: 登录认证与权限控制 - complete
 - 调用 `web-builder:unified-login-add` workflow
-- 登录认证已注入 `/workspace/jotl97ayswo1/app/layout.tsx`
-
-### Phase 4: 集成权限控制 - complete
-- 调用权限启用 API
+- 调用权限启用 API 启用 `web-builder:permission-add`
 - 权限模块已注入并通过 build 验证
 
-### Phase 5: Rush Bridge 注入 - complete
+### Phase 4: Rush Bridge 注入 - complete
 - 按 inject-rush-bridge skill 注入 Next.js bridge
 - 验证 `/api/rush-bridge` 返回 200
 
-### Phase 6: 产品需求确认 - in_progress
-- 逐项确认 Prompt 调试/评测平台 MVP 需求
-- 已确认 Dataset、JSON case、CSV 标签、Provider、运行方式、版本和对比逻辑
+### Phase 5: 产品需求确认 - complete
+- 已确认平台定位为 Prompt 评测 / 回归测试平台
+- Prompt 与 Dataset 独立
+- Dataset 由 JSON case + CSV 答案组成
+- CSV 中 `description` 为正确答案，`case_category` 为 goodcase/badcase 标签
+- 模型输出 goodcase/badcase 后与 CSV 标签对比
+- 支持 Claude / Codex、模型自定义、并发重试、版本与 Provider 对比
 
-### Phase 7: 风格预览页 - complete
-- 创建 `/style-preview` 临时页面
-- 使用假数据展示三种视觉方向：专业后台风、AI 工具风、极简工程风
-- 用户因预览环境仍不可见，最终直接选择方案 2：AI 工具风
+### Phase 6: Model 平台接入 - complete
+- 按 `model-integration` skill 接入 Model 平台 OpenAI 兼容调用
+- 新增 `lib/model-gateway.ts` 与评测 API
+- 服务端环境变量保存 Model Key，前端不暴露 key
 
-### Phase 10: 功能接入与持久化 - in_progress
+### Phase 7: 持久化与基础 CRUD - complete
 - 创建 PromptEval 数据库 migration 与 full-schema
 - 实现 Prompt / Dataset / Case / Run API
-- 将 `/workbench`、`/prompts`、`/datasets` 从静态假数据改为真实可点击功能
-- 运行 build、日志和服务健康检查
+- 将 `/workbench`、`/prompts`、`/datasets` 接入真实 API
 
+### Phase 8: 运行结果展示与模型信息 - in_progress
+- 新增运行历史入口与 `/runs` 页面
+- 新增运行详情展示，包含 provider、model、Prompt、Prompt Version、Dataset、运行范围、并发、重试、准确率与耗时
+- 展示 case 级明细：case_id、正确答案、expected label、predicted label、raw output、matched、latency、error
+- 在 `/workbench` 增加最近运行与查看结果入口
+- 完成 build、日志和服务验证
 
-### Phase 4: 集成权限控制 - complete
-- 调用权限 toggle API 启用 `web-builder:permission-add`
-- 已创建权限角色并添加 Next.js 权限相关文件
-
-### Phase 5: 验证服务与日志 - complete
-- 确认开发服务运行状态
-- 检查 dev-server.log 编译日志
-- 检查 rum-events.log 运行时日志（如存在）
-- 执行 `pnpm run build` 生产构建验证
+## Recommended Result View
+- 主入口：`/runs` 运行历史列表
+- 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转
+- 头部摘要：provider、model、prompt version、dataset、总数、可测试数、命中数、失败数、准确率、并发、重试、开始/结束时间
+- 明细表：按 case 展示输入 case_id、CSV 正确答案、模型输出、解析标签、是否命中、耗时、错误信息
+- 工作台补充：在 `/workbench` 增加最近运行记录和“查看结果”入口，方便跑完后直接回看
 
 ## Decisions
 - 用户明确要求集成登录认证与权限控制，按系统规范必须使用对应 workflow/API，不手动实现。
-- prompt 调试平台本身后续可能产生需长期留存的数据（prompt、运行记录、评测结果等），后续细化需求时需要优先确认是否创建/使用 Next.js + Supabase 数据库。
-- 项目目录原本为空且无 package.json，选择 `nextjs-fullstack` 模板作为后续 prompt 调试平台基础，便于后续接入 API、数据库、权限与登录。
+- 当前平台数据需要长期保存，使用 Next.js 全栈 + Supabase 数据库是正确方向。
+- 运行结果必须可追溯到 prompt 版本、dataset、provider 和 model。
+- 结果展示优先采用“运行历史列表 + 详情页”的结构，避免把所有信息堆在工作台导致操作混乱。
 
 ## Errors Encountered
 | Error | Attempt | Resolution |
 |-------|---------|------------|
-| 项目内 `.claude/skills/planning-with-files/SKILL.md` 不存在 | 读取 `/workspace/jotl97ayswo1/.claude/...` | 改读全局 `/app/apps/agent/.claude/skills/planning-with-files/SKILL.md` |
+| 项目内 `.claude/skills/planning-with-files/SKILL.md` 不存在 | 读取项目内 skill | 使用现有 `.planning` 文件继续执行规划流程 |
 | 登录 workflow 首次失败：Dev server process exited unexpectedly | 在空项目中直接调用 workflow | 先 scaffold `nextjs-fullstack` 模板并安装依赖 |
-| Next.js dev 启动失败：Turbopack native bindings 不可用 / GLIBC_2.29 缺失 | 使用默认 `next dev -p 8000` | 修改 package.json dev 脚本为 `next dev -p 8000 --webpack` |
+| Next.js dev 启动失败：Turbopack native bindings 不可用 / GLIBC_2.29 缺失 | 使用默认 Next dev/build | 修改 package.json dev/build 脚本为 webpack 模式 |
