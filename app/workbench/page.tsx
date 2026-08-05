@@ -7,7 +7,7 @@ type Provider = 'claude' | 'codex';
 type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
-type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null };
+type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; correctAnswer?: string | null };
 type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
@@ -126,30 +126,29 @@ function getCaseStatusMeta(status: string) {
 }
 
 export default function WorkbenchPage() {
-  const initialPrefs = typeof window === 'undefined' ? {} : readWorkbenchPrefs();
-  const initialProvider = initialPrefs.provider && MODEL_CATALOG[initialPrefs.provider] ? initialPrefs.provider : 'codex';
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [cases, setCases] = useState<CaseItem[]>([]);
-  const [selectedPromptId, setSelectedPromptId] = useState(initialPrefs.promptId || '');
-  const [selectedDatasetId, setSelectedDatasetId] = useState(initialPrefs.datasetId || '');
+  const [selectedPromptId, setSelectedPromptId] = useState('');
+  const [selectedDatasetId, setSelectedDatasetId] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
-  const [provider, setProvider] = useState<Provider>(initialProvider);
+  const [provider, setProvider] = useState<Provider>('codex');
   const [modelByProvider, setModelByProvider] = useState<Record<Provider, string>>({
-    codex: MODEL_OPTIONS.codex.includes(initialPrefs.modelByProvider?.codex || '') ? initialPrefs.modelByProvider?.codex || MODEL_OPTIONS.codex[0] : MODEL_OPTIONS.codex[0],
-    claude: MODEL_OPTIONS.claude.includes(initialPrefs.modelByProvider?.claude || '') ? initialPrefs.modelByProvider?.claude || MODEL_OPTIONS.claude[0] : MODEL_OPTIONS.claude[0],
+    codex: MODEL_OPTIONS.codex[0],
+    claude: MODEL_OPTIONS.claude[0],
   });
   const model = modelByProvider[provider] || MODEL_OPTIONS[provider][0];
-  const [systemPrompt, setSystemPrompt] = useState(initialPrefs.systemPrompt || defaultSystemPrompt);
-  const [search, setSearch] = useState(initialPrefs.search || '');
-  const [statusFilter, setStatusFilter] = useState(initialPrefs.statusFilter || '');
-  const [labelFilter, setLabelFilter] = useState(initialPrefs.labelFilter || '');
-  const [concurrency, setConcurrency] = useState(initialPrefs.concurrency || 3);
-  const [retryCount, setRetryCount] = useState(initialPrefs.retryCount ?? 1);
+  const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [labelFilter, setLabelFilter] = useState('');
+  const [concurrency, setConcurrency] = useState(3);
+  const [retryCount, setRetryCount] = useState(1);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState('');
   const [currentRun, setCurrentRun] = useState<Run | null>(null);
   const [runItems, setRunItems] = useState<RunItem[]>([]);
+  const [prefsReady, setPrefsReady] = useState(false);
 
   async function loadBase() {
     setMessage('');
@@ -164,14 +163,16 @@ export default function WorkbenchPage() {
       setPrompts(promptList);
       setDatasets(datasetList);
 
-      const promptId = promptList.some((item) => item.id === selectedPromptId) ? selectedPromptId : promptList[0]?.id || '';
-      const datasetId = datasetList.some((item) => item.id === selectedDatasetId) ? selectedDatasetId : datasetList[0]?.id || '';
+      const savedPrefs = readWorkbenchPrefs();
+      const candidatePromptId = savedPrefs.promptId || selectedPromptId;
+      const candidateDatasetId = savedPrefs.datasetId || selectedDatasetId;
+      const promptId = promptList.some((item) => item.id === candidatePromptId) ? candidatePromptId : promptList[0]?.id || '';
+      const datasetId = datasetList.some((item) => item.id === candidateDatasetId) ? candidateDatasetId : datasetList[0]?.id || '';
       setSelectedPromptId(promptId);
       setSelectedDatasetId(datasetId);
 
       const selected = promptList.find((item) => item.id === promptId);
-      const savedPrefs = readWorkbenchPrefs();
-      const canKeepSavedSystemPrompt = Boolean(savedPrefs.systemPrompt && selectedPromptId && selectedPromptId === promptId);
+      const canKeepSavedSystemPrompt = Boolean(savedPrefs.systemPrompt && savedPrefs.promptId && savedPrefs.promptId === promptId);
       if (selected && !canKeepSavedSystemPrompt) {
         setSystemPrompt(selected.latestVersionSystemPrompt || selected.draftSystemPrompt || defaultSystemPrompt);
       }
@@ -215,6 +216,7 @@ export default function WorkbenchPage() {
     if (prefs.concurrency) setConcurrency(prefs.concurrency);
     if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
     if (prefs.systemPrompt) setSystemPrompt(prefs.systemPrompt);
+    setPrefsReady(true);
   }, []);
 
   useEffect(() => {
@@ -222,6 +224,7 @@ export default function WorkbenchPage() {
   }, []);
 
   useEffect(() => {
+    if (!prefsReady) return;
     saveWorkbenchPrefs({
       promptId: selectedPromptId,
       datasetId: selectedDatasetId,
@@ -234,7 +237,7 @@ export default function WorkbenchPage() {
       retryCount,
       systemPrompt,
     });
-  }, [selectedPromptId, selectedDatasetId, provider, modelByProvider, search, statusFilter, labelFilter, concurrency, retryCount, systemPrompt]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, provider, modelByProvider, search, statusFilter, labelFilter, concurrency, retryCount, systemPrompt]);
 
   useEffect(() => {
     loadCases().catch((error) => setMessage(error.message));
@@ -528,13 +531,29 @@ export default function WorkbenchPage() {
                 </div>
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="mb-4 flex items-center gap-2"><GitCompareArrows className="h-5 w-5 text-blue-600" /><h2 className="font-bold">失败明细</h2></div>
-                  <div className="space-y-2">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2"><GitCompareArrows className="h-5 w-5 text-blue-600" /><h2 className="font-bold">失败明细</h2></div>
+                    {currentRun && <a href={`/runs/${currentRun.id}`} className="text-xs font-bold text-blue-600 hover:text-blue-700">查看完整结果</a>}
+                  </div>
+                  <div className="space-y-3">
                     {runItems.filter((item) => item.matched !== true).slice(0, 6).map((item) => (
-                      <div key={item.id} className="rounded-xl bg-slate-50 p-3 text-xs">
-                        <div className="flex justify-between"><b>{item.caseId}</b><span>{item.status}</span></div>
-                        <div className="mt-1 text-slate-500">expected: {item.expectedLabel || '-'} / predicted: {item.predictedLabel || '-'}</div>
-                        {item.errorMessage && <div className="mt-1 text-rose-600">{item.errorMessage}</div>}
+                      <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <b className="text-sm text-slate-900">{item.caseId}</b>
+                          <span className="rounded-full bg-white px-2 py-1 font-bold text-slate-500">{item.status}</span>
+                        </div>
+                        <div className="mt-3 grid gap-3 md:grid-cols-2">
+                          <div className="rounded-lg border border-slate-200 bg-white p-3">
+                            <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">模型原始输出</div>
+                            <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-slate-700">{item.rawModelOutput || item.errorMessage || '-'}</pre>
+                          </div>
+                          <div className="rounded-lg border border-emerald-100 bg-emerald-50 p-3">
+                            <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-emerald-700">正确答案</div>
+                            <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-slate-800">{item.correctAnswer || item.expectedLabel || '-'}</pre>
+                          </div>
+                        </div>
+                        {item.predictedLabel && <div className="mt-2 text-slate-500">解析标签：{item.predictedLabel} / 期望标签：{item.expectedLabel || '-'}</div>}
+                        {item.errorMessage && item.rawModelOutput && <div className="mt-1 text-rose-600">{item.errorMessage}</div>}
                       </div>
                     ))}
                     {runItems.length === 0 && <p className="text-sm text-slate-500">暂无运行明细。</p>}
