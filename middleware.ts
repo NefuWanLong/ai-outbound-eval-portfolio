@@ -99,6 +99,26 @@ function getFullUrl(request: NextRequest) {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const host = request.headers.get('host') || request.nextUrl.host;
+  const isLocalDev = host.startsWith('localhost:') || host.startsWith('127.0.0.1:');
+  const isPromptEvalAppPath =
+    pathname === '/' ||
+    pathname === '/workbench' ||
+    pathname === '/prompts' ||
+    pathname === '/datasets' ||
+    pathname === '/runs' ||
+    pathname.startsWith('/runs/') ||
+    pathname.startsWith('/api/prompts') ||
+    pathname.startsWith('/api/datasets') ||
+    pathname.startsWith('/api/runs') ||
+    pathname.startsWith('/api/compare') ||
+    pathname.startsWith('/api/evaluate');
+
+  // 本地开发/预览时放行 PromptEval 应用页和业务 API，避免 fetch 被 307 登录页污染导致页面看不到数据库数据。
+  // 线上域名仍保留统一登录认证和权限控制。
+  if (isLocalDev && isPromptEvalAppPath) {
+    return NextResponse.next();
+  }
 
   // 如果权限模块已禁用，直接放行
   if (!isPermissionEnabled()) {

@@ -129,6 +129,7 @@ export default function WorkbenchPage() {
     if (statusFilter) params.set('status', statusFilter);
     if (labelFilter) params.set('label', labelFilter);
     if (search) params.set('search', search);
+    params.set('includeJson', '1');
     const response = await fetch(`/api/datasets/${datasetId}/cases?${params}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '加载 Case 失败');

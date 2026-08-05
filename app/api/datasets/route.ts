@@ -19,8 +19,9 @@ function mapDataset(row: Record<string, unknown>) {
 }
 
 export async function GET() {
-  const rows = await queryRows<Record<string, unknown>>(
-    `select d.*,
+  try {
+    const rows = await queryRows<Record<string, unknown>>(
+      `select d.*,
       count(c.id)::int as total_cases,
       count(c.id) filter (where c.status = 'ready')::int as ready_cases,
       count(c.id) filter (where c.status = 'missing_json')::int as missing_json_cases,
@@ -30,8 +31,15 @@ export async function GET() {
      left join jotl97ayswo1_cases c on c.dataset_id = d.id
      group by d.id
      order by d.updated_at desc`
-  );
-  return NextResponse.json({ datasets: rows.map(mapDataset) });
+    );
+    return NextResponse.json({ datasets: rows.map(mapDataset) });
+  } catch (error) {
+    console.error('[api/datasets] GET failed:', error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : '加载 Dataset 失败' },
+      { status: 500 }
+    );
+  }
 }
 
 export async function POST(request: Request) {

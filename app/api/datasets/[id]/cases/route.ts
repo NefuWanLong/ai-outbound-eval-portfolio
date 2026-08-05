@@ -2,12 +2,12 @@ import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { computeCaseState, extractCaseIdFromJson } from '@/lib/case-utils';
 
-function mapCase(row: Record<string, unknown>) {
+function mapCase(row: Record<string, unknown>, includeJson = false) {
   return {
     id: row.id,
     datasetId: row.dataset_id,
     caseId: row.case_id,
-    caseJson: row.case_json,
+    caseJson: includeJson ? row.case_json : Boolean(row.case_json),
     caseJsonFileName: row.case_json_file_name,
     csvLabel: row.csv_label,
     csvDescription: row.csv_description,
@@ -28,6 +28,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const status = searchParams.get('status');
   const label = searchParams.get('label');
   const search = searchParams.get('search');
+  const includeJson = searchParams.get('includeJson') === '1';
 
   const conditions = ['dataset_id = $1'];
   const values: unknown[] = [id];
@@ -48,7 +49,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     `select * from jotl97ayswo1_cases where ${conditions.join(' and ')} order by case_id asc, version_no desc`,
     values
   );
-  return NextResponse.json({ cases: rows.map(mapCase) });
+  return NextResponse.json({ cases: rows.map((row) => mapCase(row, includeJson)) });
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
