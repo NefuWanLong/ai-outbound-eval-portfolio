@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, Database, GitCompareArrows, Play, RefreshCcw, Search, TerminalSquare } from 'lucide-react';
+import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search } from 'lucide-react';
+import { AppSidebar } from '@/components/AppSidebar';
 
 type Provider = 'claude' | 'codex';
 type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
@@ -83,23 +84,7 @@ function saveWorkbenchPrefs(prefs: WorkbenchPrefs) {
 }
 
 function Sidebar() {
-  return (
-    <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block">
-      <div className="mb-8 flex items-center gap-3 px-2">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-sm font-black text-white">PE</div>
-        <div>
-          <div className="text-sm font-bold text-white">PromptEval</div>
-          <div className="text-xs text-slate-500">Regression Console</div>
-        </div>
-      </div>
-      <nav className="space-y-1">
-        <a href="/workbench" className="flex items-center gap-3 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white"><Activity className="h-4 w-4" />评测工作台</a>
-        <a href="/prompts" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><TerminalSquare className="h-4 w-4" />Prompt 管理</a>
-        <a href="/datasets" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><Database className="h-4 w-4" />Dataset 管理</a>
-        <a href="/runs" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><BarChart3 className="h-4 w-4" />运行结果</a>
-      </nav>
-    </aside>
-  );
+  return <AppSidebar />;
 }
 
 function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?: 'slate' | 'green' | 'red' | 'amber' | 'blue' }) {
