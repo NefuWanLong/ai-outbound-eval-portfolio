@@ -24,6 +24,8 @@
  * 详见 SKILL：apps/agent/.claude/skills/inject-rush-bridge/SKILL.md
  */
 
+import Script from 'next/script';
+
 interface RushBridgeScriptProps {
   /**
    * Bridge 资源 URL。默认 `/api/rush-bridge`，由 Route Handler 响应。
@@ -40,12 +42,11 @@ export function RushBridgeScript({
   if (process.env.NODE_ENV === 'production') return null;
 
   return (
-    <script
+    <Script
       id={SCRIPT_ID}
       src={src}
       data-source="next-component"
-      async={false}
-      defer={false}
+      strategy="beforeInteractive"
     />
   );
 }
