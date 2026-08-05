@@ -48,6 +48,40 @@ const MODEL_OPTIONS: Record<Provider, string[]> = {
   claude: MODEL_CATALOG.claude.map((item) => item.id),
 };
 
+const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v1';
+
+type WorkbenchPrefs = {
+  promptId?: string;
+  datasetId?: string;
+  provider?: Provider;
+  modelByProvider?: Record<Provider, string>;
+  search?: string;
+  statusFilter?: string;
+  labelFilter?: string;
+  concurrency?: number;
+  retryCount?: number;
+  systemPrompt?: string;
+};
+
+function readWorkbenchPrefs(): WorkbenchPrefs {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(WORKBENCH_PREFS_KEY);
+    return raw ? (JSON.parse(raw) as WorkbenchPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveWorkbenchPrefs(prefs: WorkbenchPrefs) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(WORKBENCH_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function Sidebar() {
   return (
     <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block">
@@ -92,20 +126,26 @@ function getCaseStatusMeta(status: string) {
 }
 
 export default function WorkbenchPage() {
+  const initialPrefs = typeof window === 'undefined' ? {} : readWorkbenchPrefs();
+  const initialProvider = initialPrefs.provider && MODEL_CATALOG[initialPrefs.provider] ? initialPrefs.provider : 'codex';
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [cases, setCases] = useState<CaseItem[]>([]);
-  const [selectedPromptId, setSelectedPromptId] = useState('');
-  const [selectedDatasetId, setSelectedDatasetId] = useState('');
+  const [selectedPromptId, setSelectedPromptId] = useState(initialPrefs.promptId || '');
+  const [selectedDatasetId, setSelectedDatasetId] = useState(initialPrefs.datasetId || '');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
-  const [provider, setProvider] = useState<Provider>('codex');
-  const [model, setModel] = useState('openai-gpt-5.5');
-  const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [labelFilter, setLabelFilter] = useState('');
-  const [concurrency, setConcurrency] = useState(3);
-  const [retryCount, setRetryCount] = useState(1);
+  const [provider, setProvider] = useState<Provider>(initialProvider);
+  const [modelByProvider, setModelByProvider] = useState<Record<Provider, string>>({
+    codex: MODEL_OPTIONS.codex.includes(initialPrefs.modelByProvider?.codex || '') ? initialPrefs.modelByProvider?.codex || MODEL_OPTIONS.codex[0] : MODEL_OPTIONS.codex[0],
+    claude: MODEL_OPTIONS.claude.includes(initialPrefs.modelByProvider?.claude || '') ? initialPrefs.modelByProvider?.claude || MODEL_OPTIONS.claude[0] : MODEL_OPTIONS.claude[0],
+  });
+  const model = modelByProvider[provider] || MODEL_OPTIONS[provider][0];
+  const [systemPrompt, setSystemPrompt] = useState(initialPrefs.systemPrompt || defaultSystemPrompt);
+  const [search, setSearch] = useState(initialPrefs.search || '');
+  const [statusFilter, setStatusFilter] = useState(initialPrefs.statusFilter || '');
+  const [labelFilter, setLabelFilter] = useState(initialPrefs.labelFilter || '');
+  const [concurrency, setConcurrency] = useState(initialPrefs.concurrency || 3);
+  const [retryCount, setRetryCount] = useState(initialPrefs.retryCount ?? 1);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState('');
   const [currentRun, setCurrentRun] = useState<Run | null>(null);
@@ -150,8 +190,39 @@ export default function WorkbenchPage() {
   }
 
   useEffect(() => {
-    loadBase();
+    const prefs = readWorkbenchPrefs();
+    if (prefs.promptId) setSelectedPromptId(prefs.promptId);
+    if (prefs.datasetId) setSelectedDatasetId(prefs.datasetId);
+    if (prefs.provider && MODEL_CATALOG[prefs.provider]) setProvider(prefs.provider);
+    const savedModels = prefs.modelByProvider;
+    if (savedModels) {
+      setModelByProvider((current) => ({
+        codex: MODEL_OPTIONS.codex.includes(savedModels.codex || '') ? savedModels.codex! : current.codex,
+        claude: MODEL_OPTIONS.claude.includes(savedModels.claude || '') ? savedModels.claude! : current.claude,
+      }));
+    }
+    if (prefs.search !== undefined) setSearch(prefs.search);
+    if (prefs.statusFilter !== undefined) setStatusFilter(prefs.statusFilter);
+    if (prefs.labelFilter !== undefined) setLabelFilter(prefs.labelFilter);
+    if (prefs.concurrency) setConcurrency(prefs.concurrency);
+    if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
+    if (prefs.systemPrompt) setSystemPrompt(prefs.systemPrompt);
   }, []);
+
+  useEffect(() => {
+    saveWorkbenchPrefs({
+      promptId: selectedPromptId,
+      datasetId: selectedDatasetId,
+      provider,
+      modelByProvider,
+      search,
+      statusFilter,
+      labelFilter,
+      concurrency,
+      retryCount,
+      systemPrompt,
+    });
+  }, [selectedPromptId, selectedDatasetId, provider, modelByProvider, search, statusFilter, labelFilter, concurrency, retryCount, systemPrompt]);
 
   useEffect(() => {
     loadCases().catch((error) => setMessage(error.message));
@@ -301,7 +372,6 @@ export default function WorkbenchPage() {
                           type="button"
                           onClick={() => {
                             setProvider(item);
-                            setModel(MODEL_OPTIONS[item][0]);
                           }}
                           className={`rounded-lg px-3 py-2 text-sm font-bold transition ${provider === item ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
                         >
@@ -314,7 +384,7 @@ export default function WorkbenchPage() {
                       Model
                       <select
                         value={model}
-                        onChange={(e) => setModel(e.target.value)}
+                        onChange={(e) => setModelByProvider((current) => ({ ...current, [provider]: e.target.value }))}
                         className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                       >
                         {MODEL_CATALOG[provider].map((item) => (
