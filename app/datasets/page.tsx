@@ -1,21 +1,151 @@
 'use client';
 
-import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ClipboardPaste, Database, FileJson, FolderUp, Link2, Plus, Search, Table2, Tags, TerminalSquare, Trash2, Upload, XCircle } from 'lucide-react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardPaste,
+  Database,
+  FileJson,
+  FolderUp,
+  Link2,
+  Plus,
+  RefreshCw,
+  Search,
+  Table2,
+  Tags,
+  TerminalSquare,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react';
 
-type Dataset = { id: string; name: string; description: string | null; tags: string[]; totalCases?: number; readyCases?: number; missingJsonCases?: number; missingLabelCases?: number; invalidCases?: number };
-type CaseItem = { id: string; datasetId: string; caseId: string; caseJson: unknown; csvLabel: string | null; csvDescription: string | null; csvGroundTruth: string | null; csvSourceTraceUrl: string | null; status: string; testable: boolean; versionNo: number };
-type ImportReport = { total?: number; success?: number; errors?: Array<{ file?: string; caseId?: string; error: string }>; skipped?: string[]; versioned?: string[]; overwritten?: string[]; missingJson?: number; missingLabel?: number; invalidLabel?: number } | null;
+type Dataset = {
+  id: string;
+  name: string;
+  description: string | null;
+  tags: string[];
+  totalCases?: number;
+  readyCases?: number;
+  missingJsonCases?: number;
+  missingLabelCases?: number;
+  invalidCases?: number;
+};
 
-const statusLabels: Record<string, string> = { ready: '可测试', missing_label: '缺答案', missing_json: '缺 JSON', invalid_json: 'JSON 无效', invalid_label: '标签无效', duplicate_pending: '重复待处理' };
+type CaseItem = {
+  id: string;
+  datasetId: string;
+  caseId: string;
+  caseJson: unknown;
+  csvLabel: string | null;
+  csvDescription: string | null;
+  csvGroundTruth: string | null;
+  csvSourceTraceUrl: string | null;
+  status: string;
+  testable: boolean;
+  versionNo: number;
+};
+
+type ImportReport = {
+  total?: number;
+  success?: number;
+  errors?: Array<{ file?: string; caseId?: string; error: string }>;
+  skipped?: string[];
+  versioned?: string[];
+  overwritten?: string[];
+  missingJson?: number;
+  missingLabel?: number;
+  invalidLabel?: number;
+} | null;
+
+const statusMeta: Record<string, { label: string; dot: string; badge: string; row: string }> = {
+  ready: {
+    label: '可测试',
+    dot: 'bg-emerald-500',
+    badge: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+    row: 'bg-emerald-50/30',
+  },
+  missing_label: {
+    label: '缺答案',
+    dot: 'bg-amber-500',
+    badge: 'border-amber-200 bg-amber-50 text-amber-700',
+    row: 'bg-amber-50/30',
+  },
+  missing_json: {
+    label: '缺 JSON',
+    dot: 'bg-sky-500',
+    badge: 'border-sky-200 bg-sky-50 text-sky-700',
+    row: 'bg-sky-50/30',
+  },
+  invalid_json: {
+    label: 'JSON 异常',
+    dot: 'bg-rose-500',
+    badge: 'border-rose-200 bg-rose-50 text-rose-700',
+    row: 'bg-rose-50/30',
+  },
+  invalid_label: {
+    label: '标签异常',
+    dot: 'bg-rose-500',
+    badge: 'border-rose-200 bg-rose-50 text-rose-700',
+    row: 'bg-rose-50/30',
+  },
+  duplicate_pending: {
+    label: '重复待处理',
+    dot: 'bg-violet-500',
+    badge: 'border-violet-200 bg-violet-50 text-violet-700',
+    row: 'bg-violet-50/30',
+  },
+};
 
 function Sidebar() {
-  return <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block"><div className="mb-8 flex items-center gap-3 px-2"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-sm font-black text-white">PE</div><div><div className="text-sm font-bold text-white">PromptEval</div><div className="text-xs text-slate-500">Regression Console</div></div></div><nav className="space-y-1"><a href="/workbench" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><TerminalSquare className="h-4 w-4" />评测工作台</a><a href="/prompts" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><Tags className="h-4 w-4" />Prompt 管理</a><a href="/datasets" className="flex items-center gap-3 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/40"><Database className="h-4 w-4" />Dataset 管理</a></nav></aside>;
+  return (
+    <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block">
+      <div className="mb-8 flex items-center gap-3 px-2">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-sm font-black text-white">PE</div>
+        <div>
+          <div className="text-sm font-bold text-white">PromptEval</div>
+          <div className="text-xs text-slate-500">Regression Console</div>
+        </div>
+      </div>
+      <nav className="space-y-1">
+        <a href="/workbench" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white">
+          <TerminalSquare className="h-4 w-4" />评测工作台
+        </a>
+        <a href="/prompts" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white">
+          <Tags className="h-4 w-4" />Prompt 管理
+        </a>
+        <a href="/datasets" className="flex items-center gap-3 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/40">
+          <Database className="h-4 w-4" />Dataset 管理
+        </a>
+      </nav>
+    </aside>
+  );
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, string> = { ready: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200', missing_label: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200', missing_json: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200', invalid_json: 'bg-slate-100 text-slate-700 ring-1 ring-slate-200', invalid_label: 'bg-orange-50 text-orange-700 ring-1 ring-orange-200' };
-  return <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${map[status] ?? 'bg-slate-100 text-slate-600'}`}>{statusLabels[status] || status}</span>;
+  const meta = statusMeta[status] ?? {
+    label: status,
+    dot: 'bg-slate-400',
+    badge: 'border-slate-200 bg-slate-50 text-slate-600',
+  };
+
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-semibold ${meta.badge}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+      {meta.label}
+    </span>
+  );
+}
+
+function LabelBadge({ label }: { label: string | null }) {
+  if (!label) return <span className="text-slate-400">-</span>;
+  const normalized = label.toLowerCase();
+  const cls = normalized === 'goodcase'
+    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+    : normalized === 'badcase'
+      ? 'border-rose-200 bg-rose-50 text-rose-700'
+      : 'border-slate-200 bg-slate-50 text-slate-600';
+  return <span className={`inline-flex rounded-md border px-2 py-1 font-mono text-xs font-bold ${cls}`}>{label}</span>;
 }
 
 function formatReport(report: ImportReport) {
@@ -88,7 +218,7 @@ export default function DatasetsPage() {
     const res = await fetch('/api/datasets', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, description: newDatasetDescription.trim(), tags: newDatasetTags })
+      body: JSON.stringify({ name, description: newDatasetDescription.trim(), tags: newDatasetTags }),
     });
     const data = await res.json();
     setCreatingDataset(false);
@@ -105,7 +235,9 @@ export default function DatasetsPage() {
     if (!selectedId || !window.confirm('确认删除这个 Dataset、Case 和相关运行记录？')) return;
     const res = await fetch(`/api/datasets/${selectedId}`, { method: 'DELETE' });
     setMessage(res.ok ? 'Dataset 已删除' : '删除失败');
-    setSelectedId(''); setCases([]); await loadDatasets('');
+    setSelectedId('');
+    setCases([]);
+    await loadDatasets('');
   }
 
   async function uploadJson(files: FileList | null) {
@@ -137,19 +269,280 @@ export default function DatasetsPage() {
     if (!selectedId) return;
     let parsed: unknown;
     try { parsed = JSON.parse(manualJson); } catch { setMessage('手动 JSON 解析失败'); return; }
-    const res = await fetch(`/api/datasets/${selectedId}/cases`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ caseJson: parsed, duplicateStrategy }) });
+    const res = await fetch(`/api/datasets/${selectedId}/cases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ caseJson: parsed, duplicateStrategy }),
+    });
     const data = await res.json();
     setMessage(res.ok ? '手动 JSON 已保存' : data.error || '保存失败');
     if (res.ok) { setManualOpen(false); setManualJson(''); await loadDatasets(selectedId); }
   }
 
-  function handleSearchSubmit(e: React.FormEvent) { e.preventDefault(); loadCases().catch((err) => setMessage(err.message)); }
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    loadCases().catch((err) => setMessage(err.message));
+  }
 
   const selected = datasets.find((item) => item.id === selectedId);
-  const filteredDatasets = datasets.filter((item) => `${item.name} ${item.description || ''} ${(item.tags || []).join(' ')}`.toLowerCase().includes(search.toLowerCase()));
-  const statCards = [
-    ['总 case', selected?.totalCases || 0, Tags], ['可测试', selected?.readyCases || 0, CheckCircle2], ['缺少正确答案', selected?.missingLabelCases || 0, AlertTriangle], ['缺少 JSON', selected?.missingJsonCases || 0, XCircle],
-  ] as const;
+  const filteredDatasets = useMemo(() => datasets.filter((item) => (
+    `${item.name} ${item.description || ''} ${(item.tags || []).join(' ')}`.toLowerCase().includes(search.toLowerCase())
+  )), [datasets, search]);
 
-  return <main className="flex min-h-screen bg-slate-100 text-slate-950"><Sidebar /><section className="min-w-0 flex-1"><header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8"><div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between"><div><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><Database className="h-4 w-4" />Dataset Center</div><h1 className="text-2xl font-bold tracking-tight">Dataset 管理</h1><p className="mt-1 text-sm text-slate-500">导入 JSON case 与 CSV 正确答案，生成可测试 Case List。</p></div><div className="flex flex-wrap gap-2"><a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">返回工作台</a><button onClick={() => setCreateOpen(true)} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm"><Plus className="h-4 w-4" />新建 Dataset</button></div></div></header><div className="px-5 py-5 md:px-8">{message && <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold">{message}</div>}<section className="grid gap-5 xl:grid-cols-[360px_1fr]"><aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><form onSubmit={handleSearchSubmit} className="mb-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500"><Search className="h-4 w-4" /><input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Dataset / Case" /></form><div className="space-y-3">{filteredDatasets.map((dataset) => <button key={dataset.id} onClick={() => setSelectedId(dataset.id)} className={`w-full rounded-xl border p-4 text-left transition ${dataset.id === selectedId ? 'border-blue-300 bg-blue-50' : 'border-slate-200 bg-white hover:border-blue-200'}`}><div className="flex items-start justify-between gap-3"><div><h2 className="font-bold">{dataset.name}</h2><p className="mt-1 text-xs leading-5 text-slate-500">{dataset.description || '暂无描述'}</p></div>{dataset.id === selectedId ? <CheckCircle2 className="h-5 w-5 text-emerald-500" /> : <Database className="h-5 w-5 text-slate-300" />}</div><div className="mt-3 grid grid-cols-4 gap-2 text-center text-xs"><div className="rounded-lg bg-white p-2"><b>{dataset.totalCases || 0}</b><br />总数</div><div className="rounded-lg bg-white p-2"><b>{dataset.readyCases || 0}</b><br />可测</div><div className="rounded-lg bg-white p-2"><b>{dataset.missingJsonCases || 0}</b><br />缺 JSON</div><div className="rounded-lg bg-white p-2"><b>{dataset.missingLabelCases || 0}</b><br />缺标签</div></div></button>)}</div>{datasets.length === 0 && <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">暂无 Dataset，请先新建。</div>}</aside><section className="space-y-5"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between"><div><h2 className="text-xl font-bold">{selected?.name || '请选择或新建 Dataset'}</h2><p className="mt-1 text-sm text-slate-500">重复 case_id 处理策略：覆盖 / 跳过 / 另存版本。</p></div><div className="flex flex-wrap gap-2"><select value={duplicateStrategy} onChange={(e) => setDuplicateStrategy(e.target.value as 'overwrite' | 'skip' | 'version')} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold"><option value="overwrite">重复时覆盖</option><option value="skip">重复时跳过</option><option value="version">重复时新版本</option></select><button onClick={deleteDataset} disabled={!selectedId} className="rounded-xl border border-rose-200 px-3 py-2 text-rose-700 disabled:opacity-40"><Trash2 className="h-4 w-4" /></button></div></div><div className="grid gap-4 md:grid-cols-4"><button disabled={!selectedId} onClick={() => jsonInputRef.current?.click()} className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 disabled:opacity-40"><FileJson className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 JSON</div><p className="mt-1 text-xs leading-5 text-slate-500">一个 JSON 文件 = 一个 case</p></button><button disabled={!selectedId} onClick={() => folderInputRef.current?.click()} className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 disabled:opacity-40"><FolderUp className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 JSON 文件夹</div><p className="mt-1 text-xs leading-5 text-slate-500">批量扫描文件夹内 .json</p></button><button disabled={!selectedId} onClick={() => csvInputRef.current?.click()} className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 disabled:opacity-40"><Table2 className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 CSV 答案</div><p className="mt-1 text-xs leading-5 text-slate-500">description=正确答案，case_category=标签</p></button><button disabled={!selectedId} onClick={() => setManualOpen(true)} className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 disabled:opacity-40"><ClipboardPaste className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">手动粘贴 JSON</div><p className="mt-1 text-xs leading-5 text-slate-500">快速添加单个 case</p></button></div><input ref={jsonInputRef} type="file" accept=".json,application/json" multiple className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadJson(e.target.files)} /><input ref={folderInputRef} type="file" accept=".json,application/json" multiple className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadJson(e.target.files)} /><input ref={csvInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadCsv(e.target.files)} />{report && <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm"><div className="font-bold">最近导入报告：{formatReport(report)}</div>{report.errors?.length ? <ul className="mt-2 list-disc space-y-1 pl-5 text-rose-700">{report.errors.slice(0, 5).map((err, index) => <li key={index}>{err.file || err.caseId || 'unknown'}：{err.error}</li>)}</ul> : null}</div>}</div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between"><div><h2 className="text-xl font-bold">{selected?.name || 'Dataset 概览'}</h2><p className="mt-1 text-sm text-slate-500">Case List 同时记录 JSON、CSV 正确答案和标签；缺少 JSON 或有效标签时不可测试。</p></div><div className="flex gap-2"><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold"><option value="">全部状态</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select><button onClick={() => loadCases().catch((e) => setMessage(e.message))} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40"><Upload className="h-4 w-4" />刷新</button></div></div><div className="grid gap-4 md:grid-cols-4">{statCards.map(([label, value, Icon]) => <div key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><Icon className="mb-2 h-4 w-4 text-blue-600" /><div className="text-xs text-slate-500">{label}</div><div className="mt-1 text-2xl font-bold">{value}</div></div>)}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-5 flex items-center justify-between"><div><h2 className="text-base font-bold">Case List</h2><p className="text-sm text-slate-500">CSV 字段：case_id, description, ground_truth, source_trace_url, case_category；其中 description 是正确答案，case_category 是 goodcase/badcase 标签。</p></div><FileJson className="h-5 w-5 text-blue-600" /></div><div className="overflow-x-auto rounded-xl border border-slate-200 bg-white"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">case_id</th><th className="px-4 py-3">JSON</th><th className="px-4 py-3">标签</th><th className="px-4 py-3">正确答案</th><th className="px-4 py-3">状态</th><th className="px-4 py-3">说明</th></tr></thead><tbody>{cases.map((item) => <tr key={item.id} className="border-t border-slate-200"><td className="px-4 py-4 font-mono font-semibold">{item.caseId}<span className="ml-2 text-xs text-slate-400">v{item.versionNo}</span></td><td className="px-4 py-4">{item.caseJson ? '有' : '缺失'}</td><td className="px-4 py-4 font-semibold">{item.csvLabel || '-'}</td><td className="px-4 py-4 text-slate-700">{item.csvDescription || '-'}</td><td className="px-4 py-4"><StatusBadge status={item.status} /></td><td className="px-4 py-4 text-slate-500"><div className="flex items-center gap-2"><span>{item.csvGroundTruth || '-'}</span>{item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer"><Link2 className="h-3.5 w-3.5 text-slate-400" /></a>}</div></td></tr>)}</tbody></table>{cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 Case，请导入 JSON 或 CSV。</div>}</div></div></section></section></div>{createOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"><div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10"><div className="border-b border-slate-200 bg-slate-50 px-6 py-5"><div className="flex items-start justify-between gap-4"><div><div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-blue-100"><Database className="h-3.5 w-3.5" />New Dataset</div><h2 className="text-xl font-bold tracking-tight text-slate-950">新建 Dataset</h2><p className="mt-1 text-sm text-slate-500">用于管理一组 JSON cases 和 CSV 正确答案，后续评测 Run 会绑定到 Dataset。</p></div><button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-500 hover:text-slate-900">关闭</button></div></div><form onSubmit={createDataset} className="space-y-5 p-6"><label className="block"><span className="text-sm font-bold text-slate-700">Dataset 名称 <b className="text-rose-500">*</b></span><input autoFocus value={newDatasetName} onChange={(e) => setNewDatasetName(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="例如：数学课 badcase 回归集 2026-08" /></label><label className="block"><span className="text-sm font-bold text-slate-700">描述</span><textarea value={newDatasetDescription} onChange={(e) => setNewDatasetDescription(e.target.value)} className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="说明这个数据集的来源、用途、覆盖范围..." /></label><label className="block"><span className="text-sm font-bold text-slate-700">标签</span><input value={newDatasetTags} onChange={(e) => setNewDatasetTags(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="用逗号分隔，例如：数学课,badcase,回归测试" /></label><div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800"><b>CSV 解析规则：</b>description 列作为正确答案，case_category 列作为 goodcase / badcase 标签。</div><div className="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">取消</button><button type="submit" disabled={creatingDataset} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50">{creatingDataset ? '创建中...' : '创建 Dataset'}</button></div></form></div></div>}{manualOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"><div className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl"><h2 className="text-lg font-bold">手动粘贴 JSON Case</h2><p className="mt-1 text-sm text-slate-500">JSON 中需要包含 case_id 或 caseId 字段。</p><textarea value={manualJson} onChange={(e) => setManualJson(e.target.value)} className="mt-4 h-96 w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-sm text-slate-100" placeholder='{"case_id":"case_001", ...}' /><div className="mt-4 flex justify-end gap-2"><button onClick={() => setManualOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold">取消</button><button onClick={pasteManualJson} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white">保存 JSON</button></div></div></div>}</section></main>;
+  const statCards = [
+    { label: '总 case', value: selected?.totalCases || 0, Icon: Tags, tone: 'slate' },
+    { label: '可测试', value: selected?.readyCases || 0, Icon: CheckCircle2, tone: 'emerald' },
+    { label: '缺答案', value: selected?.missingLabelCases || 0, Icon: AlertTriangle, tone: 'amber' },
+    { label: '缺 JSON', value: selected?.missingJsonCases || 0, Icon: XCircle, tone: 'sky' },
+  ];
+
+  return (
+    <main className="flex min-h-screen bg-slate-100 text-slate-950">
+      <Sidebar />
+      <section className="min-w-0 flex-1">
+        <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700">
+                <Database className="h-4 w-4" />Dataset Center
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight">Dataset 管理</h1>
+              <p className="mt-1 text-sm text-slate-500">管理 JSON case 与 CSV 正确答案，生成可测试 Case List。</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">返回工作台</a>
+              <button onClick={() => setCreateOpen(true)} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
+                <Plus className="h-4 w-4" />新建 Dataset
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="px-5 py-5 md:px-8">
+          {message && (
+            <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800">
+              {message}
+            </div>
+          )}
+
+          <section className="grid gap-5 xl:grid-cols-[360px_1fr]">
+            <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <form onSubmit={handleSearchSubmit} className="mb-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
+                <Search className="h-4 w-4" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Dataset / Case" />
+              </form>
+
+              <div className="space-y-3">
+                {filteredDatasets.map((dataset) => {
+                  const isSelected = dataset.id === selectedId;
+                  return (
+                    <button
+                      key={dataset.id}
+                      onClick={() => setSelectedId(dataset.id)}
+                      className={`w-full rounded-2xl border p-4 text-left transition ${isSelected ? 'border-blue-300 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50'}`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h2 className="truncate font-bold text-slate-950">{dataset.name}</h2>
+                          <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">{dataset.description || '暂无描述'}</p>
+                        </div>
+                        {isSelected ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" /> : <Database className="h-5 w-5 shrink-0 text-slate-300" />}
+                      </div>
+                      {dataset.tags?.length ? (
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {dataset.tags.slice(0, 3).map((tag) => <span key={tag} className="rounded-md bg-white px-2 py-1 text-[11px] font-semibold text-slate-500 ring-1 ring-slate-200">{tag}</span>)}
+                        </div>
+                      ) : null}
+                      <div className="mt-3 grid grid-cols-4 overflow-hidden rounded-xl border border-slate-200 bg-white text-center text-xs">
+                        <div className="border-r border-slate-200 p-2"><b className="block text-slate-950">{dataset.totalCases || 0}</b><span className="text-slate-500">总数</span></div>
+                        <div className="border-r border-slate-200 p-2"><b className="block text-emerald-700">{dataset.readyCases || 0}</b><span className="text-slate-500">可测</span></div>
+                        <div className="border-r border-slate-200 p-2"><b className="block text-sky-700">{dataset.missingJsonCases || 0}</b><span className="text-slate-500">缺 JSON</span></div>
+                        <div className="p-2"><b className="block text-amber-700">{dataset.missingLabelCases || 0}</b><span className="text-slate-500">缺答案</span></div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              {datasets.length === 0 && <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">暂无 Dataset，请先新建。</div>}
+            </aside>
+
+            <section className="space-y-5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <h2 className="text-xl font-bold">{selected?.name || '请选择或新建 Dataset'}</h2>
+                    <p className="mt-1 text-sm text-slate-500">CSV 规则：description 是正确答案，case_category 是 goodcase / badcase 标签。</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select value={duplicateStrategy} onChange={(e) => setDuplicateStrategy(e.target.value as 'overwrite' | 'skip' | 'version')} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                      <option value="overwrite">重复时覆盖</option>
+                      <option value="skip">重复时跳过</option>
+                      <option value="version">重复时新版本</option>
+                    </select>
+                    <button onClick={deleteDataset} disabled={!selectedId} className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-rose-700 hover:bg-rose-50 disabled:opacity-40">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-4">
+                  <button disabled={!selectedId} onClick={() => jsonInputRef.current?.click()} className="group rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
+                    <FileJson className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 JSON</div><p className="mt-1 text-xs leading-5 text-slate-500">一个文件 = 一个 case</p>
+                  </button>
+                  <button disabled={!selectedId} onClick={() => folderInputRef.current?.click()} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
+                    <FolderUp className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 JSON 文件夹</div><p className="mt-1 text-xs leading-5 text-slate-500">批量扫描 .json</p>
+                  </button>
+                  <button disabled={!selectedId} onClick={() => csvInputRef.current?.click()} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
+                    <Table2 className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 CSV 答案</div><p className="mt-1 text-xs leading-5 text-slate-500">description / case_category</p>
+                  </button>
+                  <button disabled={!selectedId} onClick={() => setManualOpen(true)} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
+                    <ClipboardPaste className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">手动粘贴 JSON</div><p className="mt-1 text-xs leading-5 text-slate-500">快速添加单 case</p>
+                  </button>
+                </div>
+
+                <input ref={jsonInputRef} type="file" accept=".json,application/json" multiple className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadJson(e.target.files)} />
+                <input ref={folderInputRef} type="file" accept=".json,application/json" multiple className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadJson(e.target.files)} />
+                <input ref={csvInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadCsv(e.target.files)} />
+
+                {report && (
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+                    <div className="font-bold text-slate-900">最近导入报告：{formatReport(report)}</div>
+                    {report.errors?.length ? (
+                      <ul className="mt-2 list-disc space-y-1 pl-5 text-rose-700">
+                        {report.errors.slice(0, 5).map((err, index) => <li key={index}>{err.file || err.caseId || 'unknown'}：{err.error}</li>)}
+                      </ul>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <h2 className="text-xl font-bold">Dataset 概览</h2>
+                    <p className="mt-1 text-sm text-slate-500">缺少 JSON 或有效答案时，case 会保留在列表里但不可测试。</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                      <option value="">全部状态</option>
+                      {Object.entries(statusMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}
+                    </select>
+                    <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                      <option value="">全部标签</option>
+                      <option value="goodcase">goodcase</option>
+                      <option value="badcase">badcase</option>
+                    </select>
+                    <button onClick={() => loadCases().catch((e) => setMessage(e.message))} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-40">
+                      <RefreshCw className="h-4 w-4" />刷新
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-4">
+                  {statCards.map(({ label, value, Icon }) => (
+                    <div key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                      <Icon className="mb-2 h-4 w-4 text-blue-600" />
+                      <div className="text-xs font-semibold text-slate-500">{label}</div>
+                      <div className="mt-1 text-2xl font-bold text-slate-950">{value}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="mb-5 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-base font-bold">Case List</h2>
+                    <p className="text-sm text-slate-500">每行合并展示 JSON case、CSV 正确答案、标签和可测试状态。</p>
+                  </div>
+                  <FileJson className="h-5 w-5 text-blue-600" />
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full min-w-[960px] text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                      <tr>
+                        <th className="px-4 py-3">case_id</th>
+                        <th className="px-4 py-3">数据完整性</th>
+                        <th className="px-4 py-3">标签</th>
+                        <th className="px-4 py-3">正确答案</th>
+                        <th className="px-4 py-3">状态</th>
+                        <th className="px-4 py-3">备注 / Trace</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cases.map((item) => {
+                        const meta = statusMeta[item.status];
+                        return (
+                          <tr key={item.id} className={`border-t border-slate-200 ${meta?.row || ''}`}>
+                            <td className="px-4 py-4 align-top">
+                              <div className="font-mono font-semibold text-slate-950">{item.caseId}</div>
+                              <div className="mt-1 text-xs text-slate-400">version {item.versionNo}</div>
+                            </td>
+                            <td className="px-4 py-4 align-top">
+                              <div className="flex flex-wrap gap-1.5">
+                                <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${item.caseJson ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-400'}`}>JSON {item.caseJson ? '已导入' : '缺失'}</span>
+                                <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${item.csvLabel ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>答案 {item.csvLabel ? '已匹配' : '缺失'}</span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 align-top"><LabelBadge label={item.csvLabel} /></td>
+                            <td className="max-w-[360px] px-4 py-4 align-top text-slate-700">
+                              <div className="line-clamp-3 leading-6">{item.csvDescription || '-'}</div>
+                            </td>
+                            <td className="px-4 py-4 align-top"><StatusBadge status={item.status} /></td>
+                            <td className="max-w-[260px] px-4 py-4 align-top text-slate-500">
+                              <div className="flex items-start gap-2">
+                                <span className="line-clamp-3 leading-6">{item.csvGroundTruth || '-'}</span>
+                                {item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer" className="mt-1 shrink-0"><Link2 className="h-3.5 w-3.5 text-slate-400" /></a>}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 Case，请导入 JSON 或 CSV。</div>}
+                </div>
+              </div>
+            </section>
+          </section>
+        </div>
+
+        {createOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
+              <div className="border-b border-slate-200 bg-slate-50 px-6 py-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-blue-100"><Database className="h-3.5 w-3.5" />New Dataset</div>
+                    <h2 className="text-xl font-bold tracking-tight text-slate-950">新建 Dataset</h2>
+                    <p className="mt-1 text-sm text-slate-500">用于管理一组 JSON cases 和 CSV 正确答案，后续评测 Run 会绑定到 Dataset。</p>
+                  </div>
+                  <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-500 hover:text-slate-900">关闭</button>
+                </div>
+              </div>
+              <form onSubmit={createDataset} className="space-y-5 p-6">
+                <label className="block"><span className="text-sm font-bold text-slate-700">Dataset 名称 <b className="text-rose-500">*</b></span><input autoFocus value={newDatasetName} onChange={(e) => setNewDatasetName(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="例如：数学课 badcase 回归集 2026-08" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">描述</span><textarea value={newDatasetDescription} onChange={(e) => setNewDatasetDescription(e.target.value)} className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="说明这个数据集的来源、用途、覆盖范围..." /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">标签</span><input value={newDatasetTags} onChange={(e) => setNewDatasetTags(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="用逗号分隔，例如：数学课,badcase,回归测试" /></label>
+                <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800"><b>CSV 解析规则：</b>description 列作为正确答案，case_category 列作为 goodcase / badcase 标签。</div>
+                <div className="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">取消</button><button type="submit" disabled={creatingDataset} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50">{creatingDataset ? '创建中...' : '创建 Dataset'}</button></div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {manualOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+            <div className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl">
+              <h2 className="text-lg font-bold">手动粘贴 JSON Case</h2>
+              <p className="mt-1 text-sm text-slate-500">JSON 中需要包含 case_id 或 caseId 字段。</p>
+              <textarea value={manualJson} onChange={(e) => setManualJson(e.target.value)} className="mt-4 h-96 w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-sm text-slate-100" placeholder='{"case_id":"case_001", ...}' />
+              <div className="mt-4 flex justify-end gap-2"><button onClick={() => setManualOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold">取消</button><button onClick={pasteManualJson} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white">保存 JSON</button></div>
+            </div>
+          </div>
+        )}
+      </section>
+    </main>
+  );
 }
