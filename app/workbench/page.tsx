@@ -300,7 +300,6 @@ export default function WorkbenchPage() {
             <div>
               <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><Activity className="h-4 w-4" />Prompt Regression</div>
               <h1 className="text-2xl font-bold tracking-tight">评测工作台</h1>
-              <p className="mt-1 text-sm text-slate-500">选择 Prompt + Dataset，运行 goodcase / badcase 回归评测。</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button onClick={() => run('selected')} disabled={running} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />运行选中</button>
