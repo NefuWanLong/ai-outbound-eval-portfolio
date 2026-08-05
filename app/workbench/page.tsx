@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Activity, BarChart3, Database, GitCompareArrows, Play, RefreshCcw, Search, TerminalSquare } from 'lucide-react';
 
 type Provider = 'claude' | 'codex';
-type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null };
+type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
 type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null };
@@ -26,9 +26,9 @@ const MODEL_CATALOG: Record<Provider, ModelOption[]> = {
     { id: 'azure-openai-gpt-5.2', name: 'GPT 5.2', vendor: 'Azure OpenAI', note: '兼容旧版本' },
   ],
   claude: [
-    { id: 'anthropic-claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'Anthropic', note: '默认，推理/文本平衡' },
+    { id: 'anthropic-claude-opus-5', name: 'Claude Opus 5', vendor: 'Anthropic', note: '默认，高质量评测' },
+    { id: 'anthropic-claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'Anthropic', note: '推理/文本平衡' },
     { id: 'anthropic-claude-sonnet-4.6', name: 'Claude Sonnet 4.6', vendor: 'Anthropic', note: '稳定主力模型' },
-    { id: 'anthropic-claude-opus-5', name: 'Claude Opus 5', vendor: 'Anthropic', note: '高质量评测' },
     { id: 'anthropic-claude-opus-4.8', name: 'Claude Opus 4.8', vendor: 'Anthropic', note: '复杂判断' },
     { id: 'anthropic-claude-opus-4.7', name: 'Claude Opus 4.7', vendor: 'Anthropic', note: '复杂判断' },
     { id: 'anthropic-claude-opus-4.6', name: 'Claude Opus 4.6', vendor: 'Anthropic', note: '复杂判断' },
@@ -79,6 +79,18 @@ function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?:
   return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${cls}`}>{children}</span>;
 }
 
+function getCaseStatusMeta(status: string) {
+  const map: Record<string, { label: string; tone: 'slate' | 'green' | 'red' | 'amber' | 'blue' }> = {
+    ready: { label: '可测试', tone: 'green' },
+    missing_label: { label: '缺答案', tone: 'amber' },
+    missing_json: { label: '缺 JSON', tone: 'blue' },
+    invalid_json: { label: 'JSON 异常', tone: 'red' },
+    invalid_label: { label: '标签异常', tone: 'red' },
+    duplicate_pending: { label: '重复待处理', tone: 'amber' },
+  };
+  return map[status] || { label: status || '未知', tone: 'slate' };
+}
+
 export default function WorkbenchPage() {
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
@@ -114,7 +126,7 @@ export default function WorkbenchPage() {
       setSelectedPromptId(promptId);
       setSelectedDatasetId(datasetId);
       const selected = promptData.prompts?.find((item: Prompt) => item.id === promptId);
-      if (selected?.draftSystemPrompt) setSystemPrompt(selected.draftSystemPrompt);
+      if (selected) setSystemPrompt(selected.latestVersionSystemPrompt || selected.draftSystemPrompt || defaultSystemPrompt);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '加载失败');
     }
@@ -226,11 +238,22 @@ export default function WorkbenchPage() {
         </header>
 
         <div className="px-5 py-5 md:px-8">
-          <section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">准确率</div><div className="mt-2 text-3xl font-bold">{currentRun?.accuracy == null ? '-' : `${Math.round(currentRun.accuracy * 1000) / 10}%`}</div></div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">可测试 Case</div><div className="mt-2 text-3xl font-bold">{stats.ready}</div></div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{currentRun?.skippedCases ?? Math.max(0, stats.total - stats.ready)}</div></div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">运行配置</div><div className="mt-2 text-3xl font-bold">{concurrency}×</div><div className="text-xs text-slate-500">重试 {retryCount} 次</div></div>
+          <section className="mb-5 grid gap-4 lg:grid-cols-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-bold text-slate-500">当前 Prompt</div>
+              <div className="mt-2 truncate text-xl font-black text-slate-950">{selectedPrompt?.name || '未选择'}</div>
+              <div className="mt-1 text-xs text-slate-500">版本：{selectedPrompt?.latestVersionName || 'draft'}</div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-bold text-slate-500">当前 Dataset</div>
+              <div className="mt-2 truncate text-xl font-black text-slate-950">{selectedDataset?.name || '未选择'}</div>
+              <div className="mt-1 text-xs text-slate-500">可测试 {stats.ready} / 总计 {stats.total}</div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-bold text-slate-500">模型通道</div>
+              <div className="mt-2 truncate text-xl font-black text-slate-950">{selectedModelMeta ? `${selectedModelMeta.vendor} · ${selectedModelMeta.name}` : model}</div>
+              <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次</div>
+            </div>
           </section>
 
           {message && <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700">{message}</div>}
@@ -248,7 +271,7 @@ export default function WorkbenchPage() {
                         const next = e.target.value;
                         setSelectedPromptId(next);
                         const p = prompts.find((item) => item.id === next);
-                        if (p) setSystemPrompt(p.draftSystemPrompt || defaultSystemPrompt);
+                        if (p) setSystemPrompt(p.latestVersionSystemPrompt || p.draftSystemPrompt || defaultSystemPrompt);
                       }}
                       className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"
                     >
@@ -333,24 +356,29 @@ export default function WorkbenchPage() {
                 <div className="mb-2 flex items-center justify-between"><h2 className="font-bold">systemprompt</h2><Badge tone="blue">{selectedPrompt?.latestVersionName || 'draft'}</Badge></div>
                 <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500" />
               </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <h2 className="mb-3 font-bold">筛选</h2>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 case_id / 说明" className="w-full bg-transparent text-sm outline-none" /></div>
-                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">全部状态</option><option value="ready">ready</option><option value="missing_label">missing_label</option><option value="missing_json">missing_json</option><option value="invalid_json">invalid_json</option><option value="invalid_label">invalid_label</option></select>
-                  <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select>
-                  <button onClick={() => loadCases().catch((err) => setMessage(err.message))} className="w-full rounded-xl bg-slate-900 px-3 py-2 text-sm font-bold text-white">应用筛选</button>
-                </div>
-              </div>
             </aside>
 
             <section className="space-y-5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-bold">筛选 Case</h2>
+                    <p className="text-xs text-slate-500">筛选条件会用于“运行筛选”和 Case List 展示。</p>
+                  </div>
+                  <button onClick={() => loadCases().catch((err) => setMessage(err.message))} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white">应用筛选</button>
+                </div>
+                <div className="grid gap-3 lg:grid-cols-[1fr_180px_180px]">
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 case_id / 正确答案" className="w-full bg-transparent text-sm outline-none" /></div>
+                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部状态</option><option value="ready">可测试</option><option value="missing_label">缺答案</option><option value="missing_json">缺 JSON</option><option value="invalid_json">JSON 异常</option><option value="invalid_label">标签异常</option></select>
+                  <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select>
+                </div>
+              </div>
+
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex items-center justify-between">
                   <div>
                     <h2 className="font-bold">Case List</h2>
-                    <p className="text-sm text-slate-500">只有 ready 且有 JSON + CSV 标签的 case 可测试。</p>
+                    <p className="text-sm text-slate-500">只有可测试且有 JSON + CSV 答案的 case 会参与评测。</p>
                   </div>
                   <Badge>{selectedCaseIds.length} 已选</Badge>
                 </div>
@@ -367,16 +395,19 @@ export default function WorkbenchPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {cases.map((item) => (
-                        <tr key={item.id} className="border-t border-slate-200">
-                          <td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td>
-                          <td className="px-3 py-3 font-mono font-semibold">{item.caseId}</td>
-                          <td className="px-3 py-3">{item.csvLabel || '-'}</td>
-                          <td className="px-3 py-3"><Badge tone={item.status === 'ready' ? 'green' : item.status.includes('missing') ? 'amber' : 'red'}>{item.status}</Badge></td>
-                          <td className="px-3 py-3 text-slate-500">{item.csvDescription || '-'}</td>
-                          <td className="px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
-                        </tr>
-                      ))}
+                      {cases.map((item) => {
+                        const statusMeta = getCaseStatusMeta(item.status);
+                        return (
+                          <tr key={item.id} className="border-t border-slate-200">
+                            <td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td>
+                            <td className="px-3 py-3 font-mono font-semibold">{item.caseId}</td>
+                            <td className="px-3 py-3">{item.csvLabel ? <Badge tone={item.csvLabel === 'goodcase' ? 'green' : 'red'}>{item.csvLabel}</Badge> : '-'}</td>
+                            <td className="px-3 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
+                            <td className="max-w-md truncate px-3 py-3 text-slate-500">{item.csvDescription || '-'}</td>
+                            <td className="px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                   {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 JSON 和 CSV。</div>}
