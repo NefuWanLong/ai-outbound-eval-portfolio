@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, CheckCircle2, Database, GitCompareArrows, Play, RefreshCcw, Search, TerminalSquare } from 'lucide-react';
+import { Activity, BarChart3, Database, GitCompareArrows, Play, RefreshCcw, Search, TerminalSquare } from 'lucide-react';
 
 type Provider = 'claude' | 'codex';
 type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null };
@@ -11,13 +11,39 @@ type RunItem = { id: string; caseId: string; expectedLabel: string | null; predi
 type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
+const MODEL_OPTIONS: Record<Provider, string[]> = {
+  codex: ['gpt-5.5', 'gpt-5', 'gpt-5-mini', 'gpt-4.1'],
+  claude: ['claude-sonnet-4-6', 'claude-opus-4-1', 'claude-haiku-3-5'],
+};
 
 function Sidebar() {
-  return <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block"><div className="mb-8 flex items-center gap-3 px-2"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-sm font-black text-white">PE</div><div><div className="text-sm font-bold text-white">PromptEval</div><div className="text-xs text-slate-500">Regression Console</div></div></div><nav className="space-y-1"><a href="/workbench" className="flex items-center gap-3 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white"><Activity className="h-4 w-4" />评测工作台</a><a href="/prompts" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><TerminalSquare className="h-4 w-4" />Prompt 管理</a><a href="/datasets" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><Database className="h-4 w-4" />Dataset 管理</a><a href="/runs" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><BarChart3 className="h-4 w-4" />运行结果</a></nav></aside>;
+  return (
+    <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block">
+      <div className="mb-8 flex items-center gap-3 px-2">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-sm font-black text-white">PE</div>
+        <div>
+          <div className="text-sm font-bold text-white">PromptEval</div>
+          <div className="text-xs text-slate-500">Regression Console</div>
+        </div>
+      </div>
+      <nav className="space-y-1">
+        <a href="/workbench" className="flex items-center gap-3 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white"><Activity className="h-4 w-4" />评测工作台</a>
+        <a href="/prompts" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><TerminalSquare className="h-4 w-4" />Prompt 管理</a>
+        <a href="/datasets" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><Database className="h-4 w-4" />Dataset 管理</a>
+        <a href="/runs" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><BarChart3 className="h-4 w-4" />运行结果</a>
+      </nav>
+    </aside>
+  );
 }
 
 function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?: 'slate' | 'green' | 'red' | 'amber' | 'blue' }) {
-  const cls = { slate: 'bg-slate-100 text-slate-700', green: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200', red: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200', amber: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200', blue: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200' }[tone];
+  const cls = {
+    slate: 'bg-slate-100 text-slate-700',
+    green: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200',
+    red: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200',
+    amber: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200',
+    blue: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200',
+  }[tone];
   return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${cls}`}>{children}</span>;
 }
 
@@ -28,8 +54,8 @@ export default function WorkbenchPage() {
   const [selectedPromptId, setSelectedPromptId] = useState('');
   const [selectedDatasetId, setSelectedDatasetId] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
-  const [provider, setProvider] = useState<Provider>('claude');
-  const [model, setModel] = useState('claude-sonnet-4-6');
+  const [provider, setProvider] = useState<Provider>('codex');
+  const [model, setModel] = useState('gpt-5.5');
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -57,11 +83,16 @@ export default function WorkbenchPage() {
       setSelectedDatasetId(datasetId);
       const selected = promptData.prompts?.find((item: Prompt) => item.id === promptId);
       if (selected?.draftSystemPrompt) setSystemPrompt(selected.draftSystemPrompt);
-    } catch (error) { setMessage(error instanceof Error ? error.message : '加载失败'); }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '加载失败');
+    }
   }
 
   async function loadCases(datasetId = selectedDatasetId) {
-    if (!datasetId) { setCases([]); return; }
+    if (!datasetId) {
+      setCases([]);
+      return;
+    }
     const params = new URLSearchParams();
     if (statusFilter) params.set('status', statusFilter);
     if (labelFilter) params.set('label', labelFilter);
@@ -73,20 +104,55 @@ export default function WorkbenchPage() {
     setSelectedCaseIds([]);
   }
 
-  useEffect(() => { loadBase(); }, []);
-  useEffect(() => { loadCases().catch((error) => setMessage(error.message)); }, [selectedDatasetId, statusFilter, labelFilter]);
+  useEffect(() => {
+    loadBase();
+  }, []);
+
+  useEffect(() => {
+    loadCases().catch((error) => setMessage(error.message));
+  }, [selectedDatasetId, statusFilter, labelFilter]);
 
   const selectedPrompt = prompts.find((item) => item.id === selectedPromptId);
   const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
-  const stats = useMemo(() => ({ total: selectedDataset?.totalCases || cases.length, ready: selectedDataset?.readyCases || cases.filter((item) => item.testable).length }), [selectedDataset, cases]);
+  const stats = useMemo(
+    () => ({
+      total: selectedDataset?.totalCases || cases.length,
+      ready: selectedDataset?.readyCases || cases.filter((item) => item.testable).length,
+    }),
+    [selectedDataset, cases]
+  );
 
   async function run(scope: 'single' | 'selected' | 'filtered' | 'all', caseId?: string) {
-    if (!selectedPromptId || !selectedDatasetId) { setMessage('请先创建并选择 Prompt 和 Dataset'); return; }
+    if (!selectedPromptId || !selectedDatasetId) {
+      setMessage('请先创建并选择 Prompt 和 Dataset');
+      return;
+    }
     const ids = caseId ? [caseId] : selectedCaseIds;
-    if ((scope === 'single' || scope === 'selected') && ids.length === 0) { setMessage('请先选择可测试 case'); return; }
-    setRunning(true); setMessage('运行中...'); setCurrentRun(null); setRunItems([]);
+    if ((scope === 'single' || scope === 'selected') && ids.length === 0) {
+      setMessage('请先选择可测试 case');
+      return;
+    }
+    setRunning(true);
+    setMessage('运行中...');
+    setCurrentRun(null);
+    setRunItems([]);
     try {
-      const response = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ promptId: selectedPromptId, datasetId: selectedDatasetId, provider, model, systemPrompt, runScope: scope, caseIds: ids, filters: { status: statusFilter, label: labelFilter, search }, concurrency, retryCount }) });
+      const response = await fetch('/api/runs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          promptId: selectedPromptId,
+          datasetId: selectedDatasetId,
+          provider,
+          model,
+          systemPrompt,
+          runScope: scope,
+          caseIds: ids,
+          filters: { status: statusFilter, label: labelFilter, search },
+          concurrency,
+          retryCount,
+        }),
+      });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '运行失败');
       const detail = await fetch(`/api/runs/${data.run.id}`);
@@ -94,10 +160,224 @@ export default function WorkbenchPage() {
       setCurrentRun(detailData.run);
       setRunItems(detailData.items || []);
       setMessage('运行完成');
-    } catch (error) { setMessage(error instanceof Error ? error.message : '运行失败'); } finally { setRunning(false); }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '运行失败');
+    } finally {
+      setRunning(false);
+    }
   }
 
-  function toggleCase(id: string) { setSelectedCaseIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }
+  function toggleCase(id: string) {
+    setSelectedCaseIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
 
-  return <main className="flex min-h-screen bg-slate-100 text-slate-950"><Sidebar /><section className="min-w-0 flex-1"><header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8"><div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between"><div><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><Activity className="h-4 w-4" />Prompt Regression</div><h1 className="text-2xl font-bold tracking-tight">评测工作台</h1><p className="mt-1 text-sm text-slate-500">选择 Prompt + Dataset，运行 goodcase / badcase 回归评测。</p></div><div className="flex flex-wrap gap-2"><button onClick={() => run('selected')} disabled={running} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />运行选中</button><button onClick={() => run('filtered')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行筛选</button><button onClick={() => run('all')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行全部</button><button onClick={loadBase} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"><RefreshCcw className="h-4 w-4" /></button></div></div></header><div className="px-5 py-5 md:px-8"><section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">准确率</div><div className="mt-2 text-3xl font-bold">{currentRun?.accuracy == null ? '-' : `${Math.round(currentRun.accuracy * 1000) / 10}%`}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">可测试 Case</div><div className="mt-2 text-3xl font-bold">{stats.ready}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{currentRun?.skippedCases ?? Math.max(0, stats.total - stats.ready)}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">运行配置</div><div className="mt-2 text-3xl font-bold">{concurrency}×</div><div className="text-xs text-slate-500">重试 {retryCount} 次</div></div></section>{message && <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700">{message}</div>}<section className="grid gap-5 xl:grid-cols-[420px_1fr]"><aside className="space-y-5"><div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="mb-4 font-bold">运行配置</h2><div className="space-y-3"><label className="block text-xs font-bold text-slate-500">Prompt<select value={selectedPromptId} onChange={(e) => { const next = e.target.value; setSelectedPromptId(next); const p = prompts.find((item) => item.id === next); if (p) setSystemPrompt(p.draftSystemPrompt || defaultSystemPrompt); }} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"><option value="">请选择 Prompt</option>{prompts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="block text-xs font-bold text-slate-500">Dataset<select value={selectedDatasetId} onChange={(e) => setSelectedDatasetId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"><option value="">请选择 Dataset</option>{datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label><div className="grid grid-cols-2 gap-3"><label className="text-xs font-bold text-slate-500">Provider<select value={provider} onChange={(e) => { const next = e.target.value as Provider; setProvider(next); setModel(next === 'claude' ? 'claude-sonnet-4-6' : 'gpt-5'); }} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option value="claude">Claude</option><option value="codex">Codex</option></select></label><label className="text-xs font-bold text-slate-500">Model<input value={model} onChange={(e) => setModel(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5" /></label></div><div className="grid grid-cols-2 gap-3"><label className="text-xs font-bold text-slate-500">并发<select value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option>1</option><option>3</option><option>5</option><option>10</option></select></label><label className="text-xs font-bold text-slate-500">重试<select value={retryCount} onChange={(e) => setRetryCount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option>0</option><option>1</option><option>2</option></select></label></div></div></div><div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="mb-2 flex items-center justify-between"><h2 className="font-bold">systemprompt</h2><Badge tone="blue">{selectedPrompt?.latestVersionName || 'draft'}</Badge></div><textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500" /></div><div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="mb-3 font-bold">筛选</h2><div className="space-y-2"><div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 case_id / 说明" className="w-full bg-transparent text-sm outline-none" /></div><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">全部状态</option><option value="ready">ready</option><option value="missing_label">missing_label</option><option value="missing_json">missing_json</option><option value="invalid_json">invalid_json</option><option value="invalid_label">invalid_label</option></select><select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select><button onClick={() => loadCases().catch((err) => setMessage(err.message))} className="w-full rounded-xl bg-slate-900 px-3 py-2 text-sm font-bold text-white">应用筛选</button></div></div></aside><section className="space-y-5"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center justify-between"><div><h2 className="font-bold">Case List</h2><p className="text-sm text-slate-500">只有 ready 且有 JSON + CSV 标签的 case 可测试。</p></div><Badge>{selectedCaseIds.length} 已选</Badge></div><div className="overflow-hidden rounded-xl border border-slate-200"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-3 py-3">选择</th><th className="px-3 py-3">case_id</th><th className="px-3 py-3">标签</th><th className="px-3 py-3">状态</th><th className="px-3 py-3">说明</th><th className="px-3 py-3">操作</th></tr></thead><tbody>{cases.map((item) => <tr key={item.id} className="border-t border-slate-200"><td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td><td className="px-3 py-3 font-mono font-semibold">{item.caseId}</td><td className="px-3 py-3">{item.csvLabel || '-'}</td><td className="px-3 py-3"><Badge tone={item.status === 'ready' ? 'green' : item.status.includes('missing') ? 'amber' : 'red'}>{item.status}</Badge></td><td className="px-3 py-3 text-slate-500">{item.csvDescription || '-'}</td><td className="px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td></tr>)}</tbody></table>{cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 JSON 和 CSV。</div>}</div></div><div className="grid gap-5 xl:grid-cols-2"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center justify-between gap-3"><div className="flex items-center gap-2"><BarChart3 className="h-5 w-5 text-blue-600" /><h2 className="font-bold">运行结果</h2></div>{currentRun && <a href={`/runs/${currentRun.id}`} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">查看完整结果</a>}</div>{currentRun ? <div className="space-y-3 text-sm"><div className="flex justify-between"><span>运行状态</span><b>{currentRun.status}</b></div><div className="flex justify-between"><span>Provider / Model</span><b className="max-w-44 truncate font-mono text-xs">{provider} / {model}</b></div><div className="flex justify-between"><span>命中 / 实跑</span><b>{currentRun.matchedCases} / {currentRun.actualRunCases}</b></div><div className="flex justify-between"><span>解析失败</span><b>{currentRun.parseFailedCases}</b></div><div className="flex justify-between"><span>API 失败</span><b>{currentRun.apiFailedCases}</b></div><div className="flex justify-between"><span>未参与</span><b>{currentRun.skippedCases}</b></div></div> : <p className="text-sm text-slate-500">运行后展示准确率、模型、失败数、未参与统计，并可进入完整结果页。</p>}</div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center gap-2"><GitCompareArrows className="h-5 w-5 text-blue-600" /><h2 className="font-bold">失败明细</h2></div><div className="space-y-2">{runItems.filter((item) => item.matched !== true).slice(0, 6).map((item) => <div key={item.id} className="rounded-xl bg-slate-50 p-3 text-xs"><div className="flex justify-between"><b>{item.caseId}</b><span>{item.status}</span></div><div className="mt-1 text-slate-500">expected: {item.expectedLabel || '-'} / predicted: {item.predictedLabel || '-'}</div>{item.errorMessage && <div className="mt-1 text-rose-600">{item.errorMessage}</div>}</div>)}{runItems.length === 0 && <p className="text-sm text-slate-500">暂无运行明细。</p>}</div></div></div></section></section></div></section></main>;
+  return (
+    <main className="flex min-h-screen bg-slate-100 text-slate-950">
+      <Sidebar />
+      <section className="min-w-0 flex-1">
+        <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><Activity className="h-4 w-4" />Prompt Regression</div>
+              <h1 className="text-2xl font-bold tracking-tight">评测工作台</h1>
+              <p className="mt-1 text-sm text-slate-500">选择 Prompt + Dataset，运行 goodcase / badcase 回归评测。</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => run('selected')} disabled={running} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />运行选中</button>
+              <button onClick={() => run('filtered')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行筛选</button>
+              <button onClick={() => run('all')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行全部</button>
+              <button onClick={loadBase} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"><RefreshCcw className="h-4 w-4" /></button>
+            </div>
+          </div>
+        </header>
+
+        <div className="px-5 py-5 md:px-8">
+          <section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">准确率</div><div className="mt-2 text-3xl font-bold">{currentRun?.accuracy == null ? '-' : `${Math.round(currentRun.accuracy * 1000) / 10}%`}</div></div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">可测试 Case</div><div className="mt-2 text-3xl font-bold">{stats.ready}</div></div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{currentRun?.skippedCases ?? Math.max(0, stats.total - stats.ready)}</div></div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">运行配置</div><div className="mt-2 text-3xl font-bold">{concurrency}×</div><div className="text-xs text-slate-500">重试 {retryCount} 次</div></div>
+          </section>
+
+          {message && <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700">{message}</div>}
+
+          <section className="grid gap-5 xl:grid-cols-[420px_1fr]">
+            <aside className="space-y-5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <h2 className="mb-4 font-bold">运行配置</h2>
+                <div className="space-y-3">
+                  <label className="block text-xs font-bold text-slate-500">
+                    Prompt
+                    <select
+                      value={selectedPromptId}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setSelectedPromptId(next);
+                        const p = prompts.find((item) => item.id === next);
+                        if (p) setSystemPrompt(p.draftSystemPrompt || defaultSystemPrompt);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"
+                    >
+                      <option value="">请选择 Prompt</option>
+                      {prompts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </label>
+
+                  <label className="block text-xs font-bold text-slate-500">
+                    Dataset
+                    <select
+                      value={selectedDatasetId}
+                      onChange={(e) => setSelectedDatasetId(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"
+                    >
+                      <option value="">请选择 Dataset</option>
+                      {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </select>
+                  </label>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-xs font-bold text-slate-500">
+                      Provider
+                      <select
+                        value={provider}
+                        onChange={(e) => {
+                          const next = e.target.value as Provider;
+                          setProvider(next);
+                          setModel(MODEL_OPTIONS[next][0]);
+                        }}
+                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"
+                      >
+                        <option value="claude">Claude</option>
+                        <option value="codex">Codex</option>
+                      </select>
+                    </label>
+
+                    <label className="text-xs font-bold text-slate-500">
+                      Model
+                      <select
+                        value={model}
+                        onChange={(e) => setModel(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"
+                      >
+                        {MODEL_OPTIONS[provider].map((item) => <option key={item} value={item}>{item}</option>)}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-xs font-bold text-slate-500">
+                      并发
+                      <select value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                        <option>1</option>
+                        <option>3</option>
+                        <option>5</option>
+                        <option>10</option>
+                      </select>
+                    </label>
+                    <label className="text-xs font-bold text-slate-500">
+                      重试
+                      <select value={retryCount} onChange={(e) => setRetryCount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                        <option>0</option>
+                        <option>1</option>
+                        <option>2</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="mb-2 flex items-center justify-between"><h2 className="font-bold">systemprompt</h2><Badge tone="blue">{selectedPrompt?.latestVersionName || 'draft'}</Badge></div>
+                <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500" />
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <h2 className="mb-3 font-bold">筛选</h2>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 case_id / 说明" className="w-full bg-transparent text-sm outline-none" /></div>
+                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">全部状态</option><option value="ready">ready</option><option value="missing_label">missing_label</option><option value="missing_json">missing_json</option><option value="invalid_json">invalid_json</option><option value="invalid_label">invalid_label</option></select>
+                  <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select>
+                  <button onClick={() => loadCases().catch((err) => setMessage(err.message))} className="w-full rounded-xl bg-slate-900 px-3 py-2 text-sm font-bold text-white">应用筛选</button>
+                </div>
+              </div>
+            </aside>
+
+            <section className="space-y-5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <h2 className="font-bold">Case List</h2>
+                    <p className="text-sm text-slate-500">只有 ready 且有 JSON + CSV 标签的 case 可测试。</p>
+                  </div>
+                  <Badge>{selectedCaseIds.length} 已选</Badge>
+                </div>
+                <div className="overflow-hidden rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-3">选择</th>
+                        <th className="px-3 py-3">case_id</th>
+                        <th className="px-3 py-3">标签</th>
+                        <th className="px-3 py-3">状态</th>
+                        <th className="px-3 py-3">说明</th>
+                        <th className="px-3 py-3">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cases.map((item) => (
+                        <tr key={item.id} className="border-t border-slate-200">
+                          <td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td>
+                          <td className="px-3 py-3 font-mono font-semibold">{item.caseId}</td>
+                          <td className="px-3 py-3">{item.csvLabel || '-'}</td>
+                          <td className="px-3 py-3"><Badge tone={item.status === 'ready' ? 'green' : item.status.includes('missing') ? 'amber' : 'red'}>{item.status}</Badge></td>
+                          <td className="px-3 py-3 text-slate-500">{item.csvDescription || '-'}</td>
+                          <td className="px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 JSON 和 CSV。</div>}
+                </div>
+              </div>
+
+              <div className="grid gap-5 xl:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2"><BarChart3 className="h-5 w-5 text-blue-600" /><h2 className="font-bold">运行结果</h2></div>
+                    {currentRun && <a href={`/runs/${currentRun.id}`} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">查看完整结果</a>}
+                  </div>
+                  {currentRun ? (
+                    <div className="space-y-3 text-sm">
+                      <div className="flex justify-between"><span>运行状态</span><b>{currentRun.status}</b></div>
+                      <div className="flex justify-between"><span>Provider / Model</span><b className="max-w-44 truncate font-mono text-xs">{provider} / {model}</b></div>
+                      <div className="flex justify-between"><span>命中 / 实跑</span><b>{currentRun.matchedCases} / {currentRun.actualRunCases}</b></div>
+                      <div className="flex justify-between"><span>解析失败</span><b>{currentRun.parseFailedCases}</b></div>
+                      <div className="flex justify-between"><span>API 失败</span><b>{currentRun.apiFailedCases}</b></div>
+                      <div className="flex justify-between"><span>未参与</span><b>{currentRun.skippedCases}</b></div>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-500">运行后展示准确率、模型、失败数、未参与统计，并可进入完整结果页。</p>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="mb-4 flex items-center gap-2"><GitCompareArrows className="h-5 w-5 text-blue-600" /><h2 className="font-bold">失败明细</h2></div>
+                  <div className="space-y-2">
+                    {runItems.filter((item) => item.matched !== true).slice(0, 6).map((item) => (
+                      <div key={item.id} className="rounded-xl bg-slate-50 p-3 text-xs">
+                        <div className="flex justify-between"><b>{item.caseId}</b><span>{item.status}</span></div>
+                        <div className="mt-1 text-slate-500">expected: {item.expectedLabel || '-'} / predicted: {item.predictedLabel || '-'}</div>
+                        {item.errorMessage && <div className="mt-1 text-rose-600">{item.errorMessage}</div>}
+                      </div>
+                    ))}
+                    {runItems.length === 0 && <p className="text-sm text-slate-500">暂无运行明细。</p>}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </section>
+        </div>
+      </section>
+    </main>
+  );
 }

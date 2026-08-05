@@ -17,7 +17,7 @@ export interface EvaluateResponse {
 }
 
 const DEFAULT_MODELS: Record<Provider, string> = {
-  codex: 'gpt-5',
+  codex: 'gpt-5.5',
   claude: 'claude-sonnet-4-6',
 };
 
