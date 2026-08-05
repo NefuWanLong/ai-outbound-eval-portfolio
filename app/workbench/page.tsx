@@ -10,6 +10,7 @@ type Dataset = { id: string; name: string; totalCases: number; readyCases: numbe
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
 type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; correctAnswer?: string | null };
 type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
+type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
 type ModelOption = { id: string; name: string; vendor: string; note: string };
@@ -136,6 +137,8 @@ export default function WorkbenchPage() {
   const [message, setMessage] = useState('');
   const [currentRun, setCurrentRun] = useState<Run | null>(null);
   const [runItems, setRunItems] = useState<RunItem[]>([]);
+  const [runningMeta, setRunningMeta] = useState<RunningMeta | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [prefsReady, setPrefsReady] = useState(false);
 
   async function loadBase() {
@@ -228,6 +231,17 @@ export default function WorkbenchPage() {
   }, [prefsReady, selectedPromptId, selectedDatasetId, provider, modelByProvider, search, statusFilter, labelFilter, concurrency, retryCount, systemPrompt]);
 
   useEffect(() => {
+    if (!runningMeta) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const updateElapsed = () => setElapsedSeconds(Math.max(0, Math.floor((Date.now() - runningMeta.startedAt) / 1000)));
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(timer);
+  }, [runningMeta]);
+
+  useEffect(() => {
     loadCases().catch((error) => setMessage(error.message));
   }, [selectedDatasetId, statusFilter, labelFilter]);
 
@@ -252,8 +266,16 @@ export default function WorkbenchPage() {
       setMessage('请先选择可测试 case');
       return;
     }
+    const estimatedTotal = scope === 'single'
+      ? ids.length
+      : scope === 'selected'
+        ? ids.length
+        : scope === 'filtered'
+          ? cases.filter((item) => item.testable).length
+          : stats.ready;
     setRunning(true);
-    setMessage('运行中...');
+    setRunningMeta({ scope, total: estimatedTotal, startedAt: Date.now(), provider, model });
+    setMessage(`运行中：准备提交 ${estimatedTotal} 个 case，预计并发 ${concurrency} ×，失败重试 ${retryCount} 次`);
     setCurrentRun(null);
     setRunItems([]);
     try {
@@ -280,8 +302,10 @@ export default function WorkbenchPage() {
       setCurrentRun(detailData.run);
       setRunItems(detailData.items || []);
       setMessage('运行完成');
+      setRunningMeta(null);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '运行失败');
+      setRunningMeta(null);
     } finally {
       setRunning(false);
     }
@@ -330,6 +354,28 @@ export default function WorkbenchPage() {
           </section>
 
           {message && <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700">{message}</div>}
+
+          {running && runningMeta && (
+            <div className="mb-5 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
+              <div className="flex flex-col gap-4 p-4 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wide text-blue-700">正在运行评测</div>
+                  <div className="mt-1 text-sm font-semibold text-slate-900">
+                    {runningMeta.total} 个 case · {runningMeta.provider === 'codex' ? 'Codex' : 'Claude'} · {runningMeta.model}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次 / 已运行 {elapsedSeconds}s</div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold text-slate-600">
+                  <div className="rounded-xl bg-slate-50 px-4 py-3"><div className="text-lg text-slate-950">{runningMeta.total}</div><div>预计运行</div></div>
+                  <div className="rounded-xl bg-slate-50 px-4 py-3"><div className="text-lg text-slate-950">{concurrency}</div><div>并发数</div></div>
+                  <div className="rounded-xl bg-slate-50 px-4 py-3"><div className="text-lg text-slate-950">{retryCount}</div><div>失败重试</div></div>
+                </div>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden bg-blue-50">
+                <div className="h-full w-1/2 animate-pulse rounded-r-full bg-blue-600" />
+              </div>
+            </div>
+          )}
 
           <section className="grid gap-5 xl:grid-cols-[420px_1fr]">
             <aside className="space-y-5">

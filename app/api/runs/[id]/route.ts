@@ -37,8 +37,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
      left join jotl97ayswo1_cases c on c.id = i.case_db_id
      where i.run_id = $1
      order by
-       case when i.matched is false then 0 when i.status <> 'completed' then 1 else 2 end,
-       i.created_at asc,
+       regexp_replace(i.case_id, '\\d+', '', 'g') asc,
+       coalesce(nullif(substring(i.case_id from '(\\d+)$'), '')::int, 0) asc,
+       i.case_id asc,
        i.id asc`,
     [id]
   );
