@@ -33,6 +33,7 @@ const PUBLIC_PATHS = [
   '/api/health', // 健康检查
   '/api/public', // 公开 API
   '/api/rush-bridge', // Rush Bridge 预览通信脚本
+  '/api/preview-ui', // 临时 UI 预览接口（绕过页面级登录脚本）
   '/style-preview', // 临时视觉风格预览页
   '/style-preview/', // 临时视觉风格预览页（兼容尾斜杠）
 ];
