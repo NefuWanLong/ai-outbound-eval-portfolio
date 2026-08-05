@@ -22,9 +22,9 @@ export default function RootLayout({
             __html: `
     (async function() {
       const pathname = window.location.pathname;
-      const isLocalDev = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      const isDevelopmentHost = window.location.port === '8000' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
       const isPromptEvalAppPath = pathname === '/' || pathname === '/workbench' || pathname === '/prompts' || pathname === '/datasets' || pathname === '/runs' || pathname.startsWith('/runs/') || pathname === '/style-preview' || pathname === '/style-preview/';
-      if (isLocalDev && isPromptEvalAppPath) {
+      if (isDevelopmentHost && isPromptEvalAppPath) {
         return;
       }
       if (pathname === '/style-preview' || pathname === '/style-preview/') {

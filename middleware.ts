@@ -100,6 +100,7 @@ function getFullUrl(request: NextRequest) {
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const host = request.headers.get('host') || request.nextUrl.host;
+  const isDevelopmentServer = process.env.NODE_ENV === 'development';
   const isLocalDev = host.startsWith('localhost:') || host.startsWith('127.0.0.1:');
   const isPromptEvalAppPath =
     pathname === '/' ||
@@ -114,9 +115,9 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/api/compare') ||
     pathname.startsWith('/api/evaluate');
 
-  // 本地开发/预览时放行 PromptEval 应用页和业务 API，避免 fetch 被 307 登录页污染导致页面看不到数据库数据。
-  // 线上域名仍保留统一登录认证和权限控制。
-  if (isLocalDev && isPromptEvalAppPath) {
+  // 开发/预览时放行 PromptEval 应用页和业务 API，避免 fetch 被 307 登录页污染导致页面看不到数据库数据。
+  // 线上生产环境仍保留统一登录认证和权限控制。
+  if ((isDevelopmentServer || isLocalDev) && isPromptEvalAppPath) {
     return NextResponse.next();
   }
 
