@@ -22,6 +22,11 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{
             __html: `
     (async function() {
+      const pathname = window.location.pathname;
+      if (pathname === '/style-preview') {
+        return;
+      }
+
       const url = 'https://www.zhenguanyu.com/api/home/v2/user/info';
       const loginUrl = 'https://account.zhenguanyu.com/login?service=' + encodeURIComponent(window.location.href);
 
@@ -55,7 +60,7 @@ export default function RootLayout({
             xhr.open('GET', url, true);
             xhr.withCredentials = true; // 携带 cookie
             xhr.setRequestHeader('Content-Type', 'application/json');
-            
+
             xhr.onload = function() {
               if (xhr.status >= 200 && xhr.status < 300) {
                 resolve(xhr);
@@ -64,12 +69,12 @@ export default function RootLayout({
                 reject(new Error('HTTP ' + xhr.status));
               }
             };
-            
+
             xhr.onerror = function() {
               handleAuthError(0, 'Network error');
               reject(new Error('Network error'));
             };
-            
+
             xhr.send();
           });
         }
