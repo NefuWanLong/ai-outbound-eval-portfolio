@@ -11,34 +11,41 @@ type RunItem = { id: string; caseId: string; expectedLabel: string | null; predi
 type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
-const MODEL_OPTIONS: Record<Provider, string[]> = {
+type ModelOption = { id: string; name: string; vendor: string; note: string };
+
+const MODEL_CATALOG: Record<Provider, ModelOption[]> = {
   codex: [
-    'openai-gpt-5.5',
-    'openai-gpt-5.4',
-    'openai-gpt-5.4-mini',
-    'openai-gpt-5.3-codex-spark',
-    'azure-openai-gpt-5.5',
-    'azure-openai-gpt-5.4',
-    'azure-openai-gpt-5.4-mini',
-    'azure-openai-gpt-5.3-codex',
-    'azure-openai-gpt-5.2',
+    { id: 'openai-gpt-5.5', name: 'GPT 5.5', vendor: 'OpenAI', note: '默认，综合能力最强' },
+    { id: 'openai-gpt-5.4', name: 'GPT 5.4', vendor: 'OpenAI', note: '稳定主力模型' },
+    { id: 'openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'OpenAI', note: '更快、更省成本' },
+    { id: 'openai-gpt-5.3-codex-spark', name: 'Codex Spark', vendor: 'OpenAI', note: '代码/Agent 场景' },
+    { id: 'azure-openai-gpt-5.5', name: 'GPT 5.5', vendor: 'Azure OpenAI', note: 'Azure 通道' },
+    { id: 'azure-openai-gpt-5.4', name: 'GPT 5.4', vendor: 'Azure OpenAI', note: 'Azure 稳定模型' },
+    { id: 'azure-openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'Azure OpenAI', note: 'Azure 低成本' },
+    { id: 'azure-openai-gpt-5.3-codex', name: 'Codex', vendor: 'Azure OpenAI', note: 'Codex 专用' },
+    { id: 'azure-openai-gpt-5.2', name: 'GPT 5.2', vendor: 'Azure OpenAI', note: '兼容旧版本' },
   ],
   claude: [
-    'anthropic-claude-sonnet-5',
-    'anthropic-claude-sonnet-4.6',
-    'anthropic-claude-opus-5',
-    'anthropic-claude-opus-4.8',
-    'anthropic-claude-opus-4.7',
-    'anthropic-claude-opus-4.6',
-    'anthropic-claude-haiku-4.5',
-    'anthropic-claude-sonnet-4.6-ark',
-    'anthropic-claude-haiku-4.5-ark',
-    'bedrock-anthropic-claude-sonnet-4-6',
-    'bedrock-anthropic-claude-opus-4-8',
-    'bedrock-anthropic-claude-opus-4-7',
-    'bedrock-anthropic-claude-opus-4-6',
-    'bedrock-anthropic-claude-haiku-4-5',
+    { id: 'anthropic-claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'Anthropic', note: '默认，推理/文本平衡' },
+    { id: 'anthropic-claude-sonnet-4.6', name: 'Claude Sonnet 4.6', vendor: 'Anthropic', note: '稳定主力模型' },
+    { id: 'anthropic-claude-opus-5', name: 'Claude Opus 5', vendor: 'Anthropic', note: '高质量评测' },
+    { id: 'anthropic-claude-opus-4.8', name: 'Claude Opus 4.8', vendor: 'Anthropic', note: '复杂判断' },
+    { id: 'anthropic-claude-opus-4.7', name: 'Claude Opus 4.7', vendor: 'Anthropic', note: '复杂判断' },
+    { id: 'anthropic-claude-opus-4.6', name: 'Claude Opus 4.6', vendor: 'Anthropic', note: '复杂判断' },
+    { id: 'anthropic-claude-haiku-4.5', name: 'Claude Haiku 4.5', vendor: 'Anthropic', note: '快速低成本' },
+    { id: 'anthropic-claude-sonnet-4.6-ark', name: 'Sonnet 4.6 Ark', vendor: 'Volc Ark', note: '火山通道' },
+    { id: 'anthropic-claude-haiku-4.5-ark', name: 'Haiku 4.5 Ark', vendor: 'Volc Ark', note: '火山低成本' },
+    { id: 'bedrock-anthropic-claude-sonnet-4-6', name: 'Sonnet 4.6', vendor: 'AWS Bedrock', note: 'Bedrock 通道' },
+    { id: 'bedrock-anthropic-claude-opus-4-8', name: 'Opus 4.8', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
+    { id: 'bedrock-anthropic-claude-opus-4-7', name: 'Opus 4.7', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
+    { id: 'bedrock-anthropic-claude-opus-4-6', name: 'Opus 4.6', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
+    { id: 'bedrock-anthropic-claude-haiku-4-5', name: 'Haiku 4.5', vendor: 'AWS Bedrock', note: 'Bedrock 快速' },
   ],
+};
+
+const MODEL_OPTIONS: Record<Provider, string[]> = {
+  codex: MODEL_CATALOG.codex.map((item) => item.id),
+  claude: MODEL_CATALOG.claude.map((item) => item.id),
 };
 
 function Sidebar() {
@@ -139,6 +146,7 @@ export default function WorkbenchPage() {
 
   const selectedPrompt = prompts.find((item) => item.id === selectedPromptId);
   const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
+  const selectedModelMeta = MODEL_CATALOG[provider].find((item) => item.id === model);
   const stats = useMemo(
     () => ({
       total: selectedDataset?.totalCases || cases.length,
@@ -260,33 +268,74 @@ export default function WorkbenchPage() {
                     </select>
                   </label>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="text-xs font-bold text-slate-500">
-                      Provider
-                      <select
-                        value={provider}
-                        onChange={(e) => {
-                          const next = e.target.value as Provider;
-                          setProvider(next);
-                          setModel(MODEL_OPTIONS[next][0]);
-                        }}
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"
-                      >
-                        <option value="claude">Claude</option>
-                        <option value="codex">Codex</option>
-                      </select>
-                    </label>
+                  <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200">
+                      {(['codex', 'claude'] as Provider[]).map((item) => (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => {
+                            setProvider(item);
+                            setModel(MODEL_OPTIONS[item][0]);
+                          }}
+                          className={`rounded-lg px-3 py-2 text-sm font-bold transition ${provider === item ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'}`}
+                        >
+                          {item === 'codex' ? 'Codex' : 'Claude'}
+                        </button>
+                      ))}
+                    </div>
 
-                    <label className="text-xs font-bold text-slate-500">
-                      Model
-                      <select
-                        value={model}
-                        onChange={(e) => setModel(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"
-                      >
-                        {MODEL_OPTIONS[provider].map((item) => <option key={item} value={item}>{item}</option>)}
-                      </select>
-                    </label>
+                    <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-bold uppercase tracking-wide text-blue-600">当前模型</div>
+                          <div className="mt-1 text-base font-black text-slate-950">{selectedModelMeta?.name || model}</div>
+                          <div className="mt-1 text-xs text-slate-500">{selectedModelMeta?.vendor || provider}</div>
+                        </div>
+                        <Badge tone="blue">默认通道</Badge>
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {MODEL_CATALOG[provider].slice(0, 4).map((item) => {
+                          const active = model === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setModel(item.id)}
+                              className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${active ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-blue-300 hover:bg-white'}`}
+                            >
+                              {item.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2 font-mono text-[11px] leading-5 text-slate-500">{model}</div>
+                    </div>
+
+                    <details className="rounded-2xl border border-slate-200 bg-white p-3">
+                      <summary className="cursor-pointer list-none text-xs font-bold text-slate-500">展开更多模型</summary>
+                      <div className="mt-3 grid max-h-48 gap-2 overflow-auto pr-1">
+                        {MODEL_CATALOG[provider].map((item) => {
+                          const active = model === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setModel(item.id)}
+                              className={`rounded-xl border px-3 py-2 text-left transition ${active ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50'}`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-sm font-semibold text-slate-900">{item.vendor} · {item.name}</div>
+                                  <div className="mt-0.5 font-mono text-[11px] text-slate-400">{item.id}</div>
+                                </div>
+                                {active && <Badge tone="blue">已选</Badge>}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </details>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -372,13 +421,24 @@ export default function WorkbenchPage() {
                     {currentRun && <a href={`/runs/${currentRun.id}`} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">查看完整结果</a>}
                   </div>
                   {currentRun ? (
-                    <div className="space-y-3 text-sm">
-                      <div className="flex justify-between"><span>运行状态</span><b>{currentRun.status}</b></div>
-                      <div className="flex justify-between"><span>Provider / Model</span><b className="max-w-44 truncate font-mono text-xs">{provider} / {model}</b></div>
-                      <div className="flex justify-between"><span>命中 / 实跑</span><b>{currentRun.matchedCases} / {currentRun.actualRunCases}</b></div>
-                      <div className="flex justify-between"><span>解析失败</span><b>{currentRun.parseFailedCases}</b></div>
-                      <div className="flex justify-between"><span>API 失败</span><b>{currentRun.apiFailedCases}</b></div>
-                      <div className="flex justify-between"><span>未参与</span><b>{currentRun.skippedCases}</b></div>
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="rounded-2xl bg-slate-50 p-4">
+                          <div className="text-xs font-bold text-slate-500">准确率</div>
+                          <div className="mt-2 text-3xl font-black text-slate-900">{currentRun.accuracy == null ? '-' : `${Math.round(currentRun.accuracy * 1000) / 10}%`}</div>
+                        </div>
+                        <div className="rounded-2xl bg-slate-50 p-4">
+                          <div className="text-xs font-bold text-slate-500">模型</div>
+                          <div className="mt-2 truncate text-sm font-semibold text-slate-900">{selectedModelMeta ? `${selectedModelMeta.vendor} · ${selectedModelMeta.name}` : `${provider} / ${model}`}</div>
+                        </div>
+                      </div>
+                      <div className="space-y-3 text-sm">
+                        <div className="flex justify-between"><span>运行状态</span><b>{currentRun.status}</b></div>
+                        <div className="flex justify-between"><span>命中 / 实跑</span><b>{currentRun.matchedCases} / {currentRun.actualRunCases}</b></div>
+                        <div className="flex justify-between"><span>解析失败</span><b>{currentRun.parseFailedCases}</b></div>
+                        <div className="flex justify-between"><span>API 失败</span><b>{currentRun.apiFailedCases}</b></div>
+                        <div className="flex justify-between"><span>未参与</span><b>{currentRun.skippedCases}</b></div>
+                      </div>
                     </div>
                   ) : (
                     <p className="text-sm text-slate-500">运行后展示准确率、模型、失败数、未参与统计，并可进入完整结果页。</p>
