@@ -1,7 +1,9 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   ArrowUpRight,
   BarChart3,
   Bot,
@@ -19,7 +21,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
-const cases = [
+const sampleCases = [
   {
     id: 'case_001',
     expected: 'badcase',
@@ -50,18 +52,22 @@ const cases = [
   },
 ];
 
-const runStats = [
-  { label: '准确率', value: '86.4%', hint: '+6.8% vs v12' },
-  { label: '可测试 Case', value: '118', hint: '总计 130' },
-  { label: '未参与', value: '12', hint: '缺标签 8 / 缺 JSON 4' },
-  { label: '运行配置', value: '3×', hint: '重试 1 次' },
-];
-
 const versions = [
   { name: 'v12 baseline', claude: '82.0%', codex: '76.5%' },
   { name: 'v13 zero-count-fix', claude: '86.4%', codex: '81.2%' },
   { name: 'v14 board-rules', claude: '89.1%', codex: '84.8%' },
 ];
+
+const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
+const defaultCaseJson = JSON.stringify(
+  {
+    case_id: 'case_001',
+    input_messages: [{ role: 'user', content: '这里是完整课堂 case JSON。' }],
+    output_messages: [{ role: 'assistant', content: 'goodcase' }],
+  },
+  null,
+  2
+);
 
 function TopNav() {
   const items = [
@@ -104,17 +110,73 @@ function TopNav() {
 
 function SelectCard({ label, value }: { label: string; value: string }) {
   return (
-    <button className="flex w-full items-center justify-between rounded-2xl border border-white/80 bg-white/70 px-4 py-3 text-left shadow-sm backdrop-blur transition hover:bg-white">
+    <div className="flex w-full items-center justify-between rounded-2xl border border-white/80 bg-white/70 px-4 py-3 text-left shadow-sm backdrop-blur">
       <span>
         <span className="block text-xs font-medium text-slate-500">{label}</span>
         <span className="mt-1 block text-sm font-semibold text-slate-950">{value}</span>
       </span>
       <ChevronDown className="h-4 w-4 text-slate-400" />
-    </button>
+    </div>
   );
 }
 
 export default function WorkbenchPage() {
+  const [provider, setProvider] = useState<'claude' | 'codex'>('claude');
+  const [model, setModel] = useState('claude-sonnet-4-6');
+  const [expectedLabel, setExpectedLabel] = useState<'goodcase' | 'badcase'>('badcase');
+  const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
+  const [caseJson, setCaseJson] = useState(defaultCaseJson);
+  const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const [error, setError] = useState('');
+  const [isRunning, setIsRunning] = useState(false);
+
+  const runStats = useMemo(
+    () => [
+      { label: '准确率', value: result?.matched === true ? '100%' : result?.matched === false ? '0%' : '86.4%', hint: result ? '本次单 case 运行' : '+6.8% vs v12' },
+      { label: '可测试 Case', value: '118', hint: '总计 130' },
+      { label: '未参与', value: '12', hint: '缺标签 8 / 缺 JSON 4' },
+      { label: '运行配置', value: '3×', hint: '重试 1 次' },
+    ],
+    [result]
+  );
+
+  async function runSingleCase() {
+    setError('');
+    setResult(null);
+    setIsRunning(true);
+
+    try {
+      let parsedCase: unknown;
+      try {
+        parsedCase = JSON.parse(caseJson);
+      } catch {
+        throw new Error('Case JSON 格式错误，请检查后重试');
+      }
+
+      const response = await fetch('/api/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          model,
+          systemPrompt,
+          caseJson: parsedCase,
+          expectedLabel,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || '评测请求失败');
+      }
+      setResult(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '未知错误');
+    } finally {
+      setIsRunning(false);
+    }
+  }
+
   return (
     <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,#dbeafe,transparent_30%),radial-gradient(circle_at_top_right,#f5d0fe,transparent_30%),linear-gradient(180deg,#ffffff,#faf5ff_45%,#eef2ff)] px-5 py-6 text-slate-950 md:px-8">
       <div className="mx-auto max-w-7xl">
@@ -124,7 +186,7 @@ export default function WorkbenchPage() {
           <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-violet-100 px-3 py-1 text-sm font-semibold text-violet-700">
-                <WandSparkles className="h-4 w-4" /> Chat Prompt MVP
+                <WandSparkles className="h-4 w-4" /> Chat Prompt MVP · Model API 已接入
               </div>
               <h1 className="max-w-3xl text-4xl font-bold tracking-tight md:text-5xl">
                 用 JSON case + CSV 标签，回归评测你的 Prompt。
@@ -134,8 +196,8 @@ export default function WorkbenchPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
-              <button className="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-5 py-3 text-sm font-bold text-white shadow-xl shadow-slate-300">
-                <Play className="h-4 w-4" />运行全部可测试 Case
+              <button onClick={runSingleCase} disabled={isRunning} className="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-5 py-3 text-sm font-bold text-white shadow-xl shadow-slate-300 disabled:cursor-not-allowed disabled:opacity-60">
+                <Play className="h-4 w-4" />{isRunning ? '运行中...' : '运行当前 Case'}
               </button>
               <button className="inline-flex items-center gap-2 rounded-2xl border border-white/80 bg-white/80 px-5 py-3 text-sm font-bold text-slate-700 shadow-sm">
                 <GitCompareArrows className="h-4 w-4" />版本 / Provider 对比
@@ -144,25 +206,35 @@ export default function WorkbenchPage() {
           </div>
         </section>
 
-        <section className="grid gap-5 lg:grid-cols-[420px_1fr]">
+        <section className="grid gap-5 lg:grid-cols-[440px_1fr]">
           <aside className="space-y-5">
             <div className="rounded-[30px] border border-white/80 bg-white/75 p-5 shadow-xl shadow-blue-100/40 backdrop-blur">
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-bold">运行配置</h2>
-                  <p className="text-sm text-slate-500">Prompt 与 Dataset 完全独立，运行时临时组合。</p>
+                  <p className="text-sm text-slate-500">当前先接入单 case 调用，批量调度和持久化下一步接数据库。</p>
                 </div>
                 <ShieldCheck className="h-5 w-5 text-emerald-500" />
               </div>
               <div className="space-y-3">
                 <SelectCard label="Prompt" value="教学 badcase 判定器" />
-                <SelectCard label="Prompt Version" value="v13 zero-count-fix" />
                 <SelectCard label="Dataset" value="数学课回归集 2026-08" />
-                <SelectCard label="Provider" value="Claude / claude-sonnet-4-5" />
-                <div className="grid grid-cols-2 gap-3">
-                  <SelectCard label="并发数" value="3" />
-                  <SelectCard label="失败重试" value="1 次" />
-                </div>
+                <label className="block text-xs font-bold text-slate-500">Provider</label>
+                <select value={provider} onChange={(event) => {
+                  const nextProvider = event.target.value as 'claude' | 'codex';
+                  setProvider(nextProvider);
+                  setModel(nextProvider === 'claude' ? 'claude-sonnet-4-6' : 'gpt-5');
+                }} className="w-full rounded-2xl border border-white/80 bg-white/80 px-4 py-3 text-sm font-semibold outline-none ring-violet-200 focus:ring-4">
+                  <option value="claude">Claude</option>
+                  <option value="codex">Codex / OpenAI Compatible</option>
+                </select>
+                <label className="block text-xs font-bold text-slate-500">Model</label>
+                <input value={model} onChange={(event) => setModel(event.target.value)} className="w-full rounded-2xl border border-white/80 bg-white/80 px-4 py-3 text-sm font-semibold outline-none ring-violet-200 focus:ring-4" />
+                <label className="block text-xs font-bold text-slate-500">CSV 正确标签</label>
+                <select value={expectedLabel} onChange={(event) => setExpectedLabel(event.target.value as 'goodcase' | 'badcase')} className="w-full rounded-2xl border border-white/80 bg-white/80 px-4 py-3 text-sm font-semibold outline-none ring-violet-200 focus:ring-4">
+                  <option value="badcase">badcase</option>
+                  <option value="goodcase">goodcase</option>
+                </select>
               </div>
             </div>
 
@@ -175,7 +247,7 @@ export default function WorkbenchPage() {
                 <Search className="h-5 w-5 text-violet-500" />
               </div>
               <div className="space-y-3">
-                {cases.map((item) => (
+                {sampleCases.map((item) => (
                   <div key={item.id} className="rounded-2xl border border-slate-100 bg-white/80 p-4">
                     <div className="flex items-center justify-between gap-3">
                       <span className="font-semibold">{item.id}</span>
@@ -199,48 +271,63 @@ export default function WorkbenchPage() {
               ))}
             </div>
 
+            <div className="grid gap-5 xl:grid-cols-2">
+              <div className="rounded-[30px] border border-white/80 bg-white/80 p-5 shadow-xl shadow-blue-100/40 backdrop-blur">
+                <h2 className="text-xl font-bold">待测 systemprompt</h2>
+                <textarea value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} className="mt-4 h-56 w-full rounded-2xl border border-slate-100 bg-white/80 p-4 text-sm leading-6 outline-none ring-violet-200 focus:ring-4" />
+              </div>
+              <div className="rounded-[30px] border border-white/80 bg-white/80 p-5 shadow-xl shadow-blue-100/40 backdrop-blur">
+                <h2 className="text-xl font-bold">完整 case JSON（作为 userprompt）</h2>
+                <textarea value={caseJson} onChange={(event) => setCaseJson(event.target.value)} className="mt-4 h-56 w-full rounded-2xl border border-slate-100 bg-white/80 p-4 font-mono text-xs leading-5 outline-none ring-violet-200 focus:ring-4" />
+              </div>
+            </div>
+
             <div className="rounded-[30px] border border-white/80 bg-white/80 p-5 shadow-xl shadow-blue-100/40 backdrop-blur">
               <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                 <div>
-                  <h2 className="text-xl font-bold">实时运行结果</h2>
-                  <p className="text-sm text-slate-500">容错解析模型输出中的 goodcase / badcase，并保留原始输出。</p>
+                  <h2 className="text-xl font-bold">单次运行结果</h2>
+                  <p className="text-sm text-slate-500">调用 Model 平台 OpenAI 兼容接口，容错解析 goodcase / badcase。</p>
                 </div>
                 <span className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1 text-sm font-bold text-emerald-700">
-                  <RefreshCcw className="h-4 w-4" /> running · 27 / 118
+                  <RefreshCcw className="h-4 w-4" /> {isRunning ? 'running' : 'ready'}
                 </span>
               </div>
+              {error && (
+                <div className="mb-4 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                  <AlertCircle className="mt-0.5 h-4 w-4" />
+                  <div>{error}</div>
+                </div>
+              )}
               <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                     <tr>
-                      <th className="px-4 py-3">case_id</th>
+                      <th className="px-4 py-3">Provider</th>
                       <th className="px-4 py-3">期望</th>
-                      <th className="px-4 py-3">模型输出</th>
+                      <th className="px-4 py-3">解析标签</th>
                       <th className="px-4 py-3">结果</th>
                       <th className="px-4 py-3">耗时</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {cases.map((item, index) => (
-                      <tr key={item.id} className="border-t border-slate-100">
-                        <td className="px-4 py-4 font-semibold">{item.id}</td>
-                        <td className="px-4 py-4">{item.expected}</td>
-                        <td className="px-4 py-4">{item.predicted}</td>
-                        <td className="px-4 py-4">
-                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
-                            item.status === '命中'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : item.status === '解析失败'
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-rose-100 text-rose-700'
-                          }`}>
-                            {item.status === '命中' ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
-                            {item.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4 text-slate-500">{1200 + index * 180}ms</td>
-                      </tr>
-                    ))}
+                    <tr className="border-t border-slate-100">
+                      <td className="px-4 py-4 font-semibold">{String(result?.provider || provider)}</td>
+                      <td className="px-4 py-4">{expectedLabel}</td>
+                      <td className="px-4 py-4">{String(result?.predictedLabel || '-')}</td>
+                      <td className="px-4 py-4">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
+                          result?.matched === true
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : result?.matched === false
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-slate-100 text-slate-600'
+                        }`}>
+                          {result?.matched === true ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
+                          {result?.matched === true ? '命中' : result?.matched === false ? '未命中' : '未运行'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 text-slate-500">{String(result?.latencyMs || '-')}ms</td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
@@ -276,11 +363,11 @@ export default function WorkbenchPage() {
                   </div>
                   <div>
                     <h2 className="font-bold">原始模型输出</h2>
-                    <p className="text-sm text-slate-500">case_017 · Claude</p>
+                    <p className="text-sm text-slate-500">{provider} · {model}</p>
                   </div>
                 </div>
                 <pre className="min-h-44 whitespace-pre-wrap rounded-2xl bg-slate-950 p-4 text-xs leading-6 text-slate-100">
-{`这是一个 goodcase\n\n解析结果：goodcase\n期望标签：badcase\n结论：未命中\n备注：模型未识别板书状态未收束的问题。`}
+{String(result?.rawModelOutput || '运行后这里会展示模型原始输出。\n\n如果提示 MODEL_API_KEY 未配置，请在 Rush 环境变量面板中添加：\nMODEL_API_KEY=sk-mg-xxx\nMODEL_BASE_URL=https://model.zhenguanyu.com/v1')}
                 </pre>
                 <button className="mt-4 inline-flex items-center gap-2 rounded-2xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-violet-200">
                   查看完整 Case <ArrowUpRight className="h-4 w-4" />

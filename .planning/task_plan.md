@@ -36,13 +36,11 @@
 - 使用假数据展示三种视觉方向：专业后台风、AI 工具风、极简工程风
 - 用户因预览环境仍不可见，最终直接选择方案 2：AI 工具风
 
-### Phase 8: AI 工具风正式页面骨架 - complete
-- 将正式页面视觉方向设为 AI 工具风
-- 创建 `/workbench` 工作台页面
-- 创建 `/prompts` Prompt 管理页面
-- 创建 `/datasets` Dataset 管理页面
-- 将首页 `/` 指向 `/workbench`
-- 已完成日志检查、build 和服务健康验证
+### Phase 9: Model 平台接入 - complete
+- 按 `model-integration` skill 接入 Model 平台 OpenAI 兼容 Chat Completions
+- 新增 `/api/evaluate` 服务端评测接口
+- 新增 `lib/model-gateway.ts`，封装 provider/model、完整 case JSON userprompt、goodcase/badcase 容错解析
+- 工作台支持输入 systemprompt、完整 case JSON、CSV 正确标签，并运行单 case 评测
 
 
 ### Phase 4: 集成权限控制 - complete

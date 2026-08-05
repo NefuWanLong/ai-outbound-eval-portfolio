@@ -21,4 +21,6 @@
 - 已按方案 2：AI 工具风创建正式页面骨架：`/workbench`、`/prompts`、`/datasets`。
 - 首页 `/` 已恢复指向正式工作台内容（不再作为临时风格预览入口）；`/style-preview` 仍保留为公开预览页。
 - `pnpm run build` 已通过，新增路由均出现在构建输出中：`/workbench`、`/prompts`、`/datasets`。
-- 开发服务健康检查：`curl -I http://localhost:8000` 返回 307 登录重定向，符合已接入登录/权限后的预期；`/style-preview` 与 `/api/rush-bridge` 返回 200。
+- 已按 `model-integration` skill 接入 Model 平台 OpenAI 兼容调用：新增 `lib/model-gateway.ts` 与 `app/api/evaluate/route.ts`。
+- `/workbench` 已支持配置 provider/model、输入待测 systemprompt、粘贴完整 case JSON、选择 CSV 标签并调用 `/api/evaluate` 执行单 case 评测。
+- `pnpm run build` 已通过；`/api/evaluate` 当前被权限中间件保护，未登录访问会 307 跳登录页，符合已接入登录/权限后的默认策略。
