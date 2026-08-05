@@ -17,7 +17,7 @@ export async function GET(request: Request) {
      join jotl97ayswo1_datasets d on d.id = r.dataset_id
      join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
      ${where}
-     order by r.started_at desc limit 50`,
+     order by r.started_at desc, r.id desc limit 50`,
     params
   );
   return NextResponse.json({ runs: rows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, datasetName: row.dataset_name, versionName: row.version_name })) });

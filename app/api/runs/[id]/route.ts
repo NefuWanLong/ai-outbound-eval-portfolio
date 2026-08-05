@@ -38,7 +38,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
      where i.run_id = $1
      order by
        case when i.matched is false then 0 when i.status <> 'completed' then 1 else 2 end,
-       i.created_at asc`,
+       i.created_at asc,
+       i.id asc`,
     [id]
   );
 
