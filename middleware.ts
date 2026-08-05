@@ -34,6 +34,7 @@ const PUBLIC_PATHS = [
   '/api/public', // 公开 API
   '/api/rush-bridge', // Rush Bridge 预览通信脚本
   '/style-preview', // 临时视觉风格预览页
+  '/style-preview/', // 临时视觉风格预览页（兼容尾斜杠）
 ];
 
 /**
