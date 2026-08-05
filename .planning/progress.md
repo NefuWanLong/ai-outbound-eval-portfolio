@@ -24,3 +24,8 @@
 - 已按 `model-integration` skill 接入 Model 平台 OpenAI 兼容调用：新增 `lib/model-gateway.ts` 与 `app/api/evaluate/route.ts`。
 - `/workbench` 已支持配置 provider/model、输入待测 systemprompt、粘贴完整 case JSON、选择 CSV 标签并调用 `/api/evaluate` 执行单 case 评测。
 - `pnpm run build` 已通过；`/api/evaluate` 当前被权限中间件保护，未登录访问会 307 跳登录页，符合已接入登录/权限后的默认策略。
+- 已补齐 PromptEval MVP 的持久化数据结构：新增 migration、同步 `supabase/full-schema.sql`，并通过 `pnpm run db:init` 初始化数据库成功。
+- 已新增服务端 DB/types/case/run 工具模块，以及 Prompt、Dataset、Case、Run、Compare API 路由。
+- 已将 `/workbench`、`/prompts`、`/datasets` 接入真实 API：Prompt 可新建/编辑/保存版本，Dataset 可新建/上传 JSON/上传 JSON 文件夹/上传 CSV/手动粘贴 JSON，Workbench 可选择真实 Prompt/Dataset/Case 并创建运行记录。
+- 已修复 `app/api/supabase/route.ts` 坏引用并更新 `app/layout.tsx` metadata 为 PromptEval 平台名称。
+- 最新 `pnpm run build` 已通过。仍存在已知环境警告：native SWC 因 GLIBC 版本不足降级到 WASM、middleware 文件约定 deprecated；不阻塞构建。

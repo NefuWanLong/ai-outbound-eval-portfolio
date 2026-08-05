@@ -1,0 +1,238 @@
+import crypto from 'node:crypto';
+import { queryOne, queryRows, query } from './db';
+import { runEvaluation, type Provider, type CaseLabel } from './model-gateway';
+import type { EvaluationRunRecord, EvaluationRunItemRecord, RunScope } from './prompt-eval-types';
+
+export function hashPrompt(systemPrompt: string) {
+  return crypto.createHash('sha256').update(systemPrompt).digest('hex');
+}
+
+export async function createOrReusePromptVersion(input: {
+  promptId: string;
+  systemPrompt: string;
+  versionName?: string;
+  note?: string;
+  versionType: 'manual' | 'run_snapshot';
+}) {
+  const contentHash = hashPrompt(input.systemPrompt);
+  const existing = await queryOne<{ id: string }>(
+    'select id from jotl97ayswo1_prompt_versions where prompt_id = $1 and content_hash = $2',
+    [input.promptId, contentHash]
+  );
+  if (existing) return existing.id;
+
+  const version = await queryOne<{ id: string }>(
+    `insert into jotl97ayswo1_prompt_versions (prompt_id, version_name, system_prompt, note, version_type, content_hash)
+     values ($1, $2, $3, $4, $5, $6)
+     returning id`,
+    [
+      input.promptId,
+      input.versionName || `${input.versionType === 'manual' ? 'v' : 'run-snapshot'}-${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}`,
+      input.systemPrompt,
+      input.note || null,
+      input.versionType,
+      contentHash,
+    ]
+  );
+
+  if (!version) throw new Error('Failed to create prompt version');
+  return version.id;
+}
+
+export async function runWithRetry<T>(task: () => Promise<T>, retryCount: number) {
+  let attempts = 0;
+  let lastError: unknown;
+  while (attempts <= retryCount) {
+    try {
+      return { ok: true as const, value: await task(), attempts };
+    } catch (error) {
+      lastError = error;
+      attempts += 1;
+      if (attempts > retryCount) break;
+    }
+  }
+  return { ok: false as const, error: lastError, attempts: Math.max(0, attempts - 1) };
+}
+
+export async function mapWithConcurrency<T, R>(items: T[], concurrency: number, worker: (item: T, index: number) => Promise<R>) {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length || 1));
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex;
+        nextIndex += 1;
+        results[currentIndex] = await worker(items[currentIndex], currentIndex);
+      }
+    })
+  );
+
+  return results;
+}
+
+export function summarizeSkipped(cases: Array<{ status: string; testable: boolean }>) {
+  const summary: Record<string, number> = {};
+  for (const item of cases) {
+    if (item.testable) continue;
+    summary[item.status] = (summary[item.status] || 0) + 1;
+  }
+  return summary;
+}
+
+function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
+  return {
+    id: String(row.id),
+    promptId: String(row.prompt_id),
+    promptVersionId: String(row.prompt_version_id),
+    datasetId: String(row.dataset_id),
+    provider: row.provider as Provider,
+    model: String(row.model),
+    runScope: row.run_scope as RunScope,
+    concurrency: Number(row.concurrency),
+    retryCount: Number(row.retry_count),
+    status: row.status as EvaluationRunRecord['status'],
+    totalCases: Number(row.total_cases),
+    testableCases: Number(row.testable_cases),
+    actualRunCases: Number(row.actual_run_cases),
+    matchedCases: Number(row.matched_cases),
+    mismatchedCases: Number(row.mismatched_cases),
+    parseFailedCases: Number(row.parse_failed_cases),
+    apiFailedCases: Number(row.api_failed_cases),
+    skippedCases: Number(row.skipped_cases),
+    accuracy: row.accuracy === null ? null : Number(row.accuracy),
+    skippedSummary: (row.skipped_summary as Record<string, number>) || {},
+    startedAt: String(row.started_at),
+    finishedAt: row.finished_at ? String(row.finished_at) : null,
+  };
+}
+
+export async function executeEvaluationRun(input: {
+  promptId: string;
+  datasetId: string;
+  provider: Provider;
+  model: string;
+  systemPrompt: string;
+  runScope: RunScope;
+  caseIds?: string[];
+  filters?: { status?: string; label?: string; search?: string };
+  concurrency: number;
+  retryCount: number;
+}) {
+  const promptVersionId = await createOrReusePromptVersion({
+    promptId: input.promptId,
+    systemPrompt: input.systemPrompt,
+    versionType: 'run_snapshot',
+    note: '运行时自动快照',
+  });
+
+  const allCases = await queryRows<Record<string, unknown>>(
+    `select * from jotl97ayswo1_cases where dataset_id = $1 order by case_id asc, version_no desc`,
+    [input.datasetId]
+  );
+
+  let runnable = allCases.filter((item) => item.testable === true);
+  if (input.runScope === 'selected' || input.runScope === 'single') {
+    const ids = new Set(input.caseIds || []);
+    runnable = runnable.filter((item) => ids.has(String(item.id)) || ids.has(String(item.case_id)));
+  }
+  if (input.runScope === 'filtered' && input.filters) {
+    if (input.filters.status) runnable = runnable.filter((item) => String(item.status) === input.filters?.status);
+    if (input.filters.label) runnable = runnable.filter((item) => String(item.csv_label) === input.filters?.label);
+    if (input.filters.search) {
+      const search = input.filters.search.toLowerCase();
+      runnable = runnable.filter((item) => `${item.case_id} ${item.csv_description || ''}`.toLowerCase().includes(search));
+    }
+  }
+
+  const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
+  const run = await queryOne<Record<string, unknown>>(
+    `insert into jotl97ayswo1_evaluation_runs
+     (prompt_id, prompt_version_id, dataset_id, provider, model, run_scope, concurrency, retry_count, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,'running',$9,$10,$11,$12,$13::jsonb)
+     returning *`,
+    [input.promptId, promptVersionId, input.datasetId, input.provider, input.model, input.runScope, input.concurrency, input.retryCount, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+  );
+  if (!run) throw new Error('Failed to create evaluation run');
+
+  const runId = String(run.id);
+  await mapWithConcurrency(runnable, input.concurrency, async (item) => {
+    const expectedLabel = item.csv_label as CaseLabel;
+    const retryResult = await runWithRetry(
+      () => runEvaluation({ provider: input.provider, model: input.model, systemPrompt: input.systemPrompt, caseJson: item.case_json }),
+      input.retryCount
+    );
+
+    if (!retryResult.ok) {
+      const message = retryResult.error instanceof Error ? retryResult.error.message : 'Model API failed';
+      await query(
+        `insert into jotl97ayswo1_evaluation_run_items
+         (run_id, case_db_id, case_id, expected_label, status, error_message, retry_attempts)
+         values ($1,$2,$3,$4,'failed',$5,$6)`,
+        [runId, item.id, item.case_id, expectedLabel, message, retryResult.attempts]
+      );
+      return;
+    }
+
+    const result = retryResult.value;
+    const isParseFailed = result.predictedLabel === 'unknown';
+    const matched = !isParseFailed ? result.predictedLabel === expectedLabel : false;
+    await query(
+      `insert into jotl97ayswo1_evaluation_run_items
+       (run_id, case_db_id, case_id, expected_label, raw_model_output, predicted_label, matched, status, latency_ms, retry_attempts)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [runId, item.id, item.case_id, expectedLabel, result.rawModelOutput, result.predictedLabel, matched, isParseFailed ? 'parse_failed' : 'completed', result.latencyMs, retryResult.attempts]
+    );
+  });
+
+  const counts = await queryOne<Record<string, unknown>>(
+    `select
+       count(*)::int as actual_run_cases,
+       count(*) filter (where matched is true)::int as matched_cases,
+       count(*) filter (where matched is false and status = 'completed')::int as mismatched_cases,
+       count(*) filter (where status = 'parse_failed')::int as parse_failed_cases,
+       count(*) filter (where status = 'failed')::int as api_failed_cases
+     from jotl97ayswo1_evaluation_run_items where run_id = $1`,
+    [runId]
+  );
+
+  const actual = Number(counts?.actual_run_cases || 0);
+  const matched = Number(counts?.matched_cases || 0);
+  const accuracy = actual > 0 ? matched / actual : null;
+  const updated = await queryOne<Record<string, unknown>>(
+    `update jotl97ayswo1_evaluation_runs set
+      status = 'completed',
+      actual_run_cases = $2,
+      matched_cases = $3,
+      mismatched_cases = $4,
+      parse_failed_cases = $5,
+      api_failed_cases = $6,
+      accuracy = $7,
+      finished_at = now()
+     where id = $1 returning *`,
+    [runId, actual, matched, Number(counts?.mismatched_cases || 0), Number(counts?.parse_failed_cases || 0), Number(counts?.api_failed_cases || 0), accuracy]
+  );
+
+  return toRunRecord(updated || run);
+}
+
+export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    caseDbId: row.case_db_id ? String(row.case_db_id) : null,
+    caseId: String(row.case_id),
+    expectedLabel: row.expected_label as CaseLabel | null,
+    rawModelOutput: row.raw_model_output ? String(row.raw_model_output) : null,
+    predictedLabel: row.predicted_label as CaseLabel | null,
+    matched: row.matched === null ? null : row.matched === true,
+    status: row.status as EvaluationRunItemRecord['status'],
+    latencyMs: row.latency_ms === null ? null : Number(row.latency_ms),
+    errorMessage: row.error_message ? String(row.error_message) : null,
+    retryAttempts: Number(row.retry_attempts || 0),
+    createdAt: String(row.created_at),
+  };
+}
+
+export { toRunRecord };

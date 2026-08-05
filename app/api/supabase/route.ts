@@ -1,13 +1,13 @@
-import { type NextRequest, NextResponse } from 'next/server';
-import { rawQuery } from './lib/db-helpers';
+import { NextResponse } from 'next/server';
+import { queryOne } from '@/lib/db';
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const existingProject = await rawQuery("SELECT 'HELLO WORLD'");
-    return NextResponse.json(existingProject);
-  } catch (_error) {
+    const result = await queryOne<{ ok: number }>('select 1 as ok');
+    return NextResponse.json({ success: true, result });
+  } catch (error) {
     return NextResponse.json(
-      { error: 'Internal server error' },
+      { success: false, error: error instanceof Error ? error.message : 'Internal server error' },
       { status: 500 }
     );
   }

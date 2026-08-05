@@ -1,0 +1,109 @@
+create extension if not exists pgcrypto;
+
+create table if not exists jotl97ayswo1_prompts (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  description text,
+  tags text[] not null default '{}',
+  draft_system_prompt text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists jotl97ayswo1_prompt_versions (
+  id uuid primary key default gen_random_uuid(),
+  prompt_id uuid not null references jotl97ayswo1_prompts(id) on delete cascade,
+  version_name text not null,
+  system_prompt text not null,
+  note text,
+  version_type text not null default 'manual' check (version_type in ('manual', 'run_snapshot')),
+  content_hash text not null,
+  created_at timestamptz not null default now(),
+  unique (prompt_id, content_hash)
+);
+
+create table if not exists jotl97ayswo1_datasets (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  description text,
+  tags text[] not null default '{}',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists jotl97ayswo1_cases (
+  id uuid primary key default gen_random_uuid(),
+  dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
+  case_id text not null,
+  case_json jsonb,
+  case_json_file_name text,
+  csv_label text,
+  csv_description text,
+  csv_ground_truth text,
+  csv_source_trace_url text,
+  csv_case_category_raw text,
+  status text not null default 'missing_label' check (status in ('ready', 'missing_json', 'missing_label', 'invalid_json', 'invalid_label', 'duplicate_pending')),
+  testable boolean not null default false,
+  version_no integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (dataset_id, case_id, version_no)
+);
+
+create table if not exists jotl97ayswo1_import_batches (
+  id uuid primary key default gen_random_uuid(),
+  dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
+  import_type text not null check (import_type in ('json', 'json_folder', 'csv', 'manual_json')),
+  duplicate_strategy text not null default 'overwrite' check (duplicate_strategy in ('overwrite', 'skip', 'version')),
+  total_count integer not null default 0,
+  success_count integer not null default 0,
+  error_count integer not null default 0,
+  report jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists jotl97ayswo1_evaluation_runs (
+  id uuid primary key default gen_random_uuid(),
+  prompt_id uuid not null references jotl97ayswo1_prompts(id) on delete cascade,
+  prompt_version_id uuid not null references jotl97ayswo1_prompt_versions(id) on delete cascade,
+  dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
+  provider text not null check (provider in ('claude', 'codex')),
+  model text not null,
+  run_scope text not null default 'single' check (run_scope in ('single', 'all', 'filtered', 'selected')),
+  concurrency integer not null default 3,
+  retry_count integer not null default 1,
+  status text not null default 'pending' check (status in ('pending', 'running', 'completed', 'failed', 'cancelled')),
+  total_cases integer not null default 0,
+  testable_cases integer not null default 0,
+  actual_run_cases integer not null default 0,
+  matched_cases integer not null default 0,
+  mismatched_cases integer not null default 0,
+  parse_failed_cases integer not null default 0,
+  api_failed_cases integer not null default 0,
+  skipped_cases integer not null default 0,
+  accuracy numeric,
+  skipped_summary jsonb not null default '{}'::jsonb,
+  started_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+
+create table if not exists jotl97ayswo1_evaluation_run_items (
+  id uuid primary key default gen_random_uuid(),
+  run_id uuid not null references jotl97ayswo1_evaluation_runs(id) on delete cascade,
+  case_db_id uuid references jotl97ayswo1_cases(id) on delete set null,
+  case_id text not null,
+  expected_label text,
+  raw_model_output text,
+  predicted_label text,
+  matched boolean,
+  status text not null default 'pending' check (status in ('pending', 'running', 'retrying', 'completed', 'failed', 'parse_failed', 'skipped')),
+  latency_ms integer,
+  error_message text,
+  retry_attempts integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
+create index if not exists jotl97ayswo1_cases_dataset_idx on jotl97ayswo1_cases(dataset_id, status, case_id);
+create index if not exists jotl97ayswo1_runs_lookup_idx on jotl97ayswo1_evaluation_runs(prompt_id, dataset_id, provider, started_at desc);
+create index if not exists jotl97ayswo1_run_items_run_idx on jotl97ayswo1_evaluation_run_items(run_id, case_id);

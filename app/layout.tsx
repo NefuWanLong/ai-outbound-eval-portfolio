@@ -4,9 +4,8 @@ import { RushBridgeScript } from './_rush-bridge-script';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Next.js Fullstack App',
-  description:
-    'A fullstack Next.js application with React, TypeScript, and Tailwind CSS',
+  title: 'PromptEval Regression Console',
+  description: 'Prompt 调试、Dataset 管理与回归评测平台',
 };
 
 export default function RootLayout({

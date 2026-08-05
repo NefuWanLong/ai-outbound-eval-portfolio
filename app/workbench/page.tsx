@@ -1,336 +1,103 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import {
-  Activity,
-  AlertCircle,
-  ArrowUpRight,
-  BarChart3,
-  Bot,
-  CheckCircle2,
-  ChevronDown,
-  Database,
-  FileText,
-  GitCompareArrows,
-  Layers3,
-  Play,
-  RefreshCcw,
-  Search,
-  Settings2,
-  ShieldCheck,
-  TerminalSquare,
-  XCircle,
-} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Activity, BarChart3, CheckCircle2, Database, GitCompareArrows, Play, RefreshCcw, Search, TerminalSquare } from 'lucide-react';
 
-const sampleCases = [
-  { id: 'case_001', expected: 'badcase', predicted: 'badcase', status: '命中', note: '模型把 4600000 描述为有 6 个 0' },
-  { id: 'case_010', expected: 'goodcase', predicted: 'goodcase', status: '命中', note: '流程完整，标签正确' },
-  { id: 'case_017', expected: 'badcase', predicted: 'goodcase', status: '未命中', note: '没有识别板书收束问题' },
-  { id: 'case_032', expected: 'badcase', predicted: 'unknown', status: '解析失败', note: '输出同时包含 goodcase 与 badcase' },
-];
-
-const versions = [
-  { name: 'v12 baseline', claude: '82.0%', codex: '76.5%' },
-  { name: 'v13 zero-count-fix', claude: '86.4%', codex: '81.2%' },
-  { name: 'v14 board-rules', claude: '89.1%', codex: '84.8%' },
-];
+type Provider = 'claude' | 'codex';
+type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null };
+type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
+type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
+type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null };
+type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
-const defaultCaseJson = JSON.stringify(
-  {
-    case_id: 'case_001',
-    input_messages: [{ role: 'user', content: '这里是完整课堂 case JSON。' }],
-    output_messages: [{ role: 'assistant', content: 'goodcase' }],
-  },
-  null,
-  2
-);
 
 function Sidebar() {
-  const items = [
-    { href: '/workbench', label: '评测工作台', icon: Activity, active: true },
-    { href: '/prompts', label: 'Prompt 管理', icon: TerminalSquare },
-    { href: '/datasets', label: 'Dataset 管理', icon: Database },
-  ];
-
-  return (
-    <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block">
-      <div className="mb-8 flex items-center gap-3 px-2">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-sm font-black text-white">PE</div>
-        <div>
-          <div className="text-sm font-bold text-white">PromptEval</div>
-          <div className="text-xs text-slate-500">Regression Console</div>
-        </div>
-      </div>
-      <nav className="space-y-1">
-        {items.map((item) => {
-          const Icon = item.icon;
-          return (
-            <a
-              key={item.href}
-              href={item.href}
-              className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
-                item.active ? 'bg-blue-600 text-white shadow-lg shadow-blue-950/40' : 'text-slate-400 hover:bg-slate-900 hover:text-white'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              {item.label}
-            </a>
-          );
-        })}
-      </nav>
-      <div className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-        <div className="mb-2 flex items-center gap-2 text-sm font-bold text-white"><ShieldCheck className="h-4 w-4 text-emerald-400" />能力状态</div>
-        <div className="space-y-2 text-xs text-slate-400">
-          <div className="flex justify-between"><span>登录认证</span><span className="text-emerald-400">已接入</span></div>
-          <div className="flex justify-between"><span>权限控制</span><span className="text-emerald-400">已接入</span></div>
-          <div className="flex justify-between"><span>Model API</span><span className="text-emerald-400">已接入</span></div>
-        </div>
-      </div>
-    </aside>
-  );
+  return <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block"><div className="mb-8 flex items-center gap-3 px-2"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-sm font-black text-white">PE</div><div><div className="text-sm font-bold text-white">PromptEval</div><div className="text-xs text-slate-500">Regression Console</div></div></div><nav className="space-y-1"><a href="/workbench" className="flex items-center gap-3 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white"><Activity className="h-4 w-4" />评测工作台</a><a href="/prompts" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><TerminalSquare className="h-4 w-4" />Prompt 管理</a><a href="/datasets" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white"><Database className="h-4 w-4" />Dataset 管理</a></nav></aside>;
 }
 
-function SelectCard({ label, value }: { label: string; value: string }) {
-  return (
-    <button className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left shadow-sm transition hover:border-blue-300">
-      <span>
-        <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</span>
-        <span className="mt-0.5 block text-sm font-semibold text-slate-900">{value}</span>
-      </span>
-      <ChevronDown className="h-4 w-4 text-slate-400" />
-    </button>
-  );
-}
-
-function StatusPill({ children, tone = 'slate' }: { children: React.ReactNode; tone?: 'slate' | 'green' | 'red' | 'blue' | 'amber' }) {
-  const styles = {
-    slate: 'bg-slate-100 text-slate-700',
-    green: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200',
-    red: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200',
-    blue: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200',
-    amber: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200',
-  }[tone];
-  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${styles}`}>{children}</span>;
+function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?: 'slate' | 'green' | 'red' | 'amber' | 'blue' }) {
+  const cls = { slate: 'bg-slate-100 text-slate-700', green: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200', red: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200', amber: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200', blue: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200' }[tone];
+  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${cls}`}>{children}</span>;
 }
 
 export default function WorkbenchPage() {
-  const [provider, setProvider] = useState<'claude' | 'codex'>('claude');
+  const [prompts, setPrompts] = useState<Prompt[]>([]);
+  const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [cases, setCases] = useState<CaseItem[]>([]);
+  const [selectedPromptId, setSelectedPromptId] = useState('');
+  const [selectedDatasetId, setSelectedDatasetId] = useState('');
+  const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
+  const [provider, setProvider] = useState<Provider>('claude');
   const [model, setModel] = useState('claude-sonnet-4-6');
-  const [expectedLabel, setExpectedLabel] = useState<'goodcase' | 'badcase'>('badcase');
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
-  const [caseJson, setCaseJson] = useState(defaultCaseJson);
-  const [result, setResult] = useState<Record<string, unknown> | null>(null);
-  const [error, setError] = useState('');
-  const [isRunning, setIsRunning] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [labelFilter, setLabelFilter] = useState('');
+  const [concurrency, setConcurrency] = useState(3);
+  const [retryCount, setRetryCount] = useState(1);
+  const [running, setRunning] = useState(false);
+  const [message, setMessage] = useState('');
+  const [currentRun, setCurrentRun] = useState<Run | null>(null);
+  const [runItems, setRunItems] = useState<RunItem[]>([]);
 
-  const runStats = useMemo(
-    () => [
-      { label: '准确率', value: result?.matched === true ? '100%' : result?.matched === false ? '0%' : '86.4%', hint: result ? '本次单 case 运行' : '+6.8% vs v12' },
-      { label: '可测试 Case', value: '118', hint: '总计 130' },
-      { label: '未参与', value: '12', hint: '缺标签 8 / 缺 JSON 4' },
-      { label: '运行配置', value: '3×', hint: '重试 1 次' },
-    ],
-    [result]
-  );
-
-  async function runSingleCase() {
-    setError('');
-    setResult(null);
-    setIsRunning(true);
-
+  async function loadBase() {
+    setMessage('');
     try {
-      let parsedCase: unknown;
-      try {
-        parsedCase = JSON.parse(caseJson);
-      } catch {
-        throw new Error('Case JSON 格式错误，请检查后重试');
-      }
-
-      const response = await fetch('/api/evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, model, systemPrompt, caseJson: parsedCase, expectedLabel }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || '评测请求失败');
-      setResult(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '未知错误');
-    } finally {
-      setIsRunning(false);
-    }
+      const [promptRes, datasetRes] = await Promise.all([fetch('/api/prompts'), fetch('/api/datasets')]);
+      const promptData = await promptRes.json();
+      const datasetData = await datasetRes.json();
+      if (!promptRes.ok) throw new Error(promptData.error || '加载 Prompt 失败');
+      if (!datasetRes.ok) throw new Error(datasetData.error || '加载 Dataset 失败');
+      setPrompts(promptData.prompts || []);
+      setDatasets(datasetData.datasets || []);
+      const promptId = selectedPromptId || promptData.prompts?.[0]?.id || '';
+      const datasetId = selectedDatasetId || datasetData.datasets?.[0]?.id || '';
+      setSelectedPromptId(promptId);
+      setSelectedDatasetId(datasetId);
+      const selected = promptData.prompts?.find((item: Prompt) => item.id === promptId);
+      if (selected?.draftSystemPrompt) setSystemPrompt(selected.draftSystemPrompt);
+    } catch (error) { setMessage(error instanceof Error ? error.message : '加载失败'); }
   }
 
-  return (
-    <main className="flex min-h-screen bg-slate-100 text-slate-950">
-      <Sidebar />
-      <section className="min-w-0 flex-1">
-        <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-            <div>
-              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><Layers3 className="h-4 w-4" />Prompt 回归评测平台</div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-950">评测工作台</h1>
-              <p className="mt-1 text-sm text-slate-500">systemprompt + 完整 JSON case → goodcase / badcase → 对比 CSV case_category。</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button onClick={runSingleCase} disabled={isRunning} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-60">
-                <Play className="h-4 w-4" />{isRunning ? '运行中...' : '运行当前 Case'}
-              </button>
-              <button className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">
-                <GitCompareArrows className="h-4 w-4" />对比报告
-              </button>
-              <button className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">
-                <Settings2 className="h-4 w-4" />运行设置
-              </button>
-            </div>
-          </div>
-        </header>
+  async function loadCases(datasetId = selectedDatasetId) {
+    if (!datasetId) { setCases([]); return; }
+    const params = new URLSearchParams();
+    if (statusFilter) params.set('status', statusFilter);
+    if (labelFilter) params.set('label', labelFilter);
+    if (search) params.set('search', search);
+    const response = await fetch(`/api/datasets/${datasetId}/cases?${params}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '加载 Case 失败');
+    setCases(data.cases || []);
+    setSelectedCaseIds([]);
+  }
 
-        <div className="px-5 py-5 md:px-8">
-          <section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {runStats.map((item) => (
-              <div key={item.label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-xs font-bold uppercase tracking-wide text-slate-500">{item.label}</div>
-                <div className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{item.value}</div>
-                <div className="mt-1 text-xs font-medium text-slate-500">{item.hint}</div>
-              </div>
-            ))}
-          </section>
+  useEffect(() => { loadBase(); }, []);
+  useEffect(() => { loadCases().catch((error) => setMessage(error.message)); }, [selectedDatasetId, statusFilter, labelFilter]);
 
-          <section className="grid gap-5 xl:grid-cols-[390px_1fr]">
-            <aside className="space-y-5">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-4 flex items-center justify-between">
-                  <div>
-                    <h2 className="text-base font-bold">运行配置</h2>
-                    <p className="text-xs text-slate-500">单 case API 已接入，批量调度下一步接数据库。</p>
-                  </div>
-                  <StatusPill tone="green">ready</StatusPill>
-                </div>
-                <div className="space-y-3">
-                  <SelectCard label="Prompt" value="教学 badcase 判定器" />
-                  <SelectCard label="Dataset" value="数学课回归集 2026-08" />
-                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
-                    <label className="block text-xs font-bold text-slate-500">Provider
-                      <select value={provider} onChange={(event) => {
-                        const nextProvider = event.target.value as 'claude' | 'codex';
-                        setProvider(nextProvider);
-                        setModel(nextProvider === 'claude' ? 'claude-sonnet-4-6' : 'gpt-5');
-                      }} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500">
-                        <option value="claude">Claude</option>
-                        <option value="codex">Codex / OpenAI Compatible</option>
-                      </select>
-                    </label>
-                    <label className="block text-xs font-bold text-slate-500">CSV 正确标签
-                      <select value={expectedLabel} onChange={(event) => setExpectedLabel(event.target.value as 'goodcase' | 'badcase')} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500">
-                        <option value="badcase">badcase</option>
-                        <option value="goodcase">goodcase</option>
-                      </select>
-                    </label>
-                  </div>
-                  <label className="block text-xs font-bold text-slate-500">Model
-                    <input value={model} onChange={(event) => setModel(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500" />
-                  </label>
-                </div>
-              </div>
+  const selectedPrompt = prompts.find((item) => item.id === selectedPromptId);
+  const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
+  const stats = useMemo(() => ({ total: selectedDataset?.totalCases || cases.length, ready: selectedDataset?.readyCases || cases.filter((item) => item.testable).length }), [selectedDataset, cases]);
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-4 flex items-center justify-between">
-                  <div>
-                    <h2 className="text-base font-bold">Case List</h2>
-                    <p className="text-xs text-slate-500">缺少 JSON 或 CSV 标签时不可测试。</p>
-                  </div>
-                  <Search className="h-4 w-4 text-slate-400" />
-                </div>
-                <div className="space-y-2">
-                  {sampleCases.map((item) => (
-                    <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-mono text-sm font-semibold text-slate-900">{item.id}</span>
-                        <StatusPill tone={item.expected === 'goodcase' ? 'green' : 'red'}>{item.expected}</StatusPill>
-                      </div>
-                      <p className="mt-2 text-xs leading-5 text-slate-500">{item.note}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </aside>
+  async function run(scope: 'single' | 'selected' | 'filtered' | 'all', caseId?: string) {
+    if (!selectedPromptId || !selectedDatasetId) { setMessage('请先创建并选择 Prompt 和 Dataset'); return; }
+    const ids = caseId ? [caseId] : selectedCaseIds;
+    if ((scope === 'single' || scope === 'selected') && ids.length === 0) { setMessage('请先选择可测试 case'); return; }
+    setRunning(true); setMessage('运行中...'); setCurrentRun(null); setRunItems([]);
+    try {
+      const response = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ promptId: selectedPromptId, datasetId: selectedDatasetId, provider, model, systemPrompt, runScope: scope, caseIds: ids, filters: { status: statusFilter, label: labelFilter, search }, concurrency, retryCount }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '运行失败');
+      const detail = await fetch(`/api/runs/${data.run.id}`);
+      const detailData = await detail.json();
+      setCurrentRun(detailData.run);
+      setRunItems(detailData.items || []);
+      setMessage('运行完成');
+    } catch (error) { setMessage(error instanceof Error ? error.message : '运行失败'); } finally { setRunning(false); }
+  }
 
-            <section className="space-y-5">
-              <div className="grid gap-5 2xl:grid-cols-2">
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="mb-3 flex items-center justify-between"><h2 className="text-base font-bold">待测 systemprompt</h2><FileText className="h-4 w-4 text-slate-400" /></div>
-                  <textarea value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-6 text-slate-900 outline-none focus:border-blue-500" />
-                </div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="mb-3 flex items-center justify-between"><h2 className="text-base font-bold">完整 case JSON（userprompt）</h2><TerminalSquare className="h-4 w-4 text-slate-400" /></div>
-                  <textarea value={caseJson} onChange={(event) => setCaseJson(event.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-100 outline-none focus:border-blue-500" />
-                </div>
-              </div>
+  function toggleCase(id: string) { setSelectedCaseIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <h2 className="text-base font-bold">单次运行结果</h2>
-                    <p className="text-xs text-slate-500">调用 Model 平台，容错解析 goodcase / badcase。</p>
-                  </div>
-                  <StatusPill tone={isRunning ? 'blue' : 'slate'}><RefreshCcw className="mr-1 h-3.5 w-3.5" />{isRunning ? 'running' : 'idle'}</StatusPill>
-                </div>
-                {error && (
-                  <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                    <AlertCircle className="mt-0.5 h-4 w-4" />
-                    <div>{error}</div>
-                  </div>
-                )}
-                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-500">
-                      <tr><th className="px-4 py-3">Provider</th><th className="px-4 py-3">期望</th><th className="px-4 py-3">解析标签</th><th className="px-4 py-3">结果</th><th className="px-4 py-3">耗时</th></tr>
-                    </thead>
-                    <tbody>
-                      <tr className="border-t border-slate-200">
-                        <td className="px-4 py-4 font-semibold">{String(result?.provider || provider)}</td>
-                        <td className="px-4 py-4">{expectedLabel}</td>
-                        <td className="px-4 py-4">{String(result?.predictedLabel || '-')}</td>
-                        <td className="px-4 py-4">
-                          <StatusPill tone={result?.matched === true ? 'green' : result?.matched === false ? 'red' : 'slate'}>
-                            {result?.matched === true ? <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> : <XCircle className="mr-1 h-3.5 w-3.5" />}
-                            {result?.matched === true ? '命中' : result?.matched === false ? '未命中' : '未运行'}
-                          </StatusPill>
-                        </td>
-                        <td className="px-4 py-4 text-slate-500">{String(result?.latencyMs || '-')}ms</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div className="grid gap-5 2xl:grid-cols-[1fr_0.9fr]">
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="mb-4 flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Prompt Version × Provider</p><h2 className="text-base font-bold">双维度对比矩阵</h2></div><BarChart3 className="h-5 w-5 text-blue-600" /></div>
-                  <div className="overflow-hidden rounded-xl border border-slate-200">
-                    <table className="w-full text-left text-sm">
-                      <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Version</th><th className="px-4 py-3">Claude</th><th className="px-4 py-3">Codex</th></tr></thead>
-                      <tbody>{versions.map((version) => <tr key={version.name} className="border-t border-slate-200"><td className="px-4 py-3 font-semibold">{version.name}</td><td className="px-4 py-3 font-bold text-emerald-700">{version.claude}</td><td className="px-4 py-3 font-bold text-blue-700">{version.codex}</td></tr>)}</tbody>
-                    </table>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="mb-4 flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-700"><Bot className="h-5 w-5" /></div>
-                    <div><h2 className="font-bold">原始模型输出</h2><p className="text-xs text-slate-500">{provider} · {model}</p></div>
-                  </div>
-                  <pre className="min-h-44 whitespace-pre-wrap rounded-xl bg-slate-950 p-4 text-xs leading-6 text-slate-100">{String(result?.rawModelOutput || '运行后这里会展示模型原始输出。\n\n如果提示 MODEL_API_KEY 未配置，请在 Rush 环境变量面板中添加：\nMODEL_API_KEY=sk-mg-xxx\nMODEL_BASE_URL=https://model.zhenguanyu.com/v1')}</pre>
-                  <button className="mt-4 inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 shadow-sm">查看完整 Case <ArrowUpRight className="h-4 w-4" /></button>
-                </div>
-              </div>
-            </section>
-          </section>
-        </div>
-      </section>
-    </main>
-  );
+  return <main className="flex min-h-screen bg-slate-100 text-slate-950"><Sidebar /><section className="min-w-0 flex-1"><header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8"><div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between"><div><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><Activity className="h-4 w-4" />Prompt Regression</div><h1 className="text-2xl font-bold tracking-tight">评测工作台</h1><p className="mt-1 text-sm text-slate-500">选择 Prompt + Dataset，运行 goodcase / badcase 回归评测。</p></div><div className="flex flex-wrap gap-2"><button onClick={() => run('selected')} disabled={running} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />运行选中</button><button onClick={() => run('filtered')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行筛选</button><button onClick={() => run('all')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行全部</button><button onClick={loadBase} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"><RefreshCcw className="h-4 w-4" /></button></div></div></header><div className="px-5 py-5 md:px-8"><section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">准确率</div><div className="mt-2 text-3xl font-bold">{currentRun?.accuracy == null ? '-' : `${Math.round(currentRun.accuracy * 1000) / 10}%`}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">可测试 Case</div><div className="mt-2 text-3xl font-bold">{stats.ready}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{currentRun?.skippedCases ?? Math.max(0, stats.total - stats.ready)}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">运行配置</div><div className="mt-2 text-3xl font-bold">{concurrency}×</div><div className="text-xs text-slate-500">重试 {retryCount} 次</div></div></section>{message && <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700">{message}</div>}<section className="grid gap-5 xl:grid-cols-[420px_1fr]"><aside className="space-y-5"><div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="mb-4 font-bold">运行配置</h2><div className="space-y-3"><label className="block text-xs font-bold text-slate-500">Prompt<select value={selectedPromptId} onChange={(e) => { const next = e.target.value; setSelectedPromptId(next); const p = prompts.find((item) => item.id === next); if (p) setSystemPrompt(p.draftSystemPrompt || defaultSystemPrompt); }} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"><option value="">请选择 Prompt</option>{prompts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="block text-xs font-bold text-slate-500">Dataset<select value={selectedDatasetId} onChange={(e) => setSelectedDatasetId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"><option value="">请选择 Dataset</option>{datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label><div className="grid grid-cols-2 gap-3"><label className="text-xs font-bold text-slate-500">Provider<select value={provider} onChange={(e) => { const next = e.target.value as Provider; setProvider(next); setModel(next === 'claude' ? 'claude-sonnet-4-6' : 'gpt-5'); }} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option value="claude">Claude</option><option value="codex">Codex</option></select></label><label className="text-xs font-bold text-slate-500">Model<input value={model} onChange={(e) => setModel(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5" /></label></div><div className="grid grid-cols-2 gap-3"><label className="text-xs font-bold text-slate-500">并发<select value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option>1</option><option>3</option><option>5</option><option>10</option></select></label><label className="text-xs font-bold text-slate-500">重试<select value={retryCount} onChange={(e) => setRetryCount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5"><option>0</option><option>1</option><option>2</option></select></label></div></div></div><div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="mb-2 flex items-center justify-between"><h2 className="font-bold">systemprompt</h2><Badge tone="blue">{selectedPrompt?.latestVersionName || 'draft'}</Badge></div><textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500" /></div><div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="mb-3 font-bold">筛选</h2><div className="space-y-2"><div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 case_id / 说明" className="w-full bg-transparent text-sm outline-none" /></div><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">全部状态</option><option value="ready">ready</option><option value="missing_label">missing_label</option><option value="missing_json">missing_json</option><option value="invalid_json">invalid_json</option><option value="invalid_label">invalid_label</option></select><select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select><button onClick={() => loadCases().catch((err) => setMessage(err.message))} className="w-full rounded-xl bg-slate-900 px-3 py-2 text-sm font-bold text-white">应用筛选</button></div></div></aside><section className="space-y-5"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center justify-between"><div><h2 className="font-bold">Case List</h2><p className="text-sm text-slate-500">只有 ready 且有 JSON + CSV 标签的 case 可测试。</p></div><Badge>{selectedCaseIds.length} 已选</Badge></div><div className="overflow-hidden rounded-xl border border-slate-200"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-3 py-3">选择</th><th className="px-3 py-3">case_id</th><th className="px-3 py-3">标签</th><th className="px-3 py-3">状态</th><th className="px-3 py-3">说明</th><th className="px-3 py-3">操作</th></tr></thead><tbody>{cases.map((item) => <tr key={item.id} className="border-t border-slate-200"><td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td><td className="px-3 py-3 font-mono font-semibold">{item.caseId}</td><td className="px-3 py-3">{item.csvLabel || '-'}</td><td className="px-3 py-3"><Badge tone={item.status === 'ready' ? 'green' : item.status.includes('missing') ? 'amber' : 'red'}>{item.status}</Badge></td><td className="px-3 py-3 text-slate-500">{item.csvDescription || '-'}</td><td className="px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td></tr>)}</tbody></table>{cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 JSON 和 CSV。</div>}</div></div><div className="grid gap-5 xl:grid-cols-2"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center gap-2"><BarChart3 className="h-5 w-5 text-blue-600" /><h2 className="font-bold">运行结果</h2></div>{currentRun ? <div className="space-y-3 text-sm"><div className="flex justify-between"><span>运行状态</span><b>{currentRun.status}</b></div><div className="flex justify-between"><span>命中 / 实跑</span><b>{currentRun.matchedCases} / {currentRun.actualRunCases}</b></div><div className="flex justify-between"><span>解析失败</span><b>{currentRun.parseFailedCases}</b></div><div className="flex justify-between"><span>API 失败</span><b>{currentRun.apiFailedCases}</b></div><div className="flex justify-between"><span>未参与</span><b>{currentRun.skippedCases}</b></div></div> : <p className="text-sm text-slate-500">运行后展示准确率、失败数、未参与统计。</p>}</div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center gap-2"><GitCompareArrows className="h-5 w-5 text-blue-600" /><h2 className="font-bold">失败明细</h2></div><div className="space-y-2">{runItems.filter((item) => item.matched !== true).slice(0, 6).map((item) => <div key={item.id} className="rounded-xl bg-slate-50 p-3 text-xs"><div className="flex justify-between"><b>{item.caseId}</b><span>{item.status}</span></div><div className="mt-1 text-slate-500">expected: {item.expectedLabel || '-'} / predicted: {item.predictedLabel || '-'}</div>{item.errorMessage && <div className="mt-1 text-rose-600">{item.errorMessage}</div>}</div>)}{runItems.length === 0 && <p className="text-sm text-slate-500">暂无运行明细。</p>}</div></div></div></section></section></div></section></main>;
 }
