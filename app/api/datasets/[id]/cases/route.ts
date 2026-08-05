@@ -79,8 +79,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const row = existing
     ? await queryOne<Record<string, unknown>>(
-        `update jotl97ayswo1_cases set case_json = $3::jsonb, case_json_file_name = $4, csv_label = $5, status = $6, testable = $7, updated_at = now() where id = $1 returning *`,
-        [existing.id, id, JSON.stringify(caseJson), body.fileName || null, state.csvLabel, state.status, state.testable]
+        `update jotl97ayswo1_cases set case_json = $2::jsonb, case_json_file_name = $3, csv_label = $4, status = $5, testable = $6, updated_at = now() where id = $1 returning *`,
+        [existing.id, JSON.stringify(caseJson), body.fileName || null, state.csvLabel, state.status, state.testable]
       )
     : await queryOne<Record<string, unknown>>(
         `insert into jotl97ayswo1_cases (dataset_id, case_id, case_json, case_json_file_name, status, testable)
