@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import RumProvider from './components/RumProvider';
+import { RushBridgeScript } from './_rush-bridge-script';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -16,6 +17,7 @@ export default function RootLayout({
   return (
     <html lang="en">
         <head>
+          <RushBridgeScript />
           <script
           dangerouslySetInnerHTML={{
             __html: `

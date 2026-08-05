@@ -32,6 +32,7 @@ const PUBLIC_PATHS = [
   '/register', // 注册页
   '/api/health', // 健康检查
   '/api/public', // 公开 API
+  '/api/rush-bridge', // Rush Bridge 预览通信脚本
 ];
 
 /**
