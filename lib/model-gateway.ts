@@ -17,8 +17,8 @@ export interface EvaluateResponse {
 }
 
 const DEFAULT_MODELS: Record<Provider, string> = {
-  codex: 'gpt-5.5',
-  claude: 'claude-sonnet-4-6',
+  codex: 'openai-gpt-5.5',
+  claude: 'anthropic-claude-sonnet-5',
 };
 
 export function parseCaseLabel(output: string): CaseLabel {

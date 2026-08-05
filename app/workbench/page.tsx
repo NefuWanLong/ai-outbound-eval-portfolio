@@ -12,8 +12,33 @@ type Run = { id: string; accuracy: number | null; actualRunCases: number; matche
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
 const MODEL_OPTIONS: Record<Provider, string[]> = {
-  codex: ['gpt-5.5', 'gpt-5', 'gpt-5-mini', 'gpt-4.1'],
-  claude: ['claude-sonnet-4-6', 'claude-opus-4-1', 'claude-haiku-3-5'],
+  codex: [
+    'openai-gpt-5.5',
+    'openai-gpt-5.4',
+    'openai-gpt-5.4-mini',
+    'openai-gpt-5.3-codex-spark',
+    'azure-openai-gpt-5.5',
+    'azure-openai-gpt-5.4',
+    'azure-openai-gpt-5.4-mini',
+    'azure-openai-gpt-5.3-codex',
+    'azure-openai-gpt-5.2',
+  ],
+  claude: [
+    'anthropic-claude-sonnet-5',
+    'anthropic-claude-sonnet-4.6',
+    'anthropic-claude-opus-5',
+    'anthropic-claude-opus-4.8',
+    'anthropic-claude-opus-4.7',
+    'anthropic-claude-opus-4.6',
+    'anthropic-claude-haiku-4.5',
+    'anthropic-claude-sonnet-4.6-ark',
+    'anthropic-claude-haiku-4.5-ark',
+    'bedrock-anthropic-claude-sonnet-4-6',
+    'bedrock-anthropic-claude-opus-4-8',
+    'bedrock-anthropic-claude-opus-4-7',
+    'bedrock-anthropic-claude-opus-4-6',
+    'bedrock-anthropic-claude-haiku-4-5',
+  ],
 };
 
 function Sidebar() {
@@ -55,7 +80,7 @@ export default function WorkbenchPage() {
   const [selectedDatasetId, setSelectedDatasetId] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [provider, setProvider] = useState<Provider>('codex');
-  const [model, setModel] = useState('gpt-5.5');
+  const [model, setModel] = useState('openai-gpt-5.5');
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
