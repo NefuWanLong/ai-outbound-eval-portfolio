@@ -159,14 +159,22 @@ export default function WorkbenchPage() {
       const datasetData = await datasetRes.json();
       if (!promptRes.ok) throw new Error(promptData.error || '加载 Prompt 失败');
       if (!datasetRes.ok) throw new Error(datasetData.error || '加载 Dataset 失败');
-      setPrompts(promptData.prompts || []);
-      setDatasets(datasetData.datasets || []);
-      const promptId = selectedPromptId || promptData.prompts?.[0]?.id || '';
-      const datasetId = selectedDatasetId || datasetData.datasets?.[0]?.id || '';
+      const promptList: Prompt[] = promptData.prompts || [];
+      const datasetList: Dataset[] = datasetData.datasets || [];
+      setPrompts(promptList);
+      setDatasets(datasetList);
+
+      const promptId = promptList.some((item) => item.id === selectedPromptId) ? selectedPromptId : promptList[0]?.id || '';
+      const datasetId = datasetList.some((item) => item.id === selectedDatasetId) ? selectedDatasetId : datasetList[0]?.id || '';
       setSelectedPromptId(promptId);
       setSelectedDatasetId(datasetId);
-      const selected = promptData.prompts?.find((item: Prompt) => item.id === promptId);
-      if (selected) setSystemPrompt(selected.latestVersionSystemPrompt || selected.draftSystemPrompt || defaultSystemPrompt);
+
+      const selected = promptList.find((item) => item.id === promptId);
+      const savedPrefs = readWorkbenchPrefs();
+      const canKeepSavedSystemPrompt = Boolean(savedPrefs.systemPrompt && selectedPromptId && selectedPromptId === promptId);
+      if (selected && !canKeepSavedSystemPrompt) {
+        setSystemPrompt(selected.latestVersionSystemPrompt || selected.draftSystemPrompt || defaultSystemPrompt);
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '加载失败');
     }
@@ -207,6 +215,10 @@ export default function WorkbenchPage() {
     if (prefs.concurrency) setConcurrency(prefs.concurrency);
     if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
     if (prefs.systemPrompt) setSystemPrompt(prefs.systemPrompt);
+  }, []);
+
+  useEffect(() => {
+    loadBase();
   }, []);
 
   useEffect(() => {
