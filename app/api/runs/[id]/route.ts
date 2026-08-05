@@ -30,6 +30,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
        c.csv_description,
        c.csv_ground_truth,
        c.csv_source_trace_url,
+       c.case_json,
        c.status as case_status,
        c.testable as case_testable
      from jotl97ayswo1_evaluation_run_items i
@@ -55,6 +56,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     },
     items: items.map((row) => ({
       ...mapRunItem(row),
+      caseJson: row.case_json ?? null,
       correctAnswer: row.csv_description ? String(row.csv_description) : null,
       note: row.csv_ground_truth ? String(row.csv_ground_truth) : null,
       sourceTraceUrl: row.csv_source_trace_url ? String(row.csv_source_trace_url) : null,
