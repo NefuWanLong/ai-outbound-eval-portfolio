@@ -29,3 +29,5 @@
 - 已将 `/workbench`、`/prompts`、`/datasets` 接入真实 API：Prompt 可新建/编辑/保存版本，Dataset 可新建/上传 JSON/上传 JSON 文件夹/上传 CSV/手动粘贴 JSON，Workbench 可选择真实 Prompt/Dataset/Case 并创建运行记录。
 - 已修复 `app/api/supabase/route.ts` 坏引用并更新 `app/layout.tsx` metadata 为 PromptEval 平台名称。
 - 最新 `pnpm run build` 已通过。仍存在已知环境警告：native SWC 因 GLIBC 版本不足降级到 WASM、middleware 文件约定 deprecated；不阻塞构建。
+- 用户反馈 CSV 导入成功后 API 调用失败，并提供 Model 平台 key。已按 model-integration skill 更新 `.env.local` 的 `MODEL_API_KEY` / `MODEL_BASE_URL`，同步更新 `.env.example`，安装 `openai` 依赖。
+- 已修复 `lib/model-gateway.ts`：统一补齐 OpenAI 兼容 `/v1` Base URL，Claude 路径走 `/chat/completions`，Codex 路径走 `/responses`，并增强 API 错误信息解析。

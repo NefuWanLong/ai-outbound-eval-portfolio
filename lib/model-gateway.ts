@@ -44,15 +44,24 @@ function getApiKey() {
 }
 
 function getOpenAIBaseUrl() {
-  return process.env.MODEL_BASE_URL || 'https://model.zhenguanyu.com/v1';
+  const configured = process.env.MODEL_BASE_URL || 'https://model.zhenguanyu.com/v1';
+  const trimmed = configured.replace(/\/$/, '');
+  return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`;
 }
 
-export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateResponse> {
-  const startedAt = Date.now();
-  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
-  const casePayload = JSON.stringify(input.caseJson, null, 2);
+async function readError(response: Response) {
+  const text = await response.text();
+  try {
+    const json = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+    if (typeof json.error === 'string') return json.error;
+    return json.error?.message || json.message || text;
+  } catch {
+    return text;
+  }
+}
 
-  const response = await fetch(`${getOpenAIBaseUrl().replace(/\/$/, '')}/chat/completions`, {
+async function callChatCompletions(input: EvaluateRequest, model: string, casePayload: string) {
+  const response = await fetch(`${getOpenAIBaseUrl()}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -70,12 +79,55 @@ export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateRes
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
+    const errorText = await readError(response);
     throw new Error(`Model API ${response.status}: ${errorText.slice(0, 800)}`);
   }
 
   const data = await response.json();
-  const rawModelOutput = String(data?.choices?.[0]?.message?.content ?? '').trim();
+  return String(data?.choices?.[0]?.message?.content ?? '').trim();
+}
+
+async function callResponses(input: EvaluateRequest, model: string, casePayload: string) {
+  const response = await fetch(`${getOpenAIBaseUrl()}/responses`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getApiKey()}`,
+    },
+    body: JSON.stringify({
+      model,
+      instructions: input.systemPrompt,
+      input: casePayload,
+      max_output_tokens: 64,
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await readError(response);
+    throw new Error(`Model API ${response.status}: ${errorText.slice(0, 800)}`);
+  }
+
+  const data = await response.json();
+  const outputText = String(data?.output_text ?? '').trim();
+  if (outputText) return outputText;
+
+  const textParts = Array.isArray(data?.output)
+    ? data.output.flatMap((item: { content?: Array<{ text?: string; type?: string }> }) =>
+        Array.isArray(item?.content) ? item.content.map((part) => part.text || '').filter(Boolean) : []
+      )
+    : [];
+  return textParts.join('').trim();
+}
+
+export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateResponse> {
+  const startedAt = Date.now();
+  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
+  const casePayload = JSON.stringify(input.caseJson, null, 2);
+
+  // Codex / reasoning models优先使用 Responses API；Claude 等普通模型走 Chat Completions。
+  const rawModelOutput = input.provider === 'codex'
+    ? await callResponses(input, model, casePayload)
+    : await callChatCompletions(input, model, casePayload);
 
   return {
     provider: input.provider,
