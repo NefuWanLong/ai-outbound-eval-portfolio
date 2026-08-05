@@ -20,6 +20,24 @@
 - 登录认证已注入 `/workspace/jotl97ayswo1/app/layout.tsx`
 
 ### Phase 4: 集成权限控制 - complete
+- 调用权限启用 API
+- 权限模块已注入并通过 build 验证
+
+### Phase 5: Rush Bridge 注入 - complete
+- 按 inject-rush-bridge skill 注入 Next.js bridge
+- 验证 `/api/rush-bridge` 返回 200
+
+### Phase 6: 产品需求确认 - in_progress
+- 逐项确认 Prompt 调试/评测平台 MVP 需求
+- 已确认 Dataset、JSON case、CSV 标签、Provider、运行方式、版本和对比逻辑
+
+### Phase 7: 风格预览页 - in_progress
+- 创建 `/style-preview` 临时页面
+- 使用假数据展示三种视觉方向：专业后台风、AI 工具风、极简工程风
+- 完成后运行日志检查、build 验证与服务健康检查
+
+
+### Phase 4: 集成权限控制 - complete
 - 调用权限 toggle API 启用 `web-builder:permission-add`
 - 已创建权限角色并添加 Next.js 权限相关文件
 

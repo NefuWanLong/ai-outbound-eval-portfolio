@@ -14,3 +14,8 @@
 - `pnpm run build` 已通过。构建存在环境兼容/弃用警告：native SWC 加载失败后使用 WASM、middleware 文件约定 deprecated，但不阻塞构建。
 - 开发服务已验证运行在 `http://localhost:8000`，未登录访问返回 307 跳转到统一登录页，符合登录认证预期。
 - `rum-events.log` 不存在，表示暂无 RUM 运行时错误日志。
+- 已按 inject-rush-bridge skill 注入 Rush Bridge，并验证 `/api/rush-bridge` 正常返回 JavaScript。
+- 用户要求先做风格预览页以便选择整体视觉风格，开始实现 `/style-preview`。
+- 已创建 `app/style-preview/page.tsx`，包含 3 个静态视觉预览：专业后台风、AI 工具风、极简工程风。
+- `pnpm run build` 已通过，`/style-preview` 出现在构建路由中；仅有已知 SWC GLIBC 与 middleware deprecated warning。
+- 已验证开发服务仍在 `http://localhost:8000` 运行；未登录访问 `/style-preview` 返回 307 跳转到统一登录，符合当前登录认证预期。
