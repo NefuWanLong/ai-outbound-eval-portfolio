@@ -23,7 +23,7 @@ export default function RootLayout({
             __html: `
     (async function() {
       const pathname = window.location.pathname;
-      if (pathname === '/style-preview' || pathname === '/style-preview/') {
+      if (pathname === '/' || pathname === '/style-preview' || pathname === '/style-preview/') {
         return;
       }
 
