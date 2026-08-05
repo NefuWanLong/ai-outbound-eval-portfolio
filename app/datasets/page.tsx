@@ -2,6 +2,7 @@
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   AlertTriangle,
   CheckCircle2,
   ClipboardPaste,
@@ -116,6 +117,9 @@ function Sidebar() {
         </a>
         <a href="/datasets" className="flex items-center gap-3 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/40">
           <Database className="h-4 w-4" />Dataset 管理
+        </a>
+        <a href="/runs" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-900 hover:text-white">
+          <BarChart3 className="h-4 w-4" />运行结果
         </a>
       </nav>
     </aside>
@@ -311,6 +315,9 @@ export default function DatasetsPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">返回工作台</a>
+              <a href={selectedId ? `/runs?datasetId=${selectedId}` : '/runs'} className={`inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm ${!selectedId ? 'pointer-events-none opacity-40' : 'hover:bg-slate-50'}`}>
+                <BarChart3 className="h-4 w-4" />查看运行结果
+              </a>
               <button onClick={() => setCreateOpen(true)} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
                 <Plus className="h-4 w-4" />新建 Dataset
               </button>
