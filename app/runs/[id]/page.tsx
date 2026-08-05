@@ -171,11 +171,12 @@ function CaseConversation({ item }: { item: RunItem }) {
     </section>
 
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
-      <h3 className="mb-3 font-bold">模型输出与原始 JSON</h3>
+      <h3 className="mb-3 font-bold">模型输出与 CSV 正确答案</h3>
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="rounded-xl bg-slate-950 p-3 text-xs text-slate-100"><div className="mb-2 font-bold text-slate-400">模型原始输出</div><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{item.rawModelOutput || item.errorMessage || '-'}</pre></div>
-        <details className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs" open={false}><summary className="cursor-pointer font-bold text-slate-700">查看完整 case JSON</summary><pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-700">{prettyJson(caseRecord || item.caseJson)}</pre></details>
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs"><div className="mb-2 font-bold text-emerald-700">CSV 正确答案（description）</div><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-800">{item.correctAnswer || '-'}</pre></div>
       </div>
+      <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs" open={false}><summary className="cursor-pointer font-bold text-slate-700">查看完整 case JSON</summary><pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-700">{prettyJson(caseRecord || item.caseJson)}</pre></details>
     </section>
   </div>;
 }
