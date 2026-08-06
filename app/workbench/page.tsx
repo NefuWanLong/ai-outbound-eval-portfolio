@@ -305,7 +305,7 @@ export default function WorkbenchPage() {
 
   function selectPrompt(promptId: string) {
     setSelectedPromptId(promptId);
-    setSelectedPromptIds((current) => current.includes(promptId) ? current : [promptId]);
+    setSelectedPromptIds((current) => current.includes(promptId) ? current : [...current, promptId]);
     const prompt = prompts.find((item) => item.id === promptId);
     if (prompt) {
       if (prompt.groupId) setSelectedGroupId(prompt.groupId);
@@ -522,13 +522,19 @@ export default function WorkbenchPage() {
                           const checked = selectedPromptIds.includes(prompt.id);
                           const active = selectedPromptId === prompt.id;
                           return (
-                            <label key={prompt.id} className={`flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
-                              <input type="checkbox" className="h-3.5 w-3.5" checked={checked} onChange={() => togglePrompt(prompt.id)} />
-                              <button type="button" onClick={(event) => { event.preventDefault(); selectPrompt(prompt.id); }} className="min-w-0 flex-1 text-left">
+                            <div key={prompt.id} className={`flex min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
+                              <input
+                                type="checkbox"
+                                className="h-3.5 w-3.5"
+                                checked={checked}
+                                onChange={() => togglePrompt(prompt.id)}
+                                aria-label={`选择 ${prompt.name} 参与评测`}
+                              />
+                              <button type="button" onClick={() => selectPrompt(prompt.id)} className="min-w-0 flex-1 text-left">
                                 <span className="block truncate font-semibold text-slate-800">{prompt.name}</span>
                                 <span className="block truncate text-[10px] text-slate-400">{active ? '当前编辑' : '点击切换到编辑区'}</span>
                               </button>
-                            </label>
+                            </div>
                           );
                         })}
                         {(promptsByGroup.find((group) => group.id === selectedPromptGroup)?.prompts.length || 0) === 0 && (
