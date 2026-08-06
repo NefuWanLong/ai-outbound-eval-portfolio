@@ -5,6 +5,7 @@ import { Activity, BarChart3, GitCompareArrows, Layers3, Play, RefreshCcw, Searc
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Provider = 'claude' | 'codex';
+type PromptGroup = 'knowledge_error' | 'model_hallucination';
 type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
 type PromptVersion = { id: string; promptId: string; versionName: string; systemPrompt: string; versionType: string; createdAt: string };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
@@ -55,6 +56,19 @@ const MODEL_OPTIONS: Record<Provider, string[]> = {
 };
 
 const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v1';
+
+const PROMPT_GROUPS: Array<{ id: PromptGroup; label: string; description: string }> = [
+  { id: 'knowledge_error', label: '知识类错误', description: '客观错误、计算错误、规则推理评测' },
+  { id: 'model_hallucination', label: '模型幻觉 prompt 分组', description: '条件/对象幻觉、错误归因、转述失真评测' },
+];
+
+function getPromptGroup(prompt: Prompt): PromptGroup {
+  const name = (prompt.name || '').toLowerCase();
+  if (name.includes('幻觉') || name.includes('hallucination') || name.includes('v3')) {
+    return 'model_hallucination';
+  }
+  return 'knowledge_error';
+}
 
 type WorkbenchPrefs = {
   promptId?: string;
@@ -302,6 +316,13 @@ export default function WorkbenchPage() {
   const selectedPrompt = prompts.find((item) => item.id === selectedPromptId);
   const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
   const selectedModelMeta = MODEL_CATALOG[provider].find((item) => item.id === model);
+  const promptsByGroup = useMemo(() => {
+    return PROMPT_GROUPS.map((group) => ({
+      ...group,
+      prompts: prompts.filter((prompt) => getPromptGroup(prompt) === group.id),
+    }));
+  }, [prompts]);
+  const selectedPromptGroup = selectedPrompt ? getPromptGroup(selectedPrompt) : 'knowledge_error';
   const stats = useMemo(
     () => ({
       total: selectedDataset?.totalCases || cases.length,
@@ -309,6 +330,13 @@ export default function WorkbenchPage() {
     }),
     [selectedDataset, cases]
   );
+
+  function selectPrompt(promptId: string) {
+    setSelectedPromptId(promptId);
+    setSelectedPromptVersionIds([]);
+    const prompt = prompts.find((item) => item.id === promptId);
+    if (prompt) setSystemPrompt(prompt.latestVersionSystemPrompt || prompt.draftSystemPrompt || defaultSystemPrompt);
+  }
 
   function togglePromptVersion(versionId: string) {
     setSelectedPromptVersionIds((current) => {
@@ -462,23 +490,51 @@ export default function WorkbenchPage() {
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <h2 className="mb-4 font-bold">运行配置</h2>
                 <div className="space-y-3">
-                  <label className="block text-xs font-bold text-slate-500">
-                    Prompt
-                    <select
-                      value={selectedPromptId}
-                      onChange={(e) => {
-                        const next = e.target.value;
-                        setSelectedPromptId(next);
-                        setSelectedPromptVersionIds([]);
-                        const p = prompts.find((item) => item.id === next);
-                        if (p) setSystemPrompt(p.latestVersionSystemPrompt || p.draftSystemPrompt || defaultSystemPrompt);
-                      }}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"
-                    >
-                      <option value="">请选择 Prompt</option>
-                      {prompts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                  </label>
+                  <div className="rounded-xl border border-slate-200 bg-white p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-500">Prompt 配置</div>
+                      <Badge tone="blue">{selectedPrompt ? PROMPT_GROUPS.find((group) => group.id === selectedPromptGroup)?.label : '未选择'}</Badge>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+                      {PROMPT_GROUPS.map((group) => (
+                        <button
+                          key={group.id}
+                          type="button"
+                          onClick={() => {
+                            const firstPrompt = promptsByGroup.find((item) => item.id === group.id)?.prompts[0];
+                            if (firstPrompt) selectPrompt(firstPrompt.id);
+                          }}
+                          className={`rounded-md px-2 py-1.5 text-xs font-bold transition ${selectedPromptGroup === group.id ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
+                        >
+                          {group.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
+                      <div className="border-b border-slate-200 px-2.5 py-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">选择 Prompt</div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">按分组管理待评测 prompt，当前分组内单选。</div>
+                      </div>
+                      <div className="max-h-40 overflow-auto p-2">
+                        {promptsByGroup.find((group) => group.id === selectedPromptGroup)?.prompts.map((prompt) => {
+                          const checked = selectedPromptId === prompt.id;
+                          return (
+                            <label key={prompt.id} className={`flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
+                              <input type="radio" className="h-3.5 w-3.5" checked={checked} onChange={() => selectPrompt(prompt.id)} />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate font-semibold text-slate-800">{prompt.name}</span>
+                                <span className="block truncate text-[10px] text-slate-400">{prompt.latestVersionName ? `最新版本：${prompt.latestVersionName}` : 'draft'}</span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                        {(promptsByGroup.find((group) => group.id === selectedPromptGroup)?.prompts.length || 0) === 0 && (
+                          <div className="rounded-lg border border-dashed border-slate-200 bg-white p-3 text-xs text-slate-500">该分组暂无 Prompt。</div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
 
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
