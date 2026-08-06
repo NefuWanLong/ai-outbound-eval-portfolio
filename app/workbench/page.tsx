@@ -1,16 +1,17 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search } from 'lucide-react';
+import { Activity, BarChart3, GitCompareArrows, Layers3, Play, RefreshCcw, Search } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Provider = 'claude' | 'codex';
 type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
+type PromptVersion = { id: string; promptId: string; versionName: string; systemPrompt: string; versionType: string; createdAt: string };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
 type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; correctAnswer?: string | null };
 type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
-type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string };
+type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string; totalRuns?: number };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
 type ModelOption = { id: string; name: string; vendor: string; note: string };
@@ -60,6 +61,8 @@ type WorkbenchPrefs = {
   datasetId?: string;
   provider?: Provider;
   modelByProvider?: Record<Provider, string>;
+  selectedPromptVersionIds?: string[];
+  selectedModels?: Array<{ provider: Provider; model: string }>;
   search?: string;
   statusFilter?: string;
   labelFilter?: string;
@@ -102,6 +105,10 @@ function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?:
   return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${cls}`}>{children}</span>;
 }
 
+function isProviderValue(value: unknown): value is Provider {
+  return value === 'codex' || value === 'claude';
+}
+
 function getCaseStatusMeta(status: string) {
   const map: Record<string, { label: string; tone: 'slate' | 'green' | 'red' | 'amber' | 'blue' }> = {
     ready: { label: '可测试', tone: 'green' },
@@ -116,6 +123,8 @@ function getCaseStatusMeta(status: string) {
 
 export default function WorkbenchPage() {
   const [prompts, setPrompts] = useState<Prompt[]>([]);
+  const [promptVersions, setPromptVersions] = useState<PromptVersion[]>([]);
+  const [selectedPromptVersionIds, setSelectedPromptVersionIds] = useState<string[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [cases, setCases] = useState<CaseItem[]>([]);
   const [selectedPromptId, setSelectedPromptId] = useState('');
@@ -126,6 +135,9 @@ export default function WorkbenchPage() {
     codex: MODEL_OPTIONS.codex[0],
     claude: MODEL_OPTIONS.claude[0],
   });
+  const [selectedModels, setSelectedModels] = useState<Array<{ provider: Provider; model: string }>>([
+    { provider: 'codex', model: MODEL_OPTIONS.codex[0] },
+  ]);
   const model = modelByProvider[provider] || MODEL_OPTIONS[provider][0];
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [search, setSearch] = useState('');
@@ -172,6 +184,37 @@ export default function WorkbenchPage() {
     }
   }
 
+  async function loadPromptVersions(promptId = selectedPromptId) {
+    if (!promptId) {
+      setPromptVersions([]);
+      setSelectedPromptVersionIds([]);
+      return;
+    }
+    const response = await fetch(`/api/prompts/${promptId}/versions`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '加载 Prompt 版本失败');
+    const versions: PromptVersion[] = data.versions || [];
+    setPromptVersions(versions);
+    setSelectedPromptVersionIds((current) => {
+      const valid = current.filter((id) => versions.some((item) => item.id === id));
+      return valid.length > 0 ? valid : versions[0]?.id ? [versions[0].id] : [];
+    });
+  }
+
+  async function ensurePromptVersionForCurrentDraft() {
+    if (selectedPromptVersionIds.length > 0) return selectedPromptVersionIds;
+    if (!selectedPromptId || !systemPrompt.trim()) return [];
+    const response = await fetch(`/api/prompts/${selectedPromptId}/versions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ systemPrompt, versionName: `run-snapshot-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`, note: '工作台运行前自动保存' }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '保存 Prompt 版本失败');
+    await loadPromptVersions(selectedPromptId);
+    return data.version?.id ? [String(data.version.id)] : [];
+  }
+
   async function loadCases(datasetId = selectedDatasetId) {
     if (!datasetId) {
       setCases([]);
@@ -201,6 +244,11 @@ export default function WorkbenchPage() {
         claude: MODEL_OPTIONS.claude.includes(savedModels.claude || '') ? savedModels.claude! : current.claude,
       }));
     }
+    if (Array.isArray(prefs.selectedModels) && prefs.selectedModels.length > 0) {
+      const validModels = prefs.selectedModels.filter((item) => isProviderValue(item.provider) && MODEL_OPTIONS[item.provider].includes(item.model));
+      if (validModels.length > 0) setSelectedModels(validModels);
+    }
+    if (Array.isArray(prefs.selectedPromptVersionIds)) setSelectedPromptVersionIds(prefs.selectedPromptVersionIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.statusFilter !== undefined) setStatusFilter(prefs.statusFilter);
     if (prefs.labelFilter !== undefined) setLabelFilter(prefs.labelFilter);
@@ -221,6 +269,8 @@ export default function WorkbenchPage() {
       datasetId: selectedDatasetId,
       provider,
       modelByProvider,
+      selectedPromptVersionIds,
+      selectedModels,
       search,
       statusFilter,
       labelFilter,
@@ -228,7 +278,7 @@ export default function WorkbenchPage() {
       retryCount,
       systemPrompt,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, provider, modelByProvider, search, statusFilter, labelFilter, concurrency, retryCount, systemPrompt]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, provider, modelByProvider, selectedPromptVersionIds, selectedModels, search, statusFilter, labelFilter, concurrency, retryCount, systemPrompt]);
 
   useEffect(() => {
     if (!runningMeta) {
@@ -240,6 +290,10 @@ export default function WorkbenchPage() {
     const timer = window.setInterval(updateElapsed, 1000);
     return () => window.clearInterval(timer);
   }, [runningMeta]);
+
+  useEffect(() => {
+    loadPromptVersions().catch((error) => setMessage(error.message));
+  }, [selectedPromptId]);
 
   useEffect(() => {
     loadCases().catch((error) => setMessage(error.message));
@@ -256,6 +310,21 @@ export default function WorkbenchPage() {
     [selectedDataset, cases]
   );
 
+  function togglePromptVersion(versionId: string) {
+    setSelectedPromptVersionIds((current) => {
+      if (current.includes(versionId)) return current.filter((id) => id !== versionId);
+      return [...current, versionId];
+    });
+  }
+
+  function toggleMatrixModel(providerValue: Provider, modelValue: string) {
+    setSelectedModels((current) => {
+      const exists = current.some((item) => item.provider === providerValue && item.model === modelValue);
+      if (exists) return current.filter((item) => !(item.provider === providerValue && item.model === modelValue));
+      return [...current, { provider: providerValue, model: modelValue }];
+    });
+  }
+
   async function run(scope: 'single' | 'selected' | 'filtered' | 'all', caseId?: string) {
     if (!selectedPromptId || !selectedDatasetId) {
       setMessage('请先创建并选择 Prompt 和 Dataset');
@@ -266,6 +335,12 @@ export default function WorkbenchPage() {
       setMessage('请先选择可测试 case');
       return;
     }
+    const matrixModels = selectedModels.length > 0 ? selectedModels : [{ provider, model }];
+    const promptVersionIds = await ensurePromptVersionForCurrentDraft();
+    if (promptVersionIds.length === 0) {
+      setMessage('请先选择或保存至少一个 Prompt 版本');
+      return;
+    }
     const estimatedTotal = scope === 'single'
       ? ids.length
       : scope === 'selected'
@@ -273,21 +348,23 @@ export default function WorkbenchPage() {
         : scope === 'filtered'
           ? cases.filter((item) => item.testable).length
           : stats.ready;
+    const totalRuns = promptVersionIds.length * matrixModels.length;
     setRunning(true);
-    setRunningMeta({ scope, total: estimatedTotal, startedAt: Date.now(), provider, model });
-    setMessage(`运行中：准备提交 ${estimatedTotal} 个 case，预计并发 ${concurrency} ×，失败重试 ${retryCount} 次`);
+    setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), provider: matrixModels[0]?.provider || provider, model: matrixModels[0]?.model || model });
+    setMessage(`运行中：${promptVersionIds.length} 个 Prompt 版本 × ${matrixModels.length} 个模型，共 ${totalRuns} 组；每组预计 ${estimatedTotal} 个 case`);
     setCurrentRun(null);
     setRunItems([]);
     try {
-      const response = await fetch('/api/runs', {
+      const response = await fetch('/api/runs/matrix', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          promptId: selectedPromptId,
           datasetId: selectedDatasetId,
-          provider,
-          model,
-          systemPrompt,
+          promptVersions: promptVersionIds.map((versionId) => {
+            const version = promptVersions.find((item) => item.id === versionId);
+            return { promptId: version?.promptId || selectedPromptId, promptVersionId: versionId };
+          }),
+          models: matrixModels,
           runScope: scope,
           caseIds: ids,
           filters: { status: statusFilter, label: labelFilter, search },
@@ -297,11 +374,14 @@ export default function WorkbenchPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '运行失败');
-      const detail = await fetch(`/api/runs/${data.run.id}`);
-      const detailData = await detail.json();
-      setCurrentRun(detailData.run);
-      setRunItems(detailData.items || []);
-      setMessage('运行完成');
+      const firstRun = data.runs?.[0];
+      if (firstRun?.id) {
+        const detail = await fetch(`/api/runs/${firstRun.id}`);
+        const detailData = await detail.json();
+        setCurrentRun(detailData.run);
+        setRunItems(detailData.items || []);
+      }
+      setMessage(`矩阵运行完成：共生成 ${data.runs?.length || 0} 次 Run，可到运行结果页查看全部组合`);
       setRunningMeta(null);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '运行失败');
@@ -348,8 +428,8 @@ export default function WorkbenchPage() {
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
               <div className="text-xs font-bold text-slate-500">模型通道</div>
-              <div className="mt-2 truncate text-xl font-black text-slate-950">{selectedModelMeta ? `${selectedModelMeta.vendor} · ${selectedModelMeta.name}` : model}</div>
-              <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次</div>
+              <div className="mt-2 truncate text-xl font-black text-slate-950">{selectedModels.length} 个模型组合</div>
+              <div className="mt-1 text-xs text-slate-500">Prompt 版本 {selectedPromptVersionIds.length || promptVersions.length || 0} 个 / 并发 {concurrency} × / 重试 {retryCount} 次</div>
             </div>
           </section>
 
@@ -361,7 +441,7 @@ export default function WorkbenchPage() {
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wide text-blue-700">正在运行评测</div>
                   <div className="mt-1 text-sm font-semibold text-slate-900">
-                    {runningMeta.total} 个 case · {runningMeta.provider === 'codex' ? 'Codex' : 'Claude'} · {runningMeta.model}
+                    {runningMeta.totalRuns || 1} 组 Run · {runningMeta.total} 个 case 调用 · {runningMeta.model}
                   </div>
                   <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次 / 已运行 {elapsedSeconds}s</div>
                 </div>
@@ -389,6 +469,7 @@ export default function WorkbenchPage() {
                       onChange={(e) => {
                         const next = e.target.value;
                         setSelectedPromptId(next);
+                        setSelectedPromptVersionIds([]);
                         const p = prompts.find((item) => item.id === next);
                         if (p) setSystemPrompt(p.latestVersionSystemPrompt || p.draftSystemPrompt || defaultSystemPrompt);
                       }}
@@ -398,6 +479,25 @@ export default function WorkbenchPage() {
                       {prompts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                     </select>
                   </label>
+
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-600"><Layers3 className="h-4 w-4 text-blue-600" />Prompt 版本</div>
+                      <Badge tone="blue">{selectedPromptVersionIds.length || 0} 已选</Badge>
+                    </div>
+                    <div className="max-h-40 space-y-2 overflow-auto pr-1">
+                      {promptVersions.map((version) => (
+                        <label key={version.id} className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 text-xs ${selectedPromptVersionIds.includes(version.id) ? 'border-blue-200 bg-blue-50' : 'border-slate-200 bg-white'}`}>
+                          <input type="checkbox" className="mt-0.5" checked={selectedPromptVersionIds.includes(version.id)} onChange={() => togglePromptVersion(version.id)} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-bold text-slate-900">{version.versionName}</span>
+                            <span className="block text-slate-500">{version.versionType === 'manual' ? '手动版本' : '运行快照'} · {new Date(version.createdAt).toLocaleString()}</span>
+                          </span>
+                        </label>
+                      ))}
+                      {promptVersions.length === 0 && <div className="rounded-xl border border-dashed border-slate-200 bg-white p-3 text-xs text-slate-500">暂无已保存版本；运行时会自动保存当前 systemprompt 快照。</div>}
+                    </div>
+                  </div>
 
                   <label className="block text-xs font-bold text-slate-500">
                     Dataset
@@ -412,7 +512,10 @@ export default function WorkbenchPage() {
                   </label>
 
                   <div className="rounded-2xl border border-slate-200 bg-white p-3">
-                    <div className="mb-2 text-xs font-bold text-slate-500">模型配置</div>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-500">模型配置</div>
+                      <Badge tone="blue">{selectedModels.length} 已选</Badge>
+                    </div>
                     <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
                       {(['codex', 'claude'] as Provider[]).map((item) => (
                         <button
@@ -429,10 +532,14 @@ export default function WorkbenchPage() {
                     </div>
 
                     <label className="mt-3 block text-xs font-bold text-slate-500">
-                      Model
+                      快速选择当前模型
                       <select
                         value={model}
-                        onChange={(e) => setModelByProvider((current) => ({ ...current, [provider]: e.target.value }))}
+                        onChange={(e) => {
+                          const nextModel = e.target.value;
+                          setModelByProvider((current) => ({ ...current, [provider]: nextModel }));
+                          setSelectedModels((current) => current.some((item) => item.provider === provider && item.model === nextModel) ? current : [...current, { provider, model: nextModel }]);
+                        }}
                         className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                       >
                         {MODEL_CATALOG[provider].map((item) => (
@@ -443,9 +550,21 @@ export default function WorkbenchPage() {
                       </select>
                     </label>
 
-                    <div className="mt-2 truncate rounded-lg bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-500">
-                      {model}
+                    <div className="mt-3 max-h-44 space-y-2 overflow-auto pr-1">
+                      {MODEL_CATALOG[provider].map((item) => {
+                        const checked = selectedModels.some((selected) => selected.provider === provider && selected.model === item.id);
+                        return (
+                          <label key={item.id} className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 text-xs ${checked ? 'border-blue-200 bg-blue-50' : 'border-slate-200 bg-slate-50'}`}>
+                            <input type="checkbox" className="mt-0.5" checked={checked} onChange={() => toggleMatrixModel(provider, item.id)} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-bold text-slate-900">{item.vendor} · {item.name}</span>
+                              <span className="block truncate font-mono text-[11px] text-slate-500">{item.id}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
                     </div>
+                    <div className="mt-2 text-xs text-slate-500">运行时会对已选 Prompt 版本 × 已选模型逐组评测。</div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
