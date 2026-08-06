@@ -457,8 +457,8 @@ export default function WorkbenchPage() {
             </div>
           )}
 
-          <section className="grid gap-5 xl:grid-cols-[420px_1fr]">
-            <aside className="space-y-5">
+          <section className="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
+            <aside className="space-y-4 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto xl:pr-1">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <h2 className="mb-4 font-bold">运行配置</h2>
                 <div className="space-y-3">
@@ -480,22 +480,22 @@ export default function WorkbenchPage() {
                     </select>
                   </label>
 
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs font-bold text-slate-600"><Layers3 className="h-4 w-4 text-blue-600" />Prompt 版本</div>
                       <Badge tone="blue">{selectedPromptVersionIds.length || 0} 已选</Badge>
                     </div>
-                    <div className="max-h-40 space-y-2 overflow-auto pr-1">
+                    <div className="max-h-32 space-y-1.5 overflow-auto pr-1">
                       {promptVersions.map((version) => (
-                        <label key={version.id} className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 text-xs ${selectedPromptVersionIds.includes(version.id) ? 'border-blue-200 bg-blue-50' : 'border-slate-200 bg-white'}`}>
-                          <input type="checkbox" className="mt-0.5" checked={selectedPromptVersionIds.includes(version.id)} onChange={() => togglePromptVersion(version.id)} />
+                        <label key={version.id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs ${selectedPromptVersionIds.includes(version.id) ? 'border-blue-200 bg-blue-50' : 'border-slate-200 bg-white'}`}>
+                          <input type="checkbox" className="h-3.5 w-3.5" checked={selectedPromptVersionIds.includes(version.id)} onChange={() => togglePromptVersion(version.id)} />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate font-bold text-slate-900">{version.versionName}</span>
-                            <span className="block text-slate-500">{version.versionType === 'manual' ? '手动版本' : '运行快照'} · {new Date(version.createdAt).toLocaleString()}</span>
+                            <span className="block truncate text-[11px] text-slate-500">{version.versionType === 'manual' ? '手动版本' : '运行快照'} · {new Date(version.createdAt).toLocaleDateString()}</span>
                           </span>
                         </label>
                       ))}
-                      {promptVersions.length === 0 && <div className="rounded-xl border border-dashed border-slate-200 bg-white p-3 text-xs text-slate-500">暂无已保存版本；运行时会自动保存当前 systemprompt 快照。</div>}
+                      {promptVersions.length === 0 && <div className="rounded-lg border border-dashed border-slate-200 bg-white p-3 text-xs text-slate-500">暂无已保存版本；运行时会自动保存快照。</div>}
                     </div>
                   </div>
 
@@ -511,12 +511,12 @@ export default function WorkbenchPage() {
                     </select>
                   </label>
 
-                  <div className="rounded-2xl border border-slate-200 bg-white p-3">
+                  <div className="rounded-xl border border-slate-200 bg-white p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <div className="text-xs font-bold text-slate-500">模型配置</div>
                       <Badge tone="blue">{selectedModels.length} 已选</Badge>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+                    <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
                       {(['codex', 'claude'] as Provider[]).map((item) => (
                         <button
                           key={item}
@@ -524,7 +524,7 @@ export default function WorkbenchPage() {
                           onClick={() => {
                             setProvider(item);
                           }}
-                          className={`rounded-lg px-3 py-2 text-sm font-bold transition ${provider === item ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
+                          className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${provider === item ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
                         >
                           {item === 'codex' ? 'Codex' : 'Claude'}
                         </button>
@@ -532,7 +532,7 @@ export default function WorkbenchPage() {
                     </div>
 
                     <label className="mt-3 block text-xs font-bold text-slate-500">
-                      快速选择当前模型
+                      当前模型
                       <select
                         value={model}
                         onChange={(e) => {
@@ -540,7 +540,7 @@ export default function WorkbenchPage() {
                           setModelByProvider((current) => ({ ...current, [provider]: nextModel }));
                           setSelectedModels((current) => current.some((item) => item.provider === provider && item.model === nextModel) ? current : [...current, { provider, model: nextModel }]);
                         }}
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                       >
                         {MODEL_CATALOG[provider].map((item) => (
                           <option key={item.id} value={item.id}>
@@ -550,21 +550,40 @@ export default function WorkbenchPage() {
                       </select>
                     </label>
 
-                    <div className="mt-3 max-h-44 space-y-2 overflow-auto pr-1">
-                      {MODEL_CATALOG[provider].map((item) => {
-                        const checked = selectedModels.some((selected) => selected.provider === provider && selected.model === item.id);
-                        return (
-                          <label key={item.id} className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 text-xs ${checked ? 'border-blue-200 bg-blue-50' : 'border-slate-200 bg-slate-50'}`}>
-                            <input type="checkbox" className="mt-0.5" checked={checked} onChange={() => toggleMatrixModel(provider, item.id)} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate font-bold text-slate-900">{item.vendor} · {item.name}</span>
-                              <span className="block truncate font-mono text-[11px] text-slate-500">{item.id}</span>
-                            </span>
-                          </label>
-                        );
-                      })}
+                    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
+                      <div className="flex items-center justify-between border-b border-slate-200 px-2.5 py-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">参与评测模型</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const providerModels = MODEL_CATALOG[provider].map((item) => item.id);
+                            const allChecked = providerModels.every((id) => selectedModels.some((selected) => selected.provider === provider && selected.model === id));
+                            setSelectedModels((current) => allChecked
+                              ? current.filter((selected) => selected.provider !== provider)
+                              : [
+                                  ...current.filter((selected) => selected.provider !== provider),
+                                  ...providerModels.map((id) => ({ provider, model: id })),
+                                ]);
+                          }}
+                          className="text-[11px] font-bold text-blue-700 hover:text-blue-900"
+                        >
+                          全选/清空
+                        </button>
+                      </div>
+                      <div className="max-h-36 overflow-auto p-2">
+                        {MODEL_CATALOG[provider].map((item) => {
+                          const checked = selectedModels.some((selected) => selected.provider === provider && selected.model === item.id);
+                          return (
+                            <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-white">
+                              <input type="checkbox" className="h-3.5 w-3.5" checked={checked} onChange={() => toggleMatrixModel(provider, item.id)} />
+                              <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{item.name}</span>
+                              <span className="shrink-0 text-[10px] font-semibold text-slate-400">{item.vendor}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="mt-2 text-xs text-slate-500">运行时会对已选 Prompt 版本 × 已选模型逐组评测。</div>
+                    <div className="mt-2 text-[11px] leading-4 text-slate-500">将按 Prompt 版本 × 模型生成多次 Run。</div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
