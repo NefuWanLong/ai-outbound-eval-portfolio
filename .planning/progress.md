@@ -15,4 +15,4 @@
 - 已将 `/workbench`、`/prompts`、`/datasets` 接入真实 API：Prompt 可新建/编辑/保存版本，Dataset 可新建/上传 JSON/上传 JSON 文件夹/上传 CSV/手动粘贴 JSON，Workbench 可选择真实 Prompt/Dataset/Case 并创建运行记录。
 - 已修复 CSV 语义：`description` 为正确答案，`case_category` 为 goodcase/badcase 标签。
 - 已修复 `lib/model-gateway.ts`：统一补齐 OpenAI 兼容 `/v1` Base URL，Claude 路径走 `/chat/completions`，Codex 路径走 `/responses`，并增强 API 错误信息解析。
-- 当前开始新增运行结果查看能力：运行历史列表、运行详情、模型信息展示、case 明细表、工作台最近运行入口。
+- 当前开始实现多模型多 Prompt 版本对比：目标是基于已有 runs 展示 Prompt Version × Model 矩阵、整体准确率、覆盖数量，以及 case 级差异分组。

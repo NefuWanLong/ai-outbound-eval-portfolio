@@ -42,12 +42,19 @@
 - 实现 Prompt / Dataset / Case / Run API
 - 将 `/workbench`、`/prompts`、`/datasets` 接入真实 API
 
-### Phase 8: 运行结果展示与模型信息 - in_progress
+### Phase 8: 运行结果展示与模型信息 - complete
 - 新增运行历史入口与 `/runs` 页面
 - 新增运行详情展示，包含 provider、model、Prompt、Prompt Version、Dataset、运行范围、并发、重试、准确率与耗时
 - 展示 case 级明细：case_id、正确答案、expected label、predicted label、raw output、matched、latency、error
 - 在 `/workbench` 增加最近运行与查看结果入口
 - 完成 build、日志和服务验证
+
+### Phase 9: 多模型多 Prompt 版本对比 - in_progress
+- 调研现有 `/api/compare` 与结果数据结构
+- 支持选择多个 Prompt Version、多个 Provider/Model、一个 Dataset 进行矩阵对比
+- 展示准确率矩阵、运行覆盖情况、错变对/对变错/一直正确/一直错误 case 分组
+- 优先复用已保存 Run，不重复发起模型调用
+- 在导航和运行结果页增加对比入口
 
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
