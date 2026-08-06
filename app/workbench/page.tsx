@@ -458,7 +458,7 @@ export default function WorkbenchPage() {
           )}
 
           <section className="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
-            <aside className="space-y-4 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto xl:pr-1">
+            <aside className="space-y-4 pb-6 xl:pr-1">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <h2 className="mb-4 font-bold">运行配置</h2>
                 <div className="space-y-3">
@@ -532,7 +532,7 @@ export default function WorkbenchPage() {
                     </div>
 
                     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
-                      <div className="flex items-center justify-between border-b border-slate-200 px-2.5 py-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">参与评测模型</span>
                         <button
                           type="button"
@@ -546,16 +546,16 @@ export default function WorkbenchPage() {
                                   ...providerModels.map((id) => ({ provider, model: id })),
                                 ]);
                           }}
-                          className="text-[11px] font-bold text-blue-700 hover:text-blue-900"
+                          className="rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
                         >
-                          全选/清空
+                          切换全选
                         </button>
                       </div>
-                      <div className="max-h-44 overflow-auto p-2">
+                      <div className="max-h-36 overflow-auto p-2">
                         {MODEL_CATALOG[provider].map((item) => {
                           const checked = selectedModels.some((selected) => selected.provider === provider && selected.model === item.id);
                           return (
-                            <label key={item.id} className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
+                            <label key={item.id} className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
                               <input type="checkbox" className="h-3.5 w-3.5" checked={checked} onChange={() => toggleMatrixModel(provider, item.id)} />
                               <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{item.name}</span>
                               <span className="shrink-0 text-[10px] font-semibold text-slate-400">{item.vendor}</span>
