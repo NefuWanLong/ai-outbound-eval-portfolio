@@ -115,6 +115,28 @@ export default function PromptsPage() {
     await refreshAll(selectedId, data.group.id);
   }
 
+  async function deleteGroup(groupId: string) {
+    const group = groups.find((item) => item.id === groupId);
+    if (!group) return;
+    const promptCount = prompts.filter((prompt) => prompt.groupId === groupId).length;
+    if (promptCount > 0) {
+      setMessage(`该分组下还有 ${promptCount} 个 Prompt，请先把它们移动到其他分组，或删除组内 Prompt 后再删除分组。`);
+      return;
+    }
+    if (!window.confirm(`确认删除分组「${group.name}」？`)) return;
+
+    const res = await fetch(`/api/prompt-groups/${groupId}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setMessage(data.error || '删除分组失败');
+      return;
+    }
+
+    setMessage('Prompt 分组已删除');
+    if (selectedGroupId === groupId) setSelectedGroupId('');
+    await refreshAll(selectedId, '');
+  }
+
   async function createPrompt() {
     if (!selectedGroupId) {
       setMessage('请先选择或创建一个 Prompt 分组');
@@ -214,13 +236,23 @@ export default function PromptsPage() {
               <div className="space-y-3">
                 {groupedPrompts.map((group) => (
                   <div key={group.id} className={`rounded-2xl border p-3 ${group.id === selectedGroupId ? 'border-blue-200 bg-blue-50/40' : 'border-slate-200 bg-white'}`}>
-                    <button onClick={() => setSelectedGroupId(group.id)} className="mb-2 flex w-full items-center justify-between gap-3 text-left">
-                      <span>
-                        <span className="block font-bold text-slate-900">{group.name}</span>
-                        <span className="text-xs text-slate-500">{group.description || '暂无描述'}</span>
-                      </span>
-                      <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold text-slate-600">{group.prompts.length}</span>
-                    </button>
+                    <div className="mb-2 flex items-start justify-between gap-3">
+                      <button onClick={() => setSelectedGroupId(group.id)} className="min-w-0 flex-1 text-left">
+                        <span className="block truncate font-bold text-slate-900">{group.name}</span>
+                        <span className="line-clamp-2 text-xs text-slate-500">{group.description || '暂无描述'}</span>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold text-slate-600">{group.prompts.length}</span>
+                        <button
+                          onClick={() => deleteGroup(group.id)}
+                          disabled={Number(group.promptCount || 0) > 0}
+                          title={Number(group.promptCount || 0) > 0 ? '该分组下还有 Prompt，不能删除' : '删除分组'}
+                          className="rounded-lg border border-rose-100 p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
                     <div className="space-y-2">
                       {group.prompts.map((prompt) => (
                         <button
