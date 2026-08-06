@@ -11,16 +11,17 @@ export async function GET(request: Request) {
   if (datasetId) params.push(datasetId);
 
   const rows = await queryRows<Record<string, unknown>>(
-    `select r.*, p.name as prompt_name, d.name as dataset_name, v.version_name
+    `select r.*, p.name as prompt_name, g.name as group_name, d.name as dataset_name, v.version_name
      from jotl97ayswo1_evaluation_runs r
      join jotl97ayswo1_prompts p on p.id = r.prompt_id
+     left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
      join jotl97ayswo1_datasets d on d.id = r.dataset_id
-     join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
+     left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
      ${where}
      order by r.started_at desc, r.id desc limit 50`,
     params
   );
-  return NextResponse.json({ runs: rows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, datasetName: row.dataset_name, versionName: row.version_name })) });
+  return NextResponse.json({ runs: rows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name })) });
 }
 
 export async function POST(request: Request) {

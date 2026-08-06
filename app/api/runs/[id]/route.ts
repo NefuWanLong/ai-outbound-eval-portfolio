@@ -8,6 +8,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     `select
        r.*,
        p.name as prompt_name,
+       g.name as group_name,
        p.description as prompt_description,
        d.name as dataset_name,
        d.description as dataset_description,
@@ -17,8 +18,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
        v.created_at as version_created_at
      from jotl97ayswo1_evaluation_runs r
      join jotl97ayswo1_prompts p on p.id = r.prompt_id
+     left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
      join jotl97ayswo1_datasets d on d.id = r.dataset_id
-     join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
+     left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
      where r.id = $1`,
     [id]
   );
@@ -48,6 +50,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     run: {
       ...toRunRecord(run),
       promptName: run.prompt_name,
+      promptGroupName: run.group_name,
       promptDescription: run.prompt_description,
       datasetName: run.dataset_name,
       datasetDescription: run.dataset_description,

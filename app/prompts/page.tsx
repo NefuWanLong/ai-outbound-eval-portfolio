@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { AppSidebar } from '@/components/AppSidebar';
-import { GitBranch, Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
+import { Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = {
@@ -16,14 +16,12 @@ type Prompt = {
   latestVersionName?: string | null;
   versionCount?: number;
 };
-type Version = { id: string; versionName: string; systemPrompt: string; note: string | null; versionType: string; createdAt: string };
 
 function Sidebar() { return <AppSidebar />; }
 
 export default function PromptsPage() {
   const [groups, setGroups] = useState<PromptGroup[]>([]);
   const [prompts, setPrompts] = useState<Prompt[]>([]);
-  const [versions, setVersions] = useState<Version[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [name, setName] = useState('');
@@ -64,12 +62,6 @@ export default function PromptsPage() {
     await loadPrompts(nextSelectedPromptId);
   }
 
-  async function loadVersions(promptId: string) {
-    const res = await fetch(`/api/prompts/${promptId}/versions`);
-    const data = await res.json();
-    if (res.ok) setVersions(data.versions || []);
-  }
-
   function selectPrompt(prompt: Prompt) {
     setSelectedId(prompt.id);
     setSelectedGroupId(prompt.groupId || selectedGroupId);
@@ -77,7 +69,6 @@ export default function PromptsPage() {
     setDescription(prompt.description || '');
     setTags((prompt.tags || []).join(', '));
     setSystemPrompt(prompt.draftSystemPrompt || '');
-    loadVersions(prompt.id).catch((e) => setMessage(e.message));
   }
 
   useEffect(() => {
@@ -168,26 +159,11 @@ export default function PromptsPage() {
     if (res.ok) await refreshAll(selectedId, selectedGroupId);
   }
 
-  async function saveVersion() {
-    if (!selectedId) return;
-    const versionName = window.prompt('版本名称', `v-${new Date().toISOString().slice(0, 10)}`) || '';
-    if (!versionName) return;
-    const res = await fetch(`/api/prompts/${selectedId}/versions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ versionName, systemPrompt, note: '手动保存版本' }),
-    });
-    const data = await res.json();
-    setMessage(res.ok ? '版本已保存' : data.error || '保存版本失败');
-    if (res.ok) await loadVersions(selectedId);
-  }
-
   async function deletePrompt() {
     if (!selectedId || !window.confirm('确认删除这个 Prompt 及相关运行记录？')) return;
     const res = await fetch(`/api/prompts/${selectedId}`, { method: 'DELETE' });
     setMessage(res.ok ? 'Prompt 已删除' : '删除失败');
     setSelectedId('');
-    setVersions([]);
     await refreshAll('', selectedGroupId);
   }
 
@@ -200,7 +176,7 @@ export default function PromptsPage() {
             <div>
               <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><TerminalSquare className="h-4 w-4" />Prompt Library</div>
               <h1 className="text-2xl font-bold tracking-tight">Prompt 管理</h1>
-              <p className="mt-1 text-sm text-slate-500">先创建分组，再在分组内创建 Prompt、管理草稿和版本。</p>
+              <p className="mt-1 text-sm text-slate-500">先创建分组，再在分组内创建 Prompt；每个 Prompt 本体就是一个可对比版本。</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">返回工作台</a>
@@ -262,7 +238,7 @@ export default function PromptsPage() {
                         >
                           <h2 className="font-bold">{prompt.name}</h2>
                           <p className="mt-1 text-xs leading-5 text-slate-500">{prompt.description || '暂无描述'}</p>
-                          <div className="mt-2 text-xs text-slate-500">{prompt.latestVersionName || '未保存版本'} · {prompt.versionCount || 0} versions</div>
+                          <div className="mt-2 text-xs text-slate-500">{prompt.groupName || group.name} · Prompt 本体版本</div>
                         </button>
                       ))}
                       {group.prompts.length === 0 && <div className="rounded-xl border border-dashed border-slate-200 bg-white p-3 text-xs text-slate-500">该分组暂无 Prompt</div>}
@@ -280,8 +256,7 @@ export default function PromptsPage() {
                     <p className="mt-1 text-sm text-slate-500">当前分组：{selectedGroup?.name || '-'}</p>
                   </div>
                   <div className="flex gap-2">
-                    <button onClick={saveVersion} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold disabled:opacity-40"><GitBranch className="h-4 w-4" />保存为新版本</button>
-                    <button onClick={saveDraft} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40"><Save className="h-4 w-4" />保存草稿</button>
+                    <button onClick={saveDraft} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40"><Save className="h-4 w-4" />保存 Prompt</button>
                     <button onClick={deletePrompt} disabled={!selectedId} className="rounded-xl border border-rose-200 px-3 py-2.5 text-rose-700 disabled:opacity-40"><Trash2 className="h-4 w-4" /></button>
                   </div>
                 </div>
@@ -311,28 +286,6 @@ export default function PromptsPage() {
                   systemprompt
                   <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="mt-2 h-80 w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-sm leading-6 text-slate-100" />
                 </label>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-4 font-bold">版本记录</h2>
-                <div className="overflow-hidden rounded-xl border border-slate-200">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                      <tr><th className="px-4 py-3">版本</th><th className="px-4 py-3">说明</th><th className="px-4 py-3">类型</th><th className="px-4 py-3">操作</th></tr>
-                    </thead>
-                    <tbody>
-                      {versions.map((v) => (
-                        <tr key={v.id} className="border-t border-slate-200">
-                          <td className="px-4 py-3 font-bold">{v.versionName}</td>
-                          <td className="px-4 py-3 text-slate-500">{v.note || '-'}</td>
-                          <td className="px-4 py-3">{v.versionType}</td>
-                          <td className="px-4 py-3"><button onClick={() => setSystemPrompt(v.systemPrompt)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold">载入</button></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {versions.length === 0 && <div className="p-6 text-center text-sm text-slate-500">暂无版本</div>}
-                </div>
               </div>
             </section>
           </section>

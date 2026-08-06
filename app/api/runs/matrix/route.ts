@@ -8,9 +8,8 @@ type MatrixModelInput = {
   model: string;
 };
 
-type PromptVersionInput = {
+type PromptInput = {
   promptId: string;
-  promptVersionId: string;
 };
 
 function isProvider(value: unknown): value is Provider {
@@ -20,26 +19,26 @@ function isProvider(value: unknown): value is Provider {
 export async function POST(request: Request) {
   const body = await request.json();
   const datasetId = String(body.datasetId || '');
-  const promptVersions = Array.isArray(body.promptVersions) ? (body.promptVersions as PromptVersionInput[]) : [];
+  const prompts = Array.isArray(body.prompts) ? (body.prompts as PromptInput[]) : [];
   const models = Array.isArray(body.models) ? (body.models as MatrixModelInput[]) : [];
 
   if (!datasetId) return NextResponse.json({ error: 'datasetId is required' }, { status: 400 });
-  if (promptVersions.length === 0) return NextResponse.json({ error: 'promptVersions is required' }, { status: 400 });
+  if (prompts.length === 0) return NextResponse.json({ error: 'prompts is required' }, { status: 400 });
   if (models.length === 0) return NextResponse.json({ error: 'models is required' }, { status: 400 });
 
-  const normalizedVersions = promptVersions
-    .map((item) => ({ promptId: String(item.promptId || ''), promptVersionId: String(item.promptVersionId || '') }))
-    .filter((item) => item.promptId && item.promptVersionId);
+  const normalizedPrompts = prompts
+    .map((item) => ({ promptId: String(item.promptId || '') }))
+    .filter((item) => item.promptId);
   const normalizedModels = models
     .map((item) => ({ provider: item.provider, model: String(item.model || '') }))
     .filter((item): item is MatrixModelInput => isProvider(item.provider) && Boolean(item.model));
 
-  if (normalizedVersions.length === 0) return NextResponse.json({ error: 'No valid prompt versions selected' }, { status: 400 });
+  if (normalizedPrompts.length === 0) return NextResponse.json({ error: 'No valid prompts selected' }, { status: 400 });
   if (normalizedModels.length === 0) return NextResponse.json({ error: 'No valid models selected' }, { status: 400 });
 
-  const totalRuns = normalizedVersions.length * normalizedModels.length;
+  const totalRuns = normalizedPrompts.length * normalizedModels.length;
   if (totalRuns > 24) {
-    return NextResponse.json({ error: '一次最多运行 24 个 Prompt Version × Model 组合，请减少选择数量' }, { status: 400 });
+    return NextResponse.json({ error: '一次最多运行 24 个 Prompt × Model 组合，请减少选择数量' }, { status: 400 });
   }
 
   const concurrency = Math.max(1, Math.min(10, Number(body.concurrency || 3)));
@@ -49,32 +48,31 @@ export async function POST(request: Request) {
   const filters = body.filters || undefined;
 
   const runs = [];
-  for (const versionInput of normalizedVersions) {
-    const version = await queryOne<Record<string, unknown>>(
-      `select v.*, p.id as prompt_id
-       from jotl97ayswo1_prompt_versions v
-       join jotl97ayswo1_prompts p on p.id = v.prompt_id
-       where v.id = $1 and p.id = $2`,
-      [versionInput.promptVersionId, versionInput.promptId]
+  for (const promptInput of normalizedPrompts) {
+    const prompt = await queryOne<Record<string, unknown>>(
+      `select p.*, g.name as group_name
+       from jotl97ayswo1_prompts p
+       left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
+       where p.id = $1`,
+      [promptInput.promptId]
     );
-    if (!version) {
-      return NextResponse.json({ error: `Prompt version not found: ${versionInput.promptVersionId}` }, { status: 404 });
+    if (!prompt) {
+      return NextResponse.json({ error: `Prompt not found: ${promptInput.promptId}` }, { status: 404 });
     }
 
     for (const modelInput of normalizedModels) {
       const run = await executeEvaluationRun({
-        promptId: versionInput.promptId,
-        promptVersionId: versionInput.promptVersionId,
+        promptId: promptInput.promptId,
+        promptVersionId: null,
         datasetId,
         provider: modelInput.provider,
         model: modelInput.model,
-        systemPrompt: String(version.system_prompt || ''),
+        systemPrompt: String(prompt.draft_system_prompt || ''),
         runScope,
         caseIds,
         filters,
         concurrency,
         retryCount,
-        versionMode: 'existing',
       });
       runs.push(run);
     }
@@ -83,11 +81,12 @@ export async function POST(request: Request) {
   const ids = runs.map((run) => run.id);
   const detailRows = ids.length
     ? await queryRows<Record<string, unknown>>(
-        `select r.*, p.name as prompt_name, d.name as dataset_name, v.version_name
+        `select r.*, p.name as prompt_name, g.name as group_name, d.name as dataset_name, v.version_name
          from jotl97ayswo1_evaluation_runs r
          join jotl97ayswo1_prompts p on p.id = r.prompt_id
+         left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
          join jotl97ayswo1_datasets d on d.id = r.dataset_id
-         join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
+         left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
          where r.id = any($1::uuid[])
          order by r.started_at desc, r.id desc`,
         [ids]

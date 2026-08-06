@@ -65,7 +65,7 @@ export interface CaseRecord {
 export interface EvaluationRunRecord {
   id: string;
   promptId: string;
-  promptVersionId: string;
+  promptVersionId: string | null;
   datasetId: string;
   provider: Provider;
   model: string;

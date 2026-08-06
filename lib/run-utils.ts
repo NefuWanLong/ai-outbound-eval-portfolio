@@ -85,7 +85,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
   return {
     id: String(row.id),
     promptId: String(row.prompt_id),
-    promptVersionId: String(row.prompt_version_id),
+    promptVersionId: row.prompt_version_id ? String(row.prompt_version_id) : null,
     datasetId: String(row.dataset_id),
     provider: row.provider as Provider,
     model: String(row.model),
@@ -110,7 +110,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
 
 export async function executeEvaluationRun(input: {
   promptId: string;
-  promptVersionId?: string;
+  promptVersionId?: string | null;
   datasetId: string;
   provider: Provider;
   model: string;
@@ -120,16 +120,8 @@ export async function executeEvaluationRun(input: {
   filters?: { status?: string; label?: string; search?: string };
   concurrency: number;
   retryCount: number;
-  versionMode?: 'snapshot' | 'existing';
 }) {
-  const promptVersionId = input.versionMode === 'existing' && input.promptVersionId
-    ? input.promptVersionId
-    : await createOrReusePromptVersion({
-        promptId: input.promptId,
-        systemPrompt: input.systemPrompt,
-        versionType: 'run_snapshot',
-        note: '运行时自动快照',
-      });
+  const promptVersionId = input.promptVersionId || null;
 
   const allCases = await queryRows<Record<string, unknown>>(
     `select * from jotl97ayswo1_cases where dataset_id = $1 order by case_id asc, version_no desc`,

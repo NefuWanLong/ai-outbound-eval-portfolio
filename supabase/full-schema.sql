@@ -78,7 +78,7 @@ create table if not exists jotl97ayswo1_import_batches (
 create table if not exists jotl97ayswo1_evaluation_runs (
   id uuid primary key default gen_random_uuid(),
   prompt_id uuid not null references jotl97ayswo1_prompts(id) on delete cascade,
-  prompt_version_id uuid not null references jotl97ayswo1_prompt_versions(id) on delete cascade,
+  prompt_version_id uuid references jotl97ayswo1_prompt_versions(id) on delete set null,
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
   provider text not null check (provider in ('claude', 'codex')),
   model text not null,
