@@ -798,68 +798,6 @@ export default function WorkbenchPage() {
                   {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 JSON 和 CSV。</div>}
                 </div>
               </div>
-
-              <div className="grid gap-5 xl:grid-cols-2">
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="mb-4 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2"><BarChart3 className="h-5 w-5 text-blue-600" /><h2 className="font-bold">运行结果</h2></div>
-                    {currentRun && <a href={currentBatchId ? `/runs?batchId=${currentBatchId}` : `/runs/${currentRun.id}`} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">{currentBatchId ? '查看批次结果' : '查看完整结果'}</a>}
-                  </div>
-                  {currentRun ? (
-                    <div className="space-y-4">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="rounded-2xl bg-slate-50 p-4">
-                          <div className="text-xs font-bold text-slate-500">准确率</div>
-                          <div className="mt-2 text-3xl font-black text-slate-900">{currentRun.accuracy == null ? '-' : `${Math.round(currentRun.accuracy * 1000) / 10}%`}</div>
-                        </div>
-                        <div className="rounded-2xl bg-slate-50 p-4">
-                          <div className="text-xs font-bold text-slate-500">模型</div>
-                          <div className="mt-2 truncate text-sm font-semibold text-slate-900">{selectedModelMeta ? `${selectedModelMeta.vendor} · ${selectedModelMeta.name}` : `${provider} / ${model}`}</div>
-                        </div>
-                      </div>
-                      <div className="space-y-3 text-sm">
-                        <div className="flex justify-between"><span>运行状态</span><b>{currentRun.status}</b></div>
-                        <div className="flex justify-between"><span>命中 / 实跑</span><b>{currentRun.matchedCases} / {currentRun.actualRunCases}</b></div>
-                        <div className="flex justify-between"><span>解析失败</span><b>{currentRun.parseFailedCases}</b></div>
-                        <div className="flex justify-between"><span>API 失败</span><b>{currentRun.apiFailedCases}</b></div>
-                        <div className="flex justify-between"><span>未参与</span><b>{currentRun.skippedCases}</b></div>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-slate-500">运行后展示准确率、模型、失败数、未参与统计，并可进入完整结果页。</p>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="mb-4 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2"><GitCompareArrows className="h-5 w-5 text-blue-600" /><h2 className="font-bold">失败明细</h2></div>
-                    {currentRun && <a href={currentBatchId ? `/runs?batchId=${currentBatchId}` : `/runs/${currentRun.id}`} className="text-xs font-bold text-blue-600 hover:text-blue-700">{currentBatchId ? '查看批次结果' : '查看完整结果'}</a>}
-                  </div>
-                  <div className="space-y-3">
-                    {runItems.filter((item) => item.matched !== true).slice(0, 6).map((item) => (
-                      <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <b className="text-sm text-slate-900">{item.caseId}</b>
-                          <span className="rounded-full bg-white px-2 py-1 font-bold text-slate-500">{item.status}</span>
-                        </div>
-                        <div className="mt-3 grid gap-3 md:grid-cols-2">
-                          <div className="rounded-lg border border-slate-200 bg-white p-3">
-                            <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">模型原始输出</div>
-                            <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-slate-700">{item.rawModelOutput || item.errorMessage || '-'}</pre>
-                          </div>
-                          <div className="rounded-lg border border-emerald-100 bg-emerald-50 p-3">
-                            <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-emerald-700">正确答案</div>
-                            <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-slate-800">{item.correctAnswer || item.expectedLabel || '-'}</pre>
-                          </div>
-                        </div>
-                        {item.predictedLabel && <div className="mt-2 text-slate-500">解析标签：{item.predictedLabel} / 期望标签：{item.expectedLabel || '-'}</div>}
-                        {item.errorMessage && item.rawModelOutput && <div className="mt-1 text-rose-600">{item.errorMessage}</div>}
-                      </div>
-                    ))}
-                    {runItems.length === 0 && <p className="text-sm text-slate-500">暂无运行明细。</p>}
-                  </div>
-                </div>
-              </div>
             </section>
           </section>
         </div>
