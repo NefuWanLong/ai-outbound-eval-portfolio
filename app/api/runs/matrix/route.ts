@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { executeEvaluationRun } from '@/lib/run-utils';
+import { startEvaluationRun } from '@/lib/run-utils';
 import type { Provider } from '@/lib/model-gateway';
 
 type MatrixModelInput = {
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
     }
 
     for (const modelInput of normalizedModels) {
-      const run = await executeEvaluationRun({
+      const run = await startEvaluationRun({
         promptId: promptInput.promptId,
         promptVersionId: null,
         datasetId,

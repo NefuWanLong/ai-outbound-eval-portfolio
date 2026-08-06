@@ -39,7 +39,7 @@ export async function createOrReusePromptVersion(input: {
   return version.id;
 }
 
-export async function runWithRetry<T>(task: () => Promise<T>, retryCount: number) {
+export async function runWithRetry<T>(task: () => Promise<T>, retryCount: number, onRetry?: (attempt: number) => Promise<void>) {
   let attempts = 0;
   let lastError: unknown;
   while (attempts <= retryCount) {
@@ -49,6 +49,7 @@ export async function runWithRetry<T>(task: () => Promise<T>, retryCount: number
       lastError = error;
       attempts += 1;
       if (attempts > retryCount) break;
+      if (onRetry) await onRetry(attempts);
     }
   }
   return { ok: false as const, error: lastError, attempts: Math.max(0, attempts - 1) };
@@ -108,7 +109,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
   };
 }
 
-export async function executeEvaluationRun(input: {
+type RunInput = {
   promptId: string;
   promptVersionId?: string | null;
   datasetId: string;
@@ -120,9 +121,9 @@ export async function executeEvaluationRun(input: {
   filters?: { status?: string; label?: string; search?: string };
   concurrency: number;
   retryCount: number;
-}) {
-  const promptVersionId = input.promptVersionId || null;
+};
 
+async function getRunnableCases(input: RunInput) {
   const allCases = await queryRows<Record<string, unknown>>(
     `select * from jotl97ayswo1_cases where dataset_id = $1 order by case_id asc, version_no desc`,
     [input.datasetId]
@@ -142,46 +143,10 @@ export async function executeEvaluationRun(input: {
     }
   }
 
-  const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
-  const run = await queryOne<Record<string, unknown>>(
-    `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, dataset_id, provider, model, run_scope, concurrency, retry_count, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,'running',$9,$10,$11,$12,$13::jsonb)
-     returning *`,
-    [input.promptId, promptVersionId, input.datasetId, input.provider, input.model, input.runScope, input.concurrency, input.retryCount, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
-  );
-  if (!run) throw new Error('Failed to create evaluation run');
+  return { allCases, runnable };
+}
 
-  const runId = String(run.id);
-  await mapWithConcurrency(runnable, input.concurrency, async (item) => {
-    const expectedLabel = item.csv_label as CaseLabel;
-    const retryResult = await runWithRetry(
-      () => runEvaluation({ provider: input.provider, model: input.model, systemPrompt: input.systemPrompt, caseJson: item.case_json }),
-      input.retryCount
-    );
-
-    if (!retryResult.ok) {
-      const message = retryResult.error instanceof Error ? retryResult.error.message : 'Model API failed';
-      await query(
-        `insert into jotl97ayswo1_evaluation_run_items
-         (run_id, case_db_id, case_id, expected_label, status, error_message, retry_attempts)
-         values ($1,$2,$3,$4,'failed',$5,$6)`,
-        [runId, item.id, item.case_id, expectedLabel, message, retryResult.attempts]
-      );
-      return;
-    }
-
-    const result = retryResult.value;
-    const isParseFailed = result.predictedLabel === 'unknown';
-    const matched = !isParseFailed ? result.predictedLabel === expectedLabel : false;
-    await query(
-      `insert into jotl97ayswo1_evaluation_run_items
-       (run_id, case_db_id, case_id, expected_label, raw_model_output, predicted_label, matched, status, latency_ms, retry_attempts)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [runId, item.id, item.case_id, expectedLabel, result.rawModelOutput, result.predictedLabel, matched, isParseFailed ? 'parse_failed' : 'completed', result.latencyMs, retryResult.attempts]
-    );
-  });
-
+async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed') {
   const counts = await queryOne<Record<string, unknown>>(
     `select
        count(*)::int as actual_run_cases,
@@ -195,22 +160,127 @@ export async function executeEvaluationRun(input: {
 
   const actual = Number(counts?.actual_run_cases || 0);
   const matched = Number(counts?.matched_cases || 0);
-  const accuracy = actual > 0 ? matched / actual : null;
+  const completedOrFailed = matched + Number(counts?.mismatched_cases || 0) + Number(counts?.parse_failed_cases || 0) + Number(counts?.api_failed_cases || 0);
+  const accuracy = completedOrFailed > 0 ? matched / completedOrFailed : null;
+
   const updated = await queryOne<Record<string, unknown>>(
     `update jotl97ayswo1_evaluation_runs set
-      status = 'completed',
+      status = coalesce($8, status),
       actual_run_cases = $2,
       matched_cases = $3,
       mismatched_cases = $4,
       parse_failed_cases = $5,
       api_failed_cases = $6,
       accuracy = $7,
-      finished_at = now()
+      finished_at = case when $8 is not null then now() else finished_at end
      where id = $1 returning *`,
-    [runId, actual, matched, Number(counts?.mismatched_cases || 0), Number(counts?.parse_failed_cases || 0), Number(counts?.api_failed_cases || 0), accuracy]
+    [runId, actual, matched, Number(counts?.mismatched_cases || 0), Number(counts?.parse_failed_cases || 0), Number(counts?.api_failed_cases || 0), accuracy, finalStatus || null]
   );
 
-  return toRunRecord(updated || run);
+  return updated ? toRunRecord(updated) : null;
+}
+
+export async function createEvaluationRun(input: RunInput) {
+  const promptVersionId = input.promptVersionId || null;
+  const { allCases, runnable } = await getRunnableCases(input);
+  const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
+  const run = await queryOne<Record<string, unknown>>(
+    `insert into jotl97ayswo1_evaluation_runs
+     (prompt_id, prompt_version_id, dataset_id, provider, model, run_scope, concurrency, retry_count, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,'running',$9,$10,$11,$12,$13::jsonb)
+     returning *`,
+    [input.promptId, promptVersionId, input.datasetId, input.provider, input.model, input.runScope, input.concurrency, input.retryCount, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+  );
+  if (!run) throw new Error('Failed to create evaluation run');
+
+  const runId = String(run.id);
+  for (const item of runnable) {
+    await query(
+      `insert into jotl97ayswo1_evaluation_run_items
+       (run_id, case_db_id, case_id, expected_label, status, retry_attempts)
+       values ($1,$2,$3,$4,'pending',0)`,
+      [runId, item.id, item.case_id, item.csv_label as CaseLabel]
+    );
+  }
+
+  return { run: toRunRecord(run), runnable };
+}
+
+export async function processEvaluationRun(runId: string, input: RunInput, runnable: Record<string, unknown>[]) {
+  try {
+    await mapWithConcurrency(runnable, input.concurrency, async (item) => {
+      const expectedLabel = item.csv_label as CaseLabel;
+      await query(
+        `update jotl97ayswo1_evaluation_run_items
+         set status = 'running'
+         where run_id = $1 and case_db_id = $2`,
+        [runId, item.id]
+      );
+
+      const retryResult = await runWithRetry(
+        () => runEvaluation({ provider: input.provider, model: input.model, systemPrompt: input.systemPrompt, caseJson: item.case_json }),
+        input.retryCount,
+        async (attempt) => {
+          await query(
+            `update jotl97ayswo1_evaluation_run_items
+             set status = 'retrying', retry_attempts = $3
+             where run_id = $1 and case_db_id = $2`,
+            [runId, item.id, attempt]
+          );
+        }
+      );
+
+      if (!retryResult.ok) {
+        const message = retryResult.error instanceof Error ? retryResult.error.message : 'Model API failed';
+        await query(
+          `update jotl97ayswo1_evaluation_run_items
+           set status = 'failed', error_message = $3, retry_attempts = $4
+           where run_id = $1 and case_db_id = $2`,
+          [runId, item.id, message, retryResult.attempts]
+        );
+        await refreshRunCounts(runId);
+        return;
+      }
+
+      const result = retryResult.value;
+      const isParseFailed = result.predictedLabel === 'unknown';
+      const matched = !isParseFailed ? result.predictedLabel === expectedLabel : false;
+      await query(
+        `update jotl97ayswo1_evaluation_run_items
+         set raw_model_output = $3,
+             predicted_label = $4,
+             matched = $5,
+             status = $6,
+             latency_ms = $7,
+             retry_attempts = $8
+         where run_id = $1 and case_db_id = $2`,
+        [runId, item.id, result.rawModelOutput, result.predictedLabel, matched, isParseFailed ? 'parse_failed' : 'completed', result.latencyMs, retryResult.attempts]
+      );
+      await refreshRunCounts(runId);
+    });
+
+    return await refreshRunCounts(runId, 'completed');
+  } catch (error) {
+    await query(
+      `update jotl97ayswo1_evaluation_runs set status = 'failed', finished_at = now() where id = $1`,
+      [runId]
+    );
+    throw error;
+  }
+}
+
+export async function startEvaluationRun(input: RunInput) {
+  const created = await createEvaluationRun(input);
+  void processEvaluationRun(created.run.id, input, created.runnable).catch((error) => {
+    console.error('[evaluation-run] background processing failed', error);
+  });
+  return created.run;
+}
+
+export async function executeEvaluationRun(input: RunInput) {
+  const created = await createEvaluationRun(input);
+  const updated = await processEvaluationRun(created.run.id, input, created.runnable);
+  return updated || created.run;
 }
 
 export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {

@@ -10,8 +10,8 @@ type Prompt = { id: string; groupId: string | null; groupName?: string | null; n
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
 type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; correctAnswer?: string | null };
-type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
-type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string; totalRuns?: number };
+type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
+type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string; totalRuns?: number; runIds?: string[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; parseFailedCases?: number; completedRuns?: number };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
 type ModelOption = { id: string; name: string; vendor: string; note: string };
@@ -281,6 +281,63 @@ export default function WorkbenchPage() {
   }, [runningMeta]);
 
   useEffect(() => {
+    if (!running || !runningMeta?.runIds?.length) return;
+
+    let cancelled = false;
+    async function pollProgress() {
+      try {
+        const details = await Promise.all(
+          (runningMeta?.runIds || []).map(async (runId) => {
+            const response = await fetch(`/api/runs/${runId}`);
+            if (!response.ok) throw new Error('加载运行进度失败');
+            return response.json();
+          })
+        );
+        if (cancelled) return;
+
+        const runs = details.map((detail) => detail.run as Run).filter(Boolean);
+        const items = details.flatMap((detail) => (detail.items || []) as RunItem[]);
+        const completedCases = items.filter((item) => ['completed', 'parse_failed', 'failed'].includes(item.status)).length;
+        const runningCases = items.filter((item) => item.status === 'running' || item.status === 'retrying').length;
+        const pendingCases = Math.max(0, (runningMeta?.total || 0) - completedCases - runningCases);
+        const matchedCases = items.filter((item) => item.matched === true).length;
+        const failedCases = items.filter((item) => item.status === 'failed' || item.matched === false).length;
+        const parseFailedCases = items.filter((item) => item.status === 'parse_failed').length;
+        const completedRuns = runs.filter((run) => run.status === 'completed' || run.status === 'failed').length;
+        const firstRun = runs[0];
+
+        setRunningMeta((current) => current ? {
+          ...current,
+          completedCases,
+          runningCases,
+          pendingCases,
+          matchedCases,
+          failedCases,
+          parseFailedCases,
+          completedRuns,
+        } : current);
+        if (firstRun) setCurrentRun(firstRun);
+        setRunItems(items.filter((item) => item.matched !== true).slice(0, 12));
+
+        if (completedRuns >= runs.length && runs.length > 0) {
+          setRunning(false);
+          setRunningMeta(null);
+          setMessage(`矩阵运行完成：共生成 ${runs.length} 次 Run，可到运行结果页查看全部组合`);
+        }
+      } catch (error) {
+        if (!cancelled) setMessage(error instanceof Error ? error.message : '加载运行进度失败');
+      }
+    }
+
+    pollProgress();
+    const timer = window.setInterval(pollProgress, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [running, runningMeta?.runIds?.join(',')]);
+
+  useEffect(() => {
     loadCases().catch((error) => setMessage(error.message));
   }, [selectedDatasetId, statusFilter, labelFilter]);
 
@@ -385,19 +442,12 @@ export default function WorkbenchPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '运行失败');
-      const firstRun = data.runs?.[0];
-      if (firstRun?.id) {
-        const detail = await fetch(`/api/runs/${firstRun.id}`);
-        const detailData = await detail.json();
-        setCurrentRun(detailData.run);
-        setRunItems(detailData.items || []);
-      }
-      setMessage(`矩阵运行完成：共生成 ${data.runs?.length || 0} 次 Run，可到运行结果页查看全部组合`);
-      setRunningMeta(null);
+      const runIds = (data.runs || []).map((run: Run) => run.id).filter(Boolean);
+      setRunningMeta((current) => current ? { ...current, runIds } : current);
+      setMessage(`已启动矩阵运行：${runIds.length} 组 Run，正在实时同步进度...`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '运行失败');
       setRunningMeta(null);
-    } finally {
       setRunning(false);
     }
   }
