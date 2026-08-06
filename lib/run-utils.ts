@@ -151,8 +151,7 @@ async function getRunnableCases(input: RunInput) {
 async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed') {
   const counts = await queryOne<Record<string, unknown>>(
     `select
-       count(*)::int as actual_run_cases,
-       count(*) filter (where matched is true)::int as matched_cases,
+       count(*) filter (where matched is true and status = 'completed')::int as matched_cases,
        count(*) filter (where matched is false and status = 'completed')::int as mismatched_cases,
        count(*) filter (where status = 'parse_failed')::int as parse_failed_cases,
        count(*) filter (where status = 'failed')::int as api_failed_cases
@@ -160,10 +159,10 @@ async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'fail
     [runId]
   );
 
-  const actual = Number(counts?.actual_run_cases || 0);
   const matched = Number(counts?.matched_cases || 0);
-  const completedOrFailed = matched + Number(counts?.mismatched_cases || 0) + Number(counts?.parse_failed_cases || 0) + Number(counts?.api_failed_cases || 0);
-  const accuracy = completedOrFailed > 0 ? matched / completedOrFailed : null;
+  const mismatched = Number(counts?.mismatched_cases || 0);
+  const decisiveCases = matched + mismatched;
+  const accuracy = decisiveCases > 0 ? matched / decisiveCases : null;
 
   const updated = await queryOne<Record<string, unknown>>(
     `update jotl97ayswo1_evaluation_runs set
@@ -176,7 +175,7 @@ async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'fail
       accuracy = $7,
       finished_at = case when $8 is not null then now() else finished_at end
      where id = $1 returning *`,
-    [runId, actual, matched, Number(counts?.mismatched_cases || 0), Number(counts?.parse_failed_cases || 0), Number(counts?.api_failed_cases || 0), accuracy, finalStatus || null]
+    [runId, decisiveCases, matched, mismatched, Number(counts?.parse_failed_cases || 0), Number(counts?.api_failed_cases || 0), accuracy, finalStatus || null]
   );
 
   return updated ? toRunRecord(updated) : null;
@@ -246,7 +245,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
 
       const result = retryResult.value;
       const isParseFailed = result.predictedLabel === 'unknown';
-      const matched = !isParseFailed ? result.predictedLabel === expectedLabel : false;
+      const matched = isParseFailed ? null : result.predictedLabel === expectedLabel;
       await query(
         `update jotl97ayswo1_evaluation_run_items
          set raw_model_output = $3,
