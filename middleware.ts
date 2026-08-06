@@ -108,7 +108,6 @@ export async function middleware(request: NextRequest) {
     pathname === '/prompts' ||
     pathname === '/datasets' ||
     pathname === '/runs' ||
-    pathname === '/compare' ||
     pathname.startsWith('/runs/') ||
     pathname.startsWith('/api/prompts') ||
     pathname.startsWith('/api/prompt-groups') ||
