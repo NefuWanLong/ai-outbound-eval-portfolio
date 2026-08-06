@@ -11,17 +11,35 @@ export async function GET(request: Request) {
   if (datasetId) params.push(datasetId);
 
   const rows = await queryRows<Record<string, unknown>>(
-    `select r.*, p.name as prompt_name, g.name as group_name, d.name as dataset_name, v.version_name
-     from jotl97ayswo1_evaluation_runs r
+    `with run_rows as (
+       select r.*, coalesce(r.matrix_batch_id, r.id) as batch_key
+       from jotl97ayswo1_evaluation_runs r
+       ${where}
+     ), batch_summary as (
+       select batch_key,
+              count(*)::int as batch_run_count,
+              count(distinct prompt_id)::int as batch_prompt_count,
+              count(distinct (provider || ':' || model))::int as batch_model_count,
+              sum(actual_run_cases)::int as batch_actual_cases,
+              sum(matched_cases)::int as batch_matched_cases,
+              min(started_at) as batch_started_at,
+              max(finished_at) as batch_finished_at
+       from run_rows
+       group by batch_key
+     )
+     select r.*, p.name as prompt_name, g.name as group_name, d.name as dataset_name, v.version_name,
+            s.batch_key, s.batch_run_count, s.batch_prompt_count, s.batch_model_count,
+            s.batch_actual_cases, s.batch_matched_cases, s.batch_started_at, s.batch_finished_at
+     from run_rows r
+     join batch_summary s on s.batch_key = r.batch_key
      join jotl97ayswo1_prompts p on p.id = r.prompt_id
      left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
      join jotl97ayswo1_datasets d on d.id = r.dataset_id
      left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
-     ${where}
-     order by r.started_at desc, r.id desc limit 50`,
+     order by r.started_at desc, r.id desc limit 80`,
     params
   );
-  return NextResponse.json({ runs: rows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name })) });
+  return NextResponse.json({ runs: rows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name, batchKey: row.batch_key, batchRunCount: row.batch_run_count, batchPromptCount: row.batch_prompt_count, batchModelCount: row.batch_model_count, batchActualCases: row.batch_actual_cases, batchMatchedCases: row.batch_matched_cases, batchStartedAt: row.batch_started_at, batchFinishedAt: row.batch_finished_at })) });
 }
 
 export async function POST(request: Request) {

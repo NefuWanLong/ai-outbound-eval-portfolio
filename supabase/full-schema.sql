@@ -79,6 +79,7 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   id uuid primary key default gen_random_uuid(),
   prompt_id uuid not null references jotl97ayswo1_prompts(id) on delete cascade,
   prompt_version_id uuid references jotl97ayswo1_prompt_versions(id) on delete set null,
+  matrix_batch_id uuid,
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
   provider text not null check (provider in ('claude', 'codex')),
   model text not null,
@@ -120,4 +121,5 @@ create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97aysw
 create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);
 create index if not exists jotl97ayswo1_cases_dataset_idx on jotl97ayswo1_cases(dataset_id, status, case_id);
 create index if not exists jotl97ayswo1_runs_lookup_idx on jotl97ayswo1_evaluation_runs(prompt_id, dataset_id, provider, started_at desc);
+create index if not exists jotl97ayswo1_runs_matrix_batch_idx on jotl97ayswo1_evaluation_runs(matrix_batch_id, started_at desc, id desc);
 create index if not exists jotl97ayswo1_run_items_run_idx on jotl97ayswo1_evaluation_run_items(run_id, case_id);

@@ -66,6 +66,7 @@ export interface EvaluationRunRecord {
   id: string;
   promptId: string;
   promptVersionId: string | null;
+  matrixBatchId: string | null;
   datasetId: string;
   provider: Provider;
   model: string;

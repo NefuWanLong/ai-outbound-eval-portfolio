@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
-import { startEvaluationRun } from '@/lib/run-utils';
+import { startEvaluationRun, toRunRecord } from '@/lib/run-utils';
 import type { Provider } from '@/lib/model-gateway';
 
 type MatrixModelInput = {
@@ -46,6 +47,7 @@ export async function POST(request: Request) {
   const runScope = body.runScope || 'all';
   const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined;
   const filters = body.filters || undefined;
+  const matrixBatchId = crypto.randomUUID();
 
   const runs = [];
   for (const promptInput of normalizedPrompts) {
@@ -64,6 +66,7 @@ export async function POST(request: Request) {
       const run = await startEvaluationRun({
         promptId: promptInput.promptId,
         promptVersionId: null,
+        matrixBatchId,
         datasetId,
         provider: modelInput.provider,
         model: modelInput.model,
@@ -93,5 +96,7 @@ export async function POST(request: Request) {
       )
     : [];
 
-  return NextResponse.json({ runs, details: detailRows }, { status: 201 });
+  const batchRuns = detailRows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name }));
+
+  return NextResponse.json({ matrixBatchId, runs: batchRuns, details: detailRows }, { status: 201 });
 }

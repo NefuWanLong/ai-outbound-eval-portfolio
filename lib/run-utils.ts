@@ -87,6 +87,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     id: String(row.id),
     promptId: String(row.prompt_id),
     promptVersionId: row.prompt_version_id ? String(row.prompt_version_id) : null,
+    matrixBatchId: row.matrix_batch_id ? String(row.matrix_batch_id) : null,
     datasetId: String(row.dataset_id),
     provider: row.provider as Provider,
     model: String(row.model),
@@ -112,6 +113,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
 type RunInput = {
   promptId: string;
   promptVersionId?: string | null;
+  matrixBatchId?: string | null;
   datasetId: string;
   provider: Provider;
   model: string;
@@ -186,10 +188,10 @@ export async function createEvaluationRun(input: RunInput) {
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, dataset_id, provider, model, run_scope, concurrency, retry_count, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,'running',$9,$10,$11,$12,$13::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, provider, model, run_scope, concurrency, retry_count, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'running',$10,$11,$12,$13,$14::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.datasetId, input.provider, input.model, input.runScope, input.concurrency, input.retryCount, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.provider, input.model, input.runScope, input.concurrency, input.retryCount, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 

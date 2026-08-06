@@ -10,7 +10,7 @@ type Prompt = { id: string; groupId: string | null; groupName?: string | null; n
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
 type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; correctAnswer?: string | null };
-type Run = { id: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
+type Run = { id: string; matrixBatchId?: string | null; batchKey?: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
 type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string; totalRuns?: number; runIds?: string[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; parseFailedCases?: number; completedRuns?: number };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
@@ -149,6 +149,7 @@ export default function WorkbenchPage() {
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState('');
   const [currentRun, setCurrentRun] = useState<Run | null>(null);
+  const [currentBatchId, setCurrentBatchId] = useState<string | null>(null);
   const [runItems, setRunItems] = useState<RunItem[]>([]);
   const [runningMeta, setRunningMeta] = useState<RunningMeta | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -450,6 +451,7 @@ export default function WorkbenchPage() {
     setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), provider: matrixModels[0]?.provider || provider, model: matrixModels[0]?.model || model });
     setMessage(`运行中：${matrixPrompts.length} 个 Prompt × ${matrixModels.length} 个模型，共 ${totalRuns} 组；每组预计 ${estimatedTotal} 个 case`);
     setCurrentRun(null);
+    setCurrentBatchId(null);
     setRunItems([]);
     try {
       const response = await fetch('/api/runs/matrix', {
@@ -469,6 +471,7 @@ export default function WorkbenchPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '运行失败');
       const runIds = (data.runs || []).map((run: Run) => run.id).filter(Boolean);
+      setCurrentBatchId(data.matrixBatchId || data.runs?.[0]?.matrixBatchId || data.runs?.[0]?.batchKey || null);
       setRunningMeta((current) => current ? { ...current, runIds } : current);
       setMessage(`已启动矩阵运行：${runIds.length} 组 Run，正在实时同步进度...`);
     } catch (error) {
@@ -800,7 +803,7 @@ export default function WorkbenchPage() {
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <div className="mb-4 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2"><BarChart3 className="h-5 w-5 text-blue-600" /><h2 className="font-bold">运行结果</h2></div>
-                    {currentRun && <a href={`/runs/${currentRun.id}`} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">查看完整结果</a>}
+                    {currentRun && <a href={currentBatchId ? `/runs?batchId=${currentBatchId}` : `/runs/${currentRun.id}`} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">{currentBatchId ? '查看批次结果' : '查看完整结果'}</a>}
                   </div>
                   {currentRun ? (
                     <div className="space-y-4">
@@ -830,7 +833,7 @@ export default function WorkbenchPage() {
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <div className="mb-4 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2"><GitCompareArrows className="h-5 w-5 text-blue-600" /><h2 className="font-bold">失败明细</h2></div>
-                    {currentRun && <a href={`/runs/${currentRun.id}`} className="text-xs font-bold text-blue-600 hover:text-blue-700">查看完整结果</a>}
+                    {currentRun && <a href={currentBatchId ? `/runs?batchId=${currentBatchId}` : `/runs/${currentRun.id}`} className="text-xs font-bold text-blue-600 hover:text-blue-700">{currentBatchId ? '查看批次结果' : '查看完整结果'}</a>}
                   </div>
                   <div className="space-y-3">
                     {runItems.filter((item) => item.matched !== true).slice(0, 6).map((item) => (
