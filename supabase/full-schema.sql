@@ -1,7 +1,20 @@
 create extension if not exists pgcrypto;
 
+create table if not exists jotl97ayswo1_prompt_groups (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  description text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+insert into jotl97ayswo1_prompt_groups (name, description)
+values ('知识类错误｜模型幻觉', '知识类错误与模型幻觉相关 Prompt 分组')
+on conflict (name) do nothing;
+
 create table if not exists jotl97ayswo1_prompts (
   id uuid primary key default gen_random_uuid(),
+  group_id uuid references jotl97ayswo1_prompt_groups(id) on delete set null,
   name text not null,
   description text,
   tags text[] not null default '{}',
@@ -104,6 +117,7 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
 );
 
 create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
+create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);
 create index if not exists jotl97ayswo1_cases_dataset_idx on jotl97ayswo1_cases(dataset_id, status, case_id);
 create index if not exists jotl97ayswo1_runs_lookup_idx on jotl97ayswo1_evaluation_runs(prompt_id, dataset_id, provider, started_at desc);
 create index if not exists jotl97ayswo1_run_items_run_idx on jotl97ayswo1_evaluation_run_items(run_id, case_id);

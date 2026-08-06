@@ -5,6 +5,8 @@ import { normalizeTags } from '@/lib/case-utils';
 function mapPrompt(row: Record<string, unknown>) {
   return {
     id: row.id,
+    groupId: row.group_id || null,
+    groupName: row.group_name || null,
     name: row.name,
     description: row.description,
     tags: row.tags || [],
@@ -19,13 +21,14 @@ function mapPrompt(row: Record<string, unknown>) {
 
 export async function GET() {
   const rows = await queryRows<Record<string, unknown>>(
-    `select p.*, count(v.id)::int as version_count,
+    `select p.*, g.name as group_name, count(v.id)::int as version_count,
       (array_agg(v.version_name order by v.created_at desc) filter (where v.id is not null))[1] as latest_version_name,
       (array_agg(v.system_prompt order by v.created_at desc) filter (where v.id is not null))[1] as latest_version_system_prompt
      from jotl97ayswo1_prompts p
      left join jotl97ayswo1_prompt_versions v on v.prompt_id = p.id
-     group by p.id
-     order by p.updated_at desc`
+     left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
+     group by p.id, g.name, g.created_at
+     order by coalesce(g.created_at, p.updated_at) desc, p.updated_at desc`
   );
   return NextResponse.json({ prompts: rows.map(mapPrompt) });
 }
@@ -37,9 +40,9 @@ export async function POST(request: Request) {
 
   const systemPrompt = String(body.systemPrompt ?? body.draftSystemPrompt ?? '');
   const prompt = await queryOne<Record<string, unknown>>(
-    `insert into jotl97ayswo1_prompts (name, description, tags, draft_system_prompt)
-     values ($1,$2,$3,$4) returning *`,
-    [name, body.description ? String(body.description) : null, normalizeTags(body.tags), systemPrompt]
+    `insert into jotl97ayswo1_prompts (group_id, name, description, tags, draft_system_prompt)
+     values ($1,$2,$3,$4,$5) returning *`,
+    [body.groupId || null, name, body.description ? String(body.description) : null, normalizeTags(body.tags), systemPrompt]
   );
   return NextResponse.json({ prompt: mapPrompt(prompt || {}) }, { status: 201 });
 }

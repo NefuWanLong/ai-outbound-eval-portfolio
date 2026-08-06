@@ -5,8 +5,8 @@ import { Activity, BarChart3, GitCompareArrows, Layers3, Play, RefreshCcw, Searc
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Provider = 'claude' | 'codex';
-type PromptGroup = 'knowledge_error' | 'model_hallucination';
-type Prompt = { id: string; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
+type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
+type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
 type PromptVersion = { id: string; promptId: string; versionName: string; systemPrompt: string; versionType: string; createdAt: string };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
@@ -56,19 +56,6 @@ const MODEL_OPTIONS: Record<Provider, string[]> = {
 };
 
 const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v1';
-
-const PROMPT_GROUPS: Array<{ id: PromptGroup; label: string; description: string }> = [
-  { id: 'knowledge_error', label: '知识类错误', description: '客观错误、计算错误、规则推理评测' },
-  { id: 'model_hallucination', label: '模型幻觉 prompt 分组', description: '条件/对象幻觉、错误归因、转述失真评测' },
-];
-
-function getPromptGroup(prompt: Prompt): PromptGroup {
-  const name = (prompt.name || '').toLowerCase();
-  if (name.includes('幻觉') || name.includes('hallucination') || name.includes('v3')) {
-    return 'model_hallucination';
-  }
-  return 'knowledge_error';
-}
 
 type WorkbenchPrefs = {
   promptId?: string;
@@ -137,11 +124,13 @@ function getCaseStatusMeta(status: string) {
 
 export default function WorkbenchPage() {
   const [prompts, setPrompts] = useState<Prompt[]>([]);
+  const [groups, setGroups] = useState<PromptGroup[]>([]);
   const [promptVersions, setPromptVersions] = useState<PromptVersion[]>([]);
   const [selectedPromptVersionIds, setSelectedPromptVersionIds] = useState<string[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [cases, setCases] = useState<CaseItem[]>([]);
   const [selectedPromptId, setSelectedPromptId] = useState('');
+  const [selectedGroupId, setSelectedGroupId] = useState('');
   const [selectedDatasetId, setSelectedDatasetId] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [provider, setProvider] = useState<Provider>('codex');
@@ -170,26 +159,40 @@ export default function WorkbenchPage() {
   async function loadBase() {
     setMessage('');
     try {
-      const [promptRes, datasetRes] = await Promise.all([fetch('/api/prompts'), fetch('/api/datasets')]);
+      const [groupRes, promptRes, datasetRes] = await Promise.all([
+        fetch('/api/prompt-groups'),
+        fetch('/api/prompts'),
+        fetch('/api/datasets'),
+      ]);
+      const groupData = await groupRes.json();
       const promptData = await promptRes.json();
       const datasetData = await datasetRes.json();
+      if (!groupRes.ok) throw new Error(groupData.error || '加载 Prompt 分组失败');
       if (!promptRes.ok) throw new Error(promptData.error || '加载 Prompt 失败');
       if (!datasetRes.ok) throw new Error(datasetData.error || '加载 Dataset 失败');
+      const groupList: PromptGroup[] = groupData.groups || [];
       const promptList: Prompt[] = promptData.prompts || [];
       const datasetList: Dataset[] = datasetData.datasets || [];
+      setGroups(groupList);
       setPrompts(promptList);
       setDatasets(datasetList);
 
       const savedPrefs = readWorkbenchPrefs();
-      const candidatePromptId = savedPrefs.promptId || selectedPromptId;
-      const candidateDatasetId = savedPrefs.datasetId || selectedDatasetId;
-      const promptId = promptList.some((item) => item.id === candidatePromptId) ? candidatePromptId : promptList[0]?.id || '';
-      const datasetId = datasetList.some((item) => item.id === candidateDatasetId) ? candidateDatasetId : datasetList[0]?.id || '';
-      setSelectedPromptId(promptId);
+      const promptId = promptList.some((item) => item.id === (savedPrefs.promptId || '')) ? String(savedPrefs.promptId || '') : selectedPromptId;
+      const datasetId = datasetList.some((item) => item.id === (savedPrefs.datasetId || '')) ? String(savedPrefs.datasetId || '') : selectedDatasetId;
+      const prompt = promptList.find((item) => item.id === promptId);
+      const groupId = prompt?.groupId && groupList.some((item) => item.id === prompt.groupId)
+        ? prompt.groupId
+        : groupList[0]?.id || '';
+      const nextPromptId = prompt?.groupId === groupId
+        ? promptId
+        : promptList.find((item) => item.groupId === groupId)?.id || promptList[0]?.id || '';
+      setSelectedGroupId(groupId);
+      setSelectedPromptId(nextPromptId);
       setSelectedDatasetId(datasetId);
 
-      const selected = promptList.find((item) => item.id === promptId);
-      const canKeepSavedSystemPrompt = Boolean(savedPrefs.systemPrompt && savedPrefs.promptId && savedPrefs.promptId === promptId);
+      const selected = promptList.find((item) => item.id === nextPromptId);
+      const canKeepSavedSystemPrompt = Boolean(savedPrefs.systemPrompt && savedPrefs.promptId && savedPrefs.promptId === nextPromptId);
       if (selected && !canKeepSavedSystemPrompt) {
         setSystemPrompt(selected.latestVersionSystemPrompt || selected.draftSystemPrompt || defaultSystemPrompt);
       }
@@ -197,6 +200,7 @@ export default function WorkbenchPage() {
       setMessage(error instanceof Error ? error.message : '加载失败');
     }
   }
+
 
   async function loadPromptVersions(promptId = selectedPromptId) {
     if (!promptId) {
@@ -317,12 +321,13 @@ export default function WorkbenchPage() {
   const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
   const selectedModelMeta = MODEL_CATALOG[provider].find((item) => item.id === model);
   const promptsByGroup = useMemo(() => {
-    return PROMPT_GROUPS.map((group) => ({
+    return groups.map((group) => ({
       ...group,
-      prompts: prompts.filter((prompt) => getPromptGroup(prompt) === group.id),
+      prompts: prompts.filter((prompt) => prompt.groupId === group.id),
     }));
-  }, [prompts]);
-  const selectedPromptGroup = selectedPrompt ? getPromptGroup(selectedPrompt) : 'knowledge_error';
+  }, [groups, prompts]);
+  const selectedPromptGroup = selectedGroupId || selectedPrompt?.groupId || groups[0]?.id || '';
+  const selectedGroup = groups.find((group) => group.id === selectedPromptGroup);
   const stats = useMemo(
     () => ({
       total: selectedDataset?.totalCases || cases.length,
@@ -335,7 +340,10 @@ export default function WorkbenchPage() {
     setSelectedPromptId(promptId);
     setSelectedPromptVersionIds([]);
     const prompt = prompts.find((item) => item.id === promptId);
-    if (prompt) setSystemPrompt(prompt.latestVersionSystemPrompt || prompt.draftSystemPrompt || defaultSystemPrompt);
+    if (prompt) {
+      if (prompt.groupId) setSelectedGroupId(prompt.groupId);
+      setSystemPrompt(prompt.latestVersionSystemPrompt || prompt.draftSystemPrompt || defaultSystemPrompt);
+    }
   }
 
   function togglePromptVersion(versionId: string) {
@@ -493,22 +501,25 @@ export default function WorkbenchPage() {
                   <div className="rounded-xl border border-slate-200 bg-white p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <div className="text-xs font-bold text-slate-500">Prompt 配置</div>
-                      <Badge tone="blue">{selectedPrompt ? PROMPT_GROUPS.find((group) => group.id === selectedPromptGroup)?.label : '未选择'}</Badge>
+                      <Badge tone="blue">{selectedPrompt ? selectedGroup?.name || selectedPrompt.groupName || '未分组' : '未选择'}</Badge>
                     </div>
-                    <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
-                      {PROMPT_GROUPS.map((group) => (
+                    <div className="grid grid-cols-1 gap-1 rounded-lg bg-slate-100 p-1">
+                      {groups.map((group) => (
                         <button
                           key={group.id}
                           type="button"
                           onClick={() => {
+                            setSelectedGroupId(group.id);
                             const firstPrompt = promptsByGroup.find((item) => item.id === group.id)?.prompts[0];
                             if (firstPrompt) selectPrompt(firstPrompt.id);
                           }}
-                          className={`rounded-md px-2 py-1.5 text-xs font-bold transition ${selectedPromptGroup === group.id ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
+                          className={`rounded-md px-2 py-1.5 text-left text-xs font-bold transition ${selectedPromptGroup === group.id ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
                         >
-                          {group.label}
+                          <span className="block truncate">{group.name}</span>
+                          <span className="block truncate text-[10px] font-medium text-slate-400">{group.description || `${promptsByGroup.find((item) => item.id === group.id)?.prompts.length || 0} 个 Prompt`}</span>
                         </button>
                       ))}
+                      {groups.length === 0 && <div className="rounded-md bg-white px-2 py-2 text-xs text-slate-500">暂无 Prompt 分组，请先到 Prompt 管理中新建分组。</div>}
                     </div>
 
                     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">

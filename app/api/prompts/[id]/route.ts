@@ -5,6 +5,8 @@ import { normalizeTags } from '@/lib/case-utils';
 function mapPrompt(row: Record<string, unknown>) {
   return {
     id: row.id,
+    groupId: row.group_id || null,
+    groupName: row.group_name || null,
     name: row.name,
     description: row.description,
     tags: row.tags || [],
@@ -16,7 +18,7 @@ function mapPrompt(row: Record<string, unknown>) {
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const prompt = await queryOne<Record<string, unknown>>('select * from jotl97ayswo1_prompts where id = $1', [id]);
+  const prompt = await queryOne<Record<string, unknown>>('select p.*, g.name as group_name from jotl97ayswo1_prompts p left join jotl97ayswo1_prompt_groups g on g.id = p.group_id where p.id = $1', [id]);
   if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
   return NextResponse.json({ prompt: mapPrompt(prompt) });
 }
@@ -24,15 +26,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const body = await request.json();
+  const groupId = body.groupId === undefined ? null : body.groupId;
   const prompt = await queryOne<Record<string, unknown>>(
     `update jotl97ayswo1_prompts set
-      name = coalesce($2, name),
-      description = $3,
-      tags = $4,
-      draft_system_prompt = coalesce($5, draft_system_prompt),
+      group_id = coalesce($2, group_id),
+      name = coalesce($3, name),
+      description = $4,
+      tags = $5,
+      draft_system_prompt = coalesce($6, draft_system_prompt),
       updated_at = now()
      where id = $1 returning *`,
-    [id, body.name ? String(body.name).trim() : null, body.description ? String(body.description) : null, normalizeTags(body.tags), body.draftSystemPrompt ?? body.systemPrompt]
+    [id, groupId, body.name ? String(body.name).trim() : null, body.description ? String(body.description) : null, normalizeTags(body.tags), body.draftSystemPrompt ?? body.systemPrompt]
   );
   if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
   return NextResponse.json({ prompt: mapPrompt(prompt) });
