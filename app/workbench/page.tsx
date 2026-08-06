@@ -153,6 +153,16 @@ export default function WorkbenchPage() {
   const [runningMeta, setRunningMeta] = useState<RunningMeta | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [prefsReady, setPrefsReady] = useState(false);
+  const [runProgress, setRunProgress] = useState<{
+    total: number;
+    running: number;
+    pending: number;
+    completed: number;
+    matched: number;
+    mismatched: number;
+    parseFailed: number;
+    failed: number;
+  } | null>(null);
 
   async function loadBase() {
     setMessage('');
@@ -288,7 +298,7 @@ export default function WorkbenchPage() {
       try {
         const details = await Promise.all(
           (runningMeta?.runIds || []).map(async (runId) => {
-            const response = await fetch(`/api/runs/${runId}`);
+            const response = await fetch(`/api/runs/${runId}/progress`);
             if (!response.ok) throw new Error('加载运行进度失败');
             return response.json();
           })
@@ -296,18 +306,33 @@ export default function WorkbenchPage() {
         if (cancelled) return;
 
         const runs = details.map((detail) => detail.run as Run).filter(Boolean);
-        const items = details.flatMap((detail) => (detail.items || []) as RunItem[]);
-        const completedCases = items.filter((item) => ['completed', 'parse_failed', 'failed'].includes(item.status)).length;
-        const runningCases = items.filter((item) => item.status === 'running' || item.status === 'retrying').length;
-        const pendingCases = Math.max(0, (runningMeta?.total || 0) - completedCases - runningCases);
-        const matchedCases = items.filter((item) => item.matched === true).length;
-        const failedCases = items.filter((item) => item.status === 'failed' || item.matched === false).length;
-        const parseFailedCases = items.filter((item) => item.status === 'parse_failed').length;
+        const progressItems = details.map((detail) => detail.progress || {});
+        const aggregateProgress = progressItems.reduce(
+          (acc, item) => ({
+            total: acc.total + Number(item.total || 0),
+            running: acc.running + Number(item.running || 0),
+            pending: acc.pending + Number(item.pending || 0),
+            completed: acc.completed + Number(item.completed || 0) + Number(item.parseFailed || 0) + Number(item.failed || 0),
+            matched: acc.matched + Number(item.matched || 0),
+            mismatched: acc.mismatched + Number(item.mismatched || 0),
+            parseFailed: acc.parseFailed + Number(item.parseFailed || 0),
+            failed: acc.failed + Number(item.failed || 0),
+          }),
+          { total: 0, running: 0, pending: 0, completed: 0, matched: 0, mismatched: 0, parseFailed: 0, failed: 0 }
+        );
+        const completedCases = aggregateProgress.completed;
+        const runningCases = aggregateProgress.running;
+        const pendingCases = aggregateProgress.pending;
+        const matchedCases = aggregateProgress.matched;
+        const failedCases = aggregateProgress.mismatched + aggregateProgress.parseFailed + aggregateProgress.failed;
+        const parseFailedCases = aggregateProgress.parseFailed;
         const completedRuns = runs.filter((run) => run.status === 'completed' || run.status === 'failed').length;
         const firstRun = runs[0];
 
+        setRunProgress(aggregateProgress);
         setRunningMeta((current) => current ? {
           ...current,
+          total: Math.max(current.total, aggregateProgress.total),
           completedCases,
           runningCases,
           pendingCases,
@@ -317,7 +342,7 @@ export default function WorkbenchPage() {
           completedRuns,
         } : current);
         if (firstRun) setCurrentRun(firstRun);
-        setRunItems(items.filter((item) => item.matched !== true).slice(0, 12));
+        setRunItems([]);
 
         if (completedRuns >= runs.length && runs.length > 0) {
           setRunning(false);
@@ -421,6 +446,7 @@ export default function WorkbenchPage() {
           : stats.ready;
     const totalRuns = matrixPrompts.length * matrixModels.length;
     setRunning(true);
+    setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, parseFailed: 0, failed: 0 });
     setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), provider: matrixModels[0]?.provider || provider, model: matrixModels[0]?.model || model });
     setMessage(`运行中：${matrixPrompts.length} 个 Prompt × ${matrixModels.length} 个模型，共 ${totalRuns} 组；每组预计 ${estimatedTotal} 个 case`);
     setCurrentRun(null);
@@ -496,27 +522,51 @@ export default function WorkbenchPage() {
 
           {message && <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700">{message}</div>}
 
-          {running && runningMeta && (
-            <div className="mb-5 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
-              <div className="flex flex-col gap-4 p-4 md:flex-row md:items-center md:justify-between">
-                <div>
-                  <div className="text-xs font-bold uppercase tracking-wide text-blue-700">正在运行评测</div>
-                  <div className="mt-1 text-sm font-semibold text-slate-900">
-                    {runningMeta.totalRuns || 1} 组 Run · {runningMeta.total} 个 case 调用 · {runningMeta.model}
+          {running && runningMeta && (() => {
+            const progress = runProgress || {
+              total: runningMeta.total,
+              running: runningMeta.runningCases || 0,
+              pending: runningMeta.pendingCases ?? runningMeta.total,
+              completed: runningMeta.completedCases || 0,
+              matched: runningMeta.matchedCases || 0,
+              mismatched: 0,
+              parseFailed: runningMeta.parseFailedCases || 0,
+              failed: 0,
+            };
+            const done = Math.min(progress.total, progress.completed);
+            const percent = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0;
+            const failureTotal = progress.mismatched + progress.parseFailed + progress.failed;
+            return (
+              <div className="mb-5 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
+                <div className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold uppercase tracking-wide text-blue-700">正在运行评测</div>
+                    <div className="mt-1 text-sm font-semibold text-slate-900">
+                      {runningMeta.totalRuns || 1} 组 Run · {progress.total} 个 case 调用 · 已完成 {done} / {progress.total}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次 / 已运行 {elapsedSeconds}s</div>
                   </div>
-                  <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次 / 已运行 {elapsedSeconds}s</div>
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold text-slate-600 md:grid-cols-6">
+                    <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.total}</div><div>总数</div></div>
+                    <div className="rounded-xl bg-blue-50 px-3 py-2 text-blue-700"><div className="text-lg">{done}</div><div>完成</div></div>
+                    <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700"><div className="text-lg">{progress.running}</div><div>运行中</div></div>
+                    <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.pending}</div><div>待运行</div></div>
+                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700"><div className="text-lg">{progress.matched}</div><div>命中</div></div>
+                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700"><div className="text-lg">{failureTotal}</div><div>失败</div></div>
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold text-slate-600">
-                  <div className="rounded-xl bg-slate-50 px-4 py-3"><div className="text-lg text-slate-950">{runningMeta.total}</div><div>预计运行</div></div>
-                  <div className="rounded-xl bg-slate-50 px-4 py-3"><div className="text-lg text-slate-950">{concurrency}</div><div>并发数</div></div>
-                  <div className="rounded-xl bg-slate-50 px-4 py-3"><div className="text-lg text-slate-950">{retryCount}</div><div>失败重试</div></div>
+                <div className="border-t border-slate-100 bg-slate-50 px-4 py-3">
+                  <div className="mb-1 flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span>实时进度</span>
+                    <span>{percent}%</span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div className="h-full rounded-full bg-blue-600 transition-all duration-500" style={{ width: `${percent}%` }} />
+                  </div>
                 </div>
               </div>
-              <div className="h-1.5 w-full overflow-hidden bg-blue-50">
-                <div className="h-full w-1/2 animate-pulse rounded-r-full bg-blue-600" />
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           <section className="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
             <aside className="space-y-4 pb-6 xl:pr-1">
