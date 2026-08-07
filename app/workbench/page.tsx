@@ -485,6 +485,13 @@ export default function WorkbenchPage() {
     setSelectedCaseIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
   }
 
+  const testableCaseIds = cases.filter((item) => item.testable).map((item) => item.id);
+  const allTestableSelected = testableCaseIds.length > 0 && testableCaseIds.every((id) => selectedCaseIds.includes(id));
+
+  function toggleSelectAll() {
+    setSelectedCaseIds(allTestableSelected ? [] : testableCaseIds);
+  }
+
   return (
     <main className="flex min-h-screen bg-slate-100 text-slate-950">
       <Sidebar />
@@ -765,7 +772,10 @@ export default function WorkbenchPage() {
                     <h2 className="font-bold">Case List</h2>
                     <p className="text-sm text-slate-500">只有可测试且有 JSON + CSV 答案的 case 会参与评测。</p>
                   </div>
-                  <Badge>{selectedCaseIds.length} 已选</Badge>
+                  <div className="flex items-center gap-2">
+                    <button onClick={toggleSelectAll} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">{allTestableSelected ? '清空' : '全选'}</button>
+                    <Badge>{selectedCaseIds.length} 已选</Badge>
+                  </div>
                 </div>
                 <div className="overflow-hidden rounded-xl border border-slate-200">
                   <table className="w-full text-left text-sm">
