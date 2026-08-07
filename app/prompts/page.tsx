@@ -209,39 +209,38 @@ export default function PromptsPage() {
                 <Search className="h-4 w-4" />
                 <input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Prompt" />
               </div>
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {groupedPrompts.map((group) => (
-                  <div key={group.id} className={`rounded-2xl border p-3 ${group.id === selectedGroupId ? 'border-blue-200 bg-blue-50/40' : 'border-slate-200 bg-white'}`}>
-                    <div className="mb-2 flex items-start justify-between gap-3">
-                      <button onClick={() => setSelectedGroupId(group.id)} className="min-w-0 flex-1 text-left">
-                        <span className="block truncate font-bold text-slate-900">{group.name}</span>
-                        <span className="line-clamp-2 text-xs text-slate-500">{group.description || '暂无描述'}</span>
+                  <div key={group.id}>
+                    <div className={`group flex items-center gap-2 rounded-lg px-2 py-1.5 transition ${group.id === selectedGroupId ? 'bg-blue-50' : 'hover:bg-slate-50'}`}>
+                      <button onClick={() => setSelectedGroupId(group.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${group.id === selectedGroupId ? 'bg-blue-500' : 'bg-slate-300'}`} />
+                        <span className="truncate text-sm font-bold text-slate-900">{group.name}</span>
+                        <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-xs font-semibold text-slate-500">{group.prompts.length}</span>
                       </button>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold text-slate-600">{group.prompts.length}</span>
-                        <button
-                          onClick={() => deleteGroup(group.id)}
-                          disabled={Number(group.promptCount || 0) > 0}
-                          title={Number(group.promptCount || 0) > 0 ? '该分组下还有 Prompt，不能删除' : '删除分组'}
-                          className="rounded-lg border border-rose-100 p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      <button
+                        onClick={() => deleteGroup(group.id)}
+                        disabled={Number(group.promptCount || 0) > 0}
+                        title={Number(group.promptCount || 0) > 0 ? '该分组下还有 Prompt，不能删除' : '删除分组'}
+                        className="shrink-0 rounded-md p-1 text-slate-300 transition hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:text-slate-200 disabled:hover:bg-transparent"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                    <div className="space-y-2">
+                    <div className="mt-1 space-y-1 border-l border-slate-100 pl-3">
                       {group.prompts.map((prompt) => (
                         <button
                           key={prompt.id}
                           onClick={() => selectPrompt(prompt)}
-                          className={`w-full rounded-xl border p-3 text-left transition ${prompt.id === selectedId ? 'border-blue-300 bg-white shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200'}`}
+                          className={`w-full rounded-lg border px-3 py-2.5 text-left transition ${prompt.id === selectedId ? 'border-blue-300 bg-blue-50/60 ring-1 ring-blue-100' : 'border-transparent hover:border-slate-200 hover:bg-slate-50'}`}
                         >
-                          <h2 className="font-bold">{prompt.name}</h2>
-                          <p className="mt-1 text-xs leading-5 text-slate-500">{prompt.description || '暂无描述'}</p>
-                          <div className="mt-2 text-xs text-slate-500">{prompt.groupName || group.name} · Prompt 本体版本</div>
+                          <div className="flex items-center gap-2">
+                            <span className={`truncate text-sm font-bold ${prompt.id === selectedId ? 'text-blue-700' : 'text-slate-900'}`}>{prompt.name}</span>
+                          </div>
+                          <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{prompt.description || '暂无描述'}</p>
                         </button>
                       ))}
-                      {group.prompts.length === 0 && <div className="rounded-xl border border-dashed border-slate-200 bg-white p-3 text-xs text-slate-500">该分组暂无 Prompt</div>}
+                      {group.prompts.length === 0 && <div className="rounded-lg px-3 py-2 text-xs text-slate-400">该分组暂无 Prompt</div>}
                     </div>
                   </div>
                 ))}
