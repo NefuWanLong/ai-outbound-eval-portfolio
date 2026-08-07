@@ -11,7 +11,9 @@ type Dataset = { id: string; name: string; totalCases: number; readyCases: numbe
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
 type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; correctAnswer?: string | null };
 type Run = { id: string; matrixBatchId?: string | null; batchKey?: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
-type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string; totalRuns?: number; runIds?: string[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; parseFailedCases?: number; completedRuns?: number };
+type RunMeta = { id: string; promptId?: string; promptName?: string; provider?: string; model?: string };
+type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string; totalRuns?: number; runIds?: string[]; runs?: RunMeta[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; parseFailedCases?: number; completedRuns?: number };
+type PromptProgress = { key: string; promptName: string; model?: string; matched: number; mismatched: number; parseFailed: number; failed: number; completed: number; total: number };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
 type ModelOption = { id: string; name: string; vendor: string; note: string };
@@ -164,6 +166,7 @@ export default function WorkbenchPage() {
     parseFailed: number;
     failed: number;
   } | null>(null);
+  const [promptProgress, setPromptProgress] = useState<PromptProgress[]>([]);
 
   async function loadBase() {
     setMessage('');
@@ -308,6 +311,32 @@ export default function WorkbenchPage() {
 
         const runs = details.map((detail) => detail.run as Run).filter(Boolean);
         const progressItems = details.map((detail) => detail.progress || {});
+
+        const runMetaList = runningMeta?.runs || [];
+        const multiplePrompts = new Set(runMetaList.map((item) => item.promptName || item.promptId)).size > 1
+          || new Set(runMetaList.map((item) => item.model)).size > 1;
+        const perPrompt: PromptProgress[] = details.map((detail, index) => {
+          const run = detail.run as (Run & { promptId?: string; model?: string }) | undefined;
+          const item = detail.progress || {};
+          const meta = runMetaList.find((entry) => entry.id === run?.id) || runMetaList[index];
+          const matched = Number(item.matched || 0);
+          const mismatched = Number(item.mismatched || 0);
+          const parseFailed = Number(item.parseFailed || 0);
+          const failed = Number(item.failed || 0);
+          return {
+            key: run?.id || meta?.id || String(index),
+            promptName: meta?.promptName || '未命名 Prompt',
+            model: meta?.model || run?.model,
+            matched,
+            mismatched,
+            parseFailed,
+            failed,
+            completed: Number(item.completed || 0) + parseFailed + failed,
+            total: Number(item.total || 0),
+          };
+        });
+        setPromptProgress(multiplePrompts ? perPrompt : []);
+
         const aggregateProgress = progressItems.reduce(
           (acc, item) => ({
             total: acc.total + Number(item.total || 0),
@@ -348,6 +377,7 @@ export default function WorkbenchPage() {
         if (completedRuns >= runs.length && runs.length > 0) {
           setRunning(false);
           setRunningMeta(null);
+          setPromptProgress([]);
           setMessage(`矩阵运行完成：共生成 ${runs.length} 次 Run，可到运行结果页查看全部组合`);
         }
       } catch (error) {
@@ -448,6 +478,7 @@ export default function WorkbenchPage() {
     const totalRuns = matrixPrompts.length * matrixModels.length;
     setRunning(true);
     setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, parseFailed: 0, failed: 0 });
+    setPromptProgress([]);
     setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), provider: matrixModels[0]?.provider || provider, model: matrixModels[0]?.model || model });
     setMessage(`运行中：${matrixPrompts.length} 个 Prompt × ${matrixModels.length} 个模型，共 ${totalRuns} 组；每组预计 ${estimatedTotal} 个 case`);
     setCurrentRun(null);
@@ -470,9 +501,18 @@ export default function WorkbenchPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '运行失败');
-      const runIds = (data.runs || []).map((run: Run) => run.id).filter(Boolean);
+      const runMetas: RunMeta[] = (data.runs || [])
+        .filter((run: Run & { promptName?: string; promptId?: string }) => run.id)
+        .map((run: Run & { promptName?: string; promptId?: string; provider?: string; model?: string }) => ({
+          id: run.id,
+          promptId: run.promptId,
+          promptName: run.promptName,
+          provider: run.provider,
+          model: run.model,
+        }));
+      const runIds = runMetas.map((item) => item.id);
       setCurrentBatchId(data.matrixBatchId || data.runs?.[0]?.matrixBatchId || data.runs?.[0]?.batchKey || null);
-      setRunningMeta((current) => current ? { ...current, runIds } : current);
+      setRunningMeta((current) => current ? { ...current, runIds, runs: runMetas } : current);
       setMessage(`已启动矩阵运行：${runIds.length} 组 Run，正在实时同步进度...`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '运行失败');
@@ -565,6 +605,34 @@ export default function WorkbenchPage() {
                     <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700"><div className="text-lg">{failureTotal}</div><div>失败</div></div>
                   </div>
                 </div>
+                {promptProgress.length > 1 && (
+                  <div className="border-t border-slate-100 bg-white px-4 py-3">
+                    <div className="mb-2 text-xs font-bold text-slate-500">各 Prompt 实时准确率</div>
+                    <div className="grid gap-2 md:grid-cols-2">
+                      {promptProgress.map((item) => {
+                        const judged = item.matched + item.mismatched;
+                        const acc = judged > 0 ? Math.round((item.matched / judged) * 100) : null;
+                        return (
+                          <div key={item.key} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0 truncate text-sm font-semibold text-slate-900" title={item.promptName}>{item.promptName}</div>
+                              <div className={`shrink-0 text-base font-bold ${acc === null ? 'text-slate-400' : acc >= 60 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                {acc === null ? '—' : `${acc}%`}
+                              </div>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
+                              {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
+                              <span className="text-emerald-600">命中 {item.matched}</span>
+                              <span className="text-rose-600">不命中 {item.mismatched}</span>
+                              {(item.parseFailed + item.failed) > 0 && <span className="text-amber-600">异常 {item.parseFailed + item.failed}（不计权重）</span>}
+                              <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <div className="border-t border-slate-100 bg-slate-50 px-4 py-3">
                   <div className="mb-1 flex items-center justify-between text-xs font-bold text-slate-500">
                     <span>实时进度</span>
