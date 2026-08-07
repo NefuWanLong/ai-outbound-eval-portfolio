@@ -173,10 +173,12 @@ export default function PromptsPage() {
       <section className="min-w-0 flex-1">
         <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-            <div>
-              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><TerminalSquare className="h-4 w-4" />Prompt Library</div>
-              <h1 className="text-2xl font-bold tracking-tight">Prompt 管理</h1>
-              <p className="mt-1 text-sm text-slate-500">先创建分组，再在分组内创建 Prompt；每个 Prompt 本体就是一个可对比版本。</p>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white"><TerminalSquare className="h-5 w-5" /></div>
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight">Prompt 管理</h1>
+                <p className="mt-1 text-sm text-slate-500">先建分组，再在分组内新建 Prompt，每个 Prompt 即一个可对比版本。</p>
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">返回工作台</a>
