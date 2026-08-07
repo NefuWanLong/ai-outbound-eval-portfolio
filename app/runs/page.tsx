@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, Clock, ExternalLink, RefreshCcw } from 'lucide-react';
+import { BarChart3, Clock, ExternalLink, RefreshCcw, Trash2 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Run = {
@@ -107,6 +107,7 @@ export default function RunsPage() {
   const [providerFilter, setProviderFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [datasetScopeName, setDatasetScopeName] = useState('');
+  const [deletingKey, setDeletingKey] = useState('');
 
   async function loadRuns() {
     setLoading(true);
@@ -126,6 +127,27 @@ export default function RunsPage() {
   }
 
   useEffect(() => { loadRuns(); }, []);
+
+  async function deleteBatch(batch: RunBatch) {
+    const isMatrix = batch.runs.length > 1;
+    const label = isMatrix ? `该批次的 ${batch.runs.length} 条运行记录` : '这条运行记录';
+    if (!window.confirm(`确定删除${label}吗？此操作不可恢复。`)) return;
+    setDeletingKey(batch.key);
+    setMessage('');
+    try {
+      const single = !isMatrix && batch.runs.length === 1;
+      const endpoint = single ? `/api/runs/${batch.runs[0].id}` : `/api/run-batches/${batch.key}`;
+      const response = await fetch(endpoint, { method: 'DELETE' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || '删除失败');
+      const removedIds = new Set(batch.runs.map((run) => run.id));
+      setRuns((prev) => prev.filter((run) => !removedIds.has(run.id)));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '删除失败');
+    } finally {
+      setDeletingKey('');
+    }
+  }
 
   const filteredRuns = useMemo(() => runs.filter((run) => {
     if (providerFilter && run.provider !== providerFilter) return false;
@@ -199,9 +221,19 @@ export default function RunsPage() {
                         <span>{batch.matchedCases} / {batch.actualRunCases} 命中</span>
                       </div>
                     </div>
-                    <div className="text-left xl:text-right">
-                      <div className="text-xs font-bold text-slate-500">批次准确率</div>
-                      <div className="text-2xl font-black text-slate-950">{formatAccuracy(batch.accuracy)}</div>
+                    <div className="flex items-center gap-4">
+                      <div className="text-left xl:text-right">
+                        <div className="text-xs font-bold text-slate-500">批次准确率</div>
+                        <div className="text-2xl font-black text-slate-950">{formatAccuracy(batch.accuracy)}</div>
+                      </div>
+                      <button
+                        onClick={() => deleteBatch(batch)}
+                        disabled={deletingKey === batch.key}
+                        title="删除记录"
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-4 w-4" />{deletingKey === batch.key ? '删除中' : '删除'}
+                      </button>
                     </div>
                   </div>
                 </div>

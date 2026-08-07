@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { queryRows } from '@/lib/db';
+import { query, queryRows } from '@/lib/db';
 import { toRunRecord } from '@/lib/run-utils';
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -55,4 +55,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     },
     runs,
   });
+}
+
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const result = await query(
+    'delete from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid',
+    [id]
+  );
+  return NextResponse.json({ success: true, deleted: result.rowCount ?? 0 });
 }
