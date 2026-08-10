@@ -72,7 +72,8 @@ export default function PromptsPage() {
   }
 
   useEffect(() => {
-    refreshAll().catch((e) => setMessage(e.message));
+    const initialId = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('promptId') || undefined : undefined;
+    refreshAll(initialId).catch((e) => setMessage(e.message));
   }, []);
 
   const groupedPrompts = useMemo(() => {

@@ -224,6 +224,7 @@ export default function WorkbenchPage() {
   const [concurrency, setConcurrency] = useState(3);
   const [retryCount, setRetryCount] = useState(1);
   const [running, setRunning] = useState(false);
+  const [savingPrompt, setSavingPrompt] = useState(false);
   const [message, setMessage] = useState('');
   const [currentRun, setCurrentRun] = useState<Run | null>(null);
   const [currentBatchId, setCurrentBatchId] = useState<string | null>(null);
@@ -610,6 +611,32 @@ export default function WorkbenchPage() {
     if (prompt) {
       if (prompt.groupId) setSelectedGroupId(prompt.groupId);
       setSystemPrompt(prompt.draftSystemPrompt || defaultSystemPrompt);
+    }
+  }
+
+  async function savePrompt() {
+    if (!selectedPromptId) {
+      setMessage('请先在左侧选择要编辑的 Prompt');
+      return;
+    }
+    setSavingPrompt(true);
+    setMessage('');
+    try {
+      const res = await fetch(`/api/prompts/${selectedPromptId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftSystemPrompt: systemPrompt }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || '保存失败');
+      }
+      setPrompts((current) => current.map((item) => item.id === selectedPromptId ? { ...item, draftSystemPrompt: systemPrompt } : item));
+      setMessage(`已保存到 Prompt「${selectedPrompt?.name || ''}」`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      setSavingPrompt(false);
     }
   }
 
@@ -1116,8 +1143,24 @@ export default function WorkbenchPage() {
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-2 flex items-center justify-between"><h2 className="font-bold">System Prompt</h2><Badge tone="blue">{selectedPrompt ? 'Prompt 本体' : '未选择'}</Badge></div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h2 className="font-bold">System Prompt</h2>
+                  <div className="flex items-center gap-2">
+                    {selectedPrompt && systemPrompt !== (selectedPrompt.draftSystemPrompt || defaultSystemPrompt) && <Badge tone="amber">未保存</Badge>}
+                    <Badge tone="blue">{selectedPrompt ? selectedPrompt.name : '未选择'}</Badge>
+                  </div>
+                </div>
                 <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500" />
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <a href={selectedPromptId ? `/prompts?promptId=${selectedPromptId}` : '/prompts'} className="text-xs font-bold text-blue-600 hover:text-blue-700">在 Prompt 管理中编辑 →</a>
+                  <button
+                    onClick={() => savePrompt()}
+                    disabled={!selectedPromptId || savingPrompt}
+                    className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {savingPrompt ? '保存中…' : '保存到该 Prompt'}
+                  </button>
+                </div>
               </div>
             </aside>
 
