@@ -570,6 +570,23 @@ export default function WorkbenchPage() {
   const selectedPrompt = prompts.find((item) => item.id === selectedPromptId);
   const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
   const selectedModelMeta = MODEL_CATALOG[provider].find((item) => item.id === model);
+  const selectedPromptList = useMemo(
+    () => selectedPromptIds
+      .map((id) => prompts.find((item) => item.id === id))
+      .filter((item): item is Prompt => Boolean(item)),
+    [selectedPromptIds, prompts]
+  );
+  const selectedModelLabels = useMemo(
+    () => selectedModels.map((item) => {
+      const meta = MODEL_CATALOG[item.provider]?.find((option) => option.id === item.model);
+      return {
+        key: `${item.provider}:${item.model}`,
+        name: meta?.name || item.model,
+        vendor: meta?.vendor || (item.provider === 'claude' ? 'Anthropic' : 'OpenAI'),
+      };
+    }),
+    [selectedModels]
+  );
   const promptsByGroup = useMemo(() => {
     return groups.map((group) => ({
       ...group,
@@ -725,9 +742,26 @@ export default function WorkbenchPage() {
         <div className="px-5 py-5 md:px-8">
           <section className="mb-5 grid gap-4 lg:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="text-xs font-bold text-slate-500">当前 Prompt</div>
-              <div className="mt-2 truncate text-xl font-black text-slate-950">{selectedPrompt?.name || '未选择'}</div>
-              <div className="mt-1 text-xs text-slate-500">当前编辑：{selectedPrompt?.name || '未选择'}</div>
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-slate-500">选中的 Prompt</div>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">{selectedPromptList.length} 个</span>
+              </div>
+              {selectedPromptList.length === 0 ? (
+                <div className="mt-2 text-xl font-black text-slate-950">未选择</div>
+              ) : (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {selectedPromptList.map((prompt) => (
+                    <span
+                      key={prompt.id}
+                      title={prompt.name}
+                      className={`max-w-full truncate rounded-lg px-2 py-1 text-xs font-bold ${prompt.id === selectedPromptId ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
+                    >
+                      {prompt.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="mt-2 text-xs text-slate-500">当前编辑：{selectedPrompt?.name || '未选择'}</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
               <div className="text-xs font-bold text-slate-500">当前 Dataset</div>
@@ -735,9 +769,26 @@ export default function WorkbenchPage() {
               <div className="mt-1 text-xs text-slate-500">可测试 {stats.ready} / 总计 {stats.total}</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="text-xs font-bold text-slate-500">模型通道</div>
-              <div className="mt-2 truncate text-xl font-black text-slate-950">{selectedModels.length} 个模型组合</div>
-              <div className="mt-1 text-xs text-slate-500">Prompt {selectedPromptIds.length || 0} 个 / 并发 {concurrency} × / 重试 {retryCount} 次</div>
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-slate-500">选中的模型</div>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">{selectedModelLabels.length} 个</span>
+              </div>
+              {selectedModelLabels.length === 0 ? (
+                <div className="mt-2 text-xl font-black text-slate-950">未选择</div>
+              ) : (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {selectedModelLabels.map((item) => (
+                    <span
+                      key={item.key}
+                      title={`${item.vendor} · ${item.name}`}
+                      className="max-w-full truncate rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700"
+                    >
+                      {item.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="mt-2 text-xs text-slate-500">Prompt {selectedPromptIds.length || 0} 个 × 模型 {selectedModelLabels.length} 个 / 并发 {concurrency} × / 重试 {retryCount} 次</div>
             </div>
           </section>
 
