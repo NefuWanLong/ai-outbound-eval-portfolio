@@ -120,6 +120,11 @@ type RunProgressState = {
   failed: number;
 };
 
+type ProgressDetail = {
+  run?: Run & { promptId?: string; model?: string };
+  progress?: Record<string, number>;
+};
+
 type WorkbenchRunState = {
   running: boolean;
   runningMeta: RunningMeta | null;
@@ -404,9 +409,20 @@ export default function WorkbenchPage() {
     if (!running || !runningMeta?.runIds?.length) return;
 
     let cancelled = false;
+    let consecutiveErrors = 0;
+    const pollStartedAt = Date.now();
+    const MAX_CONSECUTIVE_ERRORS = 8;
+    const MAX_POLL_MS = 30 * 60 * 1000;
+
+    const stopPolling = () => {
+      setRunning(false);
+      setRunningMeta(null);
+      setPromptProgress([]);
+    };
+
     async function pollProgress() {
       try {
-        const details = await Promise.all(
+        const settled = await Promise.allSettled(
           (runningMeta?.runIds || []).map(async (runId) => {
             const response = await fetch(`/api/runs/${runId}/progress`);
             if (!response.ok) throw new Error('加载运行进度失败');
@@ -414,6 +430,26 @@ export default function WorkbenchPage() {
           })
         );
         if (cancelled) return;
+
+        const details = settled
+          .filter((entry) => entry.status === 'fulfilled')
+          .map((entry) => (entry as PromiseFulfilledResult<ProgressDetail>).value);
+        const failedFetches = settled.length - details.length;
+
+        if (details.length === 0) {
+          consecutiveErrors += 1;
+          if (Date.now() - pollStartedAt > MAX_POLL_MS || consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+            stopPolling();
+            setMessage('运行进度长时间无法获取，已停止刷新。请到运行结果页确认最终状态。');
+          } else {
+            setMessage('加载运行进度失败，正在重试…');
+          }
+          return;
+        }
+        consecutiveErrors = 0;
+        if (failedFetches > 0) {
+          setMessage(`部分运行进度暂时获取失败（${failedFetches} 项），正在重试…`);
+        }
 
         const runs = details.map((detail) => detail.run as Run).filter(Boolean);
         const progressItems = details.map((detail) => detail.progress || {});
@@ -443,7 +479,7 @@ export default function WorkbenchPage() {
         });
         setPromptProgress(multiplePrompts ? perPrompt : []);
 
-        const aggregateProgress = progressItems.reduce(
+        const aggregateProgress: RunProgressState = progressItems.reduce<RunProgressState>(
           (acc, item) => ({
             total: acc.total + Number(item.total || 0),
             running: acc.running + Number(item.running || 0),
@@ -500,9 +536,22 @@ export default function WorkbenchPage() {
           setRunningMeta(null);
           setPromptProgress([]);
           setMessage(`矩阵运行完成：共生成 ${runs.length} 次 Run，可到运行结果页查看全部组合`);
+          return;
+        }
+
+        if (Date.now() - pollStartedAt > MAX_POLL_MS) {
+          stopPolling();
+          setMessage('运行超过 30 分钟仍未结束，已停止刷新。请到运行结果页确认最终状态。');
         }
       } catch (error) {
-        if (!cancelled) setMessage(error instanceof Error ? error.message : '加载运行进度失败');
+        if (cancelled) return;
+        consecutiveErrors += 1;
+        if (Date.now() - pollStartedAt > MAX_POLL_MS || consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+          stopPolling();
+          setMessage('运行进度长时间无法获取，已停止刷新。请到运行结果页确认最终状态。');
+        } else {
+          setMessage(error instanceof Error ? error.message : '加载运行进度失败');
+        }
       }
     }
 

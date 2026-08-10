@@ -49,6 +49,23 @@ function getOpenAIBaseUrl() {
   return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`;
 }
 
+const REQUEST_TIMEOUT_MS = Number(process.env.MODEL_REQUEST_TIMEOUT_MS) || 120_000;
+
+async function fetchWithTimeout(url: string, init: RequestInit) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(`Model API 请求超时（超过 ${Math.round(REQUEST_TIMEOUT_MS / 1000)}s 无响应）`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readError(response: Response) {
   const text = await response.text();
   try {
@@ -61,7 +78,7 @@ async function readError(response: Response) {
 }
 
 async function callChatCompletions(input: EvaluateRequest, model: string, casePayload: string) {
-  const response = await fetch(`${getOpenAIBaseUrl()}/chat/completions`, {
+  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -88,7 +105,7 @@ async function callChatCompletions(input: EvaluateRequest, model: string, casePa
 }
 
 async function callResponses(input: EvaluateRequest, model: string, casePayload: string) {
-  const response = await fetch(`${getOpenAIBaseUrl()}/responses`, {
+  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/responses`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
