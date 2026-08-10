@@ -922,26 +922,26 @@ export default function WorkbenchPage() {
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="mb-4 flex items-center justify-between">
-                  <div>
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
                     <h2 className="font-bold">Case List</h2>
                     <p className="text-sm text-slate-500">只有可测试且有 JSON + CSV 答案的 case 会参与评测。</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-shrink-0 items-center gap-2">
                     <button onClick={toggleSelectAll} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">{allTestableSelected ? '清空' : '全选'}</button>
                     <Badge>{selectedCaseIds.length} 已选</Badge>
                   </div>
                 </div>
-                <div className="overflow-hidden rounded-xl border border-slate-200">
-                  <table className="w-full text-left text-sm">
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[640px] text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                       <tr>
-                        <th className="px-3 py-3">选择</th>
-                        <th className="px-3 py-3">case_id</th>
-                        <th className="px-3 py-3">标签</th>
-                        <th className="px-3 py-3">状态</th>
+                        <th className="whitespace-nowrap px-3 py-3">选择</th>
+                        <th className="whitespace-nowrap px-3 py-3">case_id</th>
+                        <th className="whitespace-nowrap px-3 py-3">标签</th>
+                        <th className="whitespace-nowrap px-3 py-3">状态</th>
                         <th className="px-3 py-3">说明</th>
-                        <th className="px-3 py-3">操作</th>
+                        <th className="whitespace-nowrap px-3 py-3">操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -950,11 +950,11 @@ export default function WorkbenchPage() {
                         return (
                           <tr key={item.id} className="border-t border-slate-200">
                             <td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td>
-                            <td className="px-3 py-3 font-mono font-semibold">{item.caseId}</td>
-                            <td className="px-3 py-3">{item.csvLabel ? <Badge tone={item.csvLabel === 'goodcase' ? 'green' : 'red'}>{item.csvLabel}</Badge> : '-'}</td>
-                            <td className="px-3 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
-                            <td className="max-w-md truncate px-3 py-3 text-slate-500">{item.csvDescription || '-'}</td>
-                            <td className="px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
+                            <td className="whitespace-nowrap px-3 py-3 font-mono font-semibold">{item.caseId}</td>
+                            <td className="whitespace-nowrap px-3 py-3">{item.csvLabel ? <Badge tone={item.csvLabel === 'goodcase' ? 'green' : 'red'}>{item.csvLabel}</Badge> : '-'}</td>
+                            <td className="whitespace-nowrap px-3 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
+                            <td className="max-w-xs truncate px-3 py-3 text-slate-500">{item.csvDescription || '-'}</td>
+                            <td className="whitespace-nowrap px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
                           </tr>
                         );
                       })}
