@@ -105,6 +105,63 @@ function saveWorkbenchPrefs(prefs: WorkbenchPrefs) {
   }
 }
 
+const WORKBENCH_RUN_KEY = 'prompteval.workbench.run.v1';
+// 过期时间：超过 6 小时的运行会话视为失效，避免恢复陈旧状态
+const WORKBENCH_RUN_TTL_MS = 6 * 60 * 60 * 1000;
+
+type RunProgressState = {
+  total: number;
+  running: number;
+  pending: number;
+  completed: number;
+  matched: number;
+  mismatched: number;
+  parseFailed: number;
+  failed: number;
+};
+
+type WorkbenchRunState = {
+  running: boolean;
+  runningMeta: RunningMeta | null;
+  currentBatchId: string | null;
+  selectedDatasetId: string;
+  runProgress: RunProgressState | null;
+  promptProgress: PromptProgress[];
+  finishedResult: FinishedResult | null;
+  finishedCollapsed: boolean;
+};
+
+function readWorkbenchRun(): WorkbenchRunState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(WORKBENCH_RUN_KEY);
+    if (!raw) return null;
+    const state = JSON.parse(raw) as WorkbenchRunState;
+    const anchor = state.runningMeta?.startedAt || state.finishedResult?.finishedAt || 0;
+    if (anchor && Date.now() - anchor > WORKBENCH_RUN_TTL_MS) {
+      window.localStorage.removeItem(WORKBENCH_RUN_KEY);
+      return null;
+    }
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+function saveWorkbenchRun(state: WorkbenchRunState) {
+  if (typeof window === 'undefined') return;
+  try {
+    // 没有进行中的运行也没有已完成结果时，清空存储
+    if (!state.running && !state.runningMeta && !state.finishedResult) {
+      window.localStorage.removeItem(WORKBENCH_RUN_KEY);
+      return;
+    }
+    window.localStorage.setItem(WORKBENCH_RUN_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function Sidebar() {
   return <AppSidebar />;
 }
@@ -182,6 +239,7 @@ export default function WorkbenchPage() {
   const [promptProgress, setPromptProgress] = useState<PromptProgress[]>([]);
   const [finishedResult, setFinishedResult] = useState<FinishedResult | null>(null);
   const [finishedCollapsed, setFinishedCollapsed] = useState(false);
+  const [runSessionReady, setRunSessionReady] = useState(false);
 
   async function loadBase() {
     setMessage('');
@@ -273,6 +331,24 @@ export default function WorkbenchPage() {
     if (prefs.concurrency) setConcurrency(prefs.concurrency);
     if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
     if (prefs.systemPrompt) setSystemPrompt(prefs.systemPrompt);
+
+    // 恢复上一次未结束的运行进度（切换页面返回后继续轮询）
+    const runState = readWorkbenchRun();
+    if (runState) {
+      if (runState.selectedDatasetId) setSelectedDatasetId(runState.selectedDatasetId);
+      if (runState.currentBatchId) setCurrentBatchId(runState.currentBatchId);
+      if (runState.runProgress) setRunProgress(runState.runProgress);
+      if (Array.isArray(runState.promptProgress)) setPromptProgress(runState.promptProgress);
+      if (runState.finishedResult) setFinishedResult(runState.finishedResult);
+      setFinishedCollapsed(Boolean(runState.finishedCollapsed));
+      if (runState.running && runState.runningMeta?.runIds?.length) {
+        setRunningMeta(runState.runningMeta);
+        setRunning(true);
+        setMessage('检测到进行中的运行，正在恢复实时进度...');
+      }
+    }
+
+    setRunSessionReady(true);
     setPrefsReady(true);
   }, []);
 
@@ -297,6 +373,21 @@ export default function WorkbenchPage() {
       systemPrompt,
     });
   }, [prefsReady, selectedPromptId, selectedDatasetId, provider, modelByProvider, selectedPromptIds, selectedModels, search, statusFilter, labelFilter, concurrency, retryCount, systemPrompt]);
+
+  // 持久化运行会话，切换模块返回后可恢复进度与结果
+  useEffect(() => {
+    if (!runSessionReady) return;
+    saveWorkbenchRun({
+      running,
+      runningMeta,
+      currentBatchId,
+      selectedDatasetId,
+      runProgress,
+      promptProgress,
+      finishedResult,
+      finishedCollapsed,
+    });
+  }, [runSessionReady, running, runningMeta, currentBatchId, selectedDatasetId, runProgress, promptProgress, finishedResult, finishedCollapsed]);
 
   useEffect(() => {
     if (!runningMeta) {
