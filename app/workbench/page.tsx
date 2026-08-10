@@ -1116,7 +1116,7 @@ export default function WorkbenchPage() {
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-2 flex items-center justify-between"><h2 className="font-bold">systemprompt</h2><Badge tone="blue">{selectedPrompt ? 'Prompt 本体' : '未选择'}</Badge></div>
+                <div className="mb-2 flex items-center justify-between"><h2 className="font-bold">System Prompt</h2><Badge tone="blue">{selectedPrompt ? 'Prompt 本体' : '未选择'}</Badge></div>
                 <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500" />
               </div>
             </aside>
