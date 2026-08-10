@@ -10,6 +10,7 @@ import {
   FileJson,
   FolderUp,
   Link2,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -156,6 +157,18 @@ export default function DatasetsPage() {
   const [newDatasetTags, setNewDatasetTags] = useState('');
   const [creatingDataset, setCreatingDataset] = useState(false);
   const [manualJson, setManualJson] = useState('');
+  const [editDatasetOpen, setEditDatasetOpen] = useState(false);
+  const [editDatasetName, setEditDatasetName] = useState('');
+  const [editDatasetDescription, setEditDatasetDescription] = useState('');
+  const [editDatasetTags, setEditDatasetTags] = useState('');
+  const [savingDataset, setSavingDataset] = useState(false);
+  const [editCaseItem, setEditCaseItem] = useState<CaseItem | null>(null);
+  const [editCaseJson, setEditCaseJson] = useState('');
+  const [editCaseLabel, setEditCaseLabel] = useState('');
+  const [editCaseDescription, setEditCaseDescription] = useState('');
+  const [editCaseGroundTruth, setEditCaseGroundTruth] = useState('');
+  const [editCaseTraceUrl, setEditCaseTraceUrl] = useState('');
+  const [savingCase, setSavingCase] = useState(false);
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
@@ -179,6 +192,7 @@ export default function DatasetsPage() {
   async function loadCases(datasetId = selectedId) {
     if (!datasetId) return;
     const params = new URLSearchParams();
+    params.set('includeJson', '1');
     if (caseSearch) params.set('search', caseSearch);
     if (statusFilter) params.set('status', statusFilter);
     if (labelFilter) params.set('label', labelFilter);
@@ -219,6 +233,81 @@ export default function DatasetsPage() {
     setSelectedId('');
     setCases([]);
     await loadDatasets('');
+  }
+
+  function openEditDataset() {
+    if (!selected) return;
+    setEditDatasetName(selected.name);
+    setEditDatasetDescription(selected.description || '');
+    setEditDatasetTags((selected.tags || []).join(', '));
+    setEditDatasetOpen(true);
+  }
+
+  async function saveDataset(event?: FormEvent) {
+    event?.preventDefault();
+    if (!selectedId) return;
+    const name = editDatasetName.trim();
+    if (!name) { setMessage('请输入 Dataset 名称'); return; }
+    setSavingDataset(true);
+    const res = await fetch(`/api/datasets/${selectedId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, description: editDatasetDescription.trim(), tags: editDatasetTags }),
+    });
+    const data = await res.json();
+    setSavingDataset(false);
+    if (!res.ok) { setMessage(data.error || '保存失败'); return; }
+    setMessage('Dataset 已更新');
+    setEditDatasetOpen(false);
+    await loadDatasets(selectedId);
+  }
+
+  function openEditCase(item: CaseItem) {
+    setEditCaseItem(item);
+    setEditCaseJson(item.caseJson ? JSON.stringify(item.caseJson, null, 2) : '');
+    setEditCaseLabel(item.csvLabel || '');
+    setEditCaseDescription(item.csvDescription || '');
+    setEditCaseGroundTruth(item.csvGroundTruth || '');
+    setEditCaseTraceUrl(item.csvSourceTraceUrl || '');
+  }
+
+  async function saveCase(event?: FormEvent) {
+    event?.preventDefault();
+    if (!editCaseItem || !selectedId) return;
+    let parsedJson: unknown = null;
+    if (editCaseJson.trim()) {
+      try { parsedJson = JSON.parse(editCaseJson); }
+      catch { setMessage('Case JSON 解析失败，请检查格式'); return; }
+    }
+    setSavingCase(true);
+    const res = await fetch(`/api/datasets/${selectedId}/cases/${editCaseItem.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        caseJson: parsedJson,
+        csvLabel: editCaseLabel.trim(),
+        csvDescription: editCaseDescription,
+        csvGroundTruth: editCaseGroundTruth,
+        csvSourceTraceUrl: editCaseTraceUrl,
+      }),
+    });
+    const data = await res.json();
+    setSavingCase(false);
+    if (!res.ok) { setMessage(data.error || 'Case 保存失败'); return; }
+    setMessage('Case 已更新');
+    setEditCaseItem(null);
+    await loadCases(selectedId);
+    await loadDatasets(selectedId);
+  }
+
+  async function deleteCase(item: CaseItem) {
+    if (!selectedId || !window.confirm(`确认删除 case「${item.caseId}」？`)) return;
+    const res = await fetch(`/api/datasets/${selectedId}/cases/${item.id}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setMessage(data.error || 'Case 删除失败'); return; }
+    setMessage('Case 已删除');
+    await loadCases(selectedId);
+    await loadDatasets(selectedId);
   }
 
   async function uploadJson(files: FileList | null) {
@@ -362,7 +451,10 @@ export default function DatasetsPage() {
                       <option value="skip">重复时跳过</option>
                       <option value="version">重复时新版本</option>
                     </select>
-                    <button onClick={deleteDataset} disabled={!selectedId} className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-rose-700 hover:bg-rose-50 disabled:opacity-40">
+                    <button onClick={openEditDataset} disabled={!selectedId} title="编辑 Dataset" className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+                      <Pencil className="h-4 w-4" />编辑
+                    </button>
+                    <button onClick={deleteDataset} disabled={!selectedId} title="删除 Dataset" className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-rose-700 hover:bg-rose-50 disabled:opacity-40">
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
@@ -455,6 +547,7 @@ export default function DatasetsPage() {
                         <th className="px-4 py-3">正确答案</th>
                         <th className="px-4 py-3">状态</th>
                         <th className="px-4 py-3">备注 / Trace</th>
+                        <th className="px-4 py-3 text-right">操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -481,6 +574,16 @@ export default function DatasetsPage() {
                               <div className="flex items-start gap-2">
                                 <span className="line-clamp-3 leading-6">{item.csvGroundTruth || '-'}</span>
                                 {item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer" className="mt-1 shrink-0"><Link2 className="h-3.5 w-3.5 text-slate-400" /></a>}
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 align-top">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button onClick={() => openEditCase(item)} title="编辑 case" className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button onClick={() => deleteCase(item)} title="删除 case" className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700">
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -526,6 +629,62 @@ export default function DatasetsPage() {
               <p className="mt-1 text-sm text-slate-500">JSON 中需要包含 case_id 或 caseId 字段。</p>
               <textarea value={manualJson} onChange={(e) => setManualJson(e.target.value)} className="mt-4 h-96 w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-sm text-slate-100" placeholder='{"case_id":"case_001", ...}' />
               <div className="mt-4 flex justify-end gap-2"><button onClick={() => setManualOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold">取消</button><button onClick={pasteManualJson} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white">保存 JSON</button></div>
+            </div>
+          </div>
+        )}
+
+        {editDatasetOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
+              <div className="border-b border-slate-200 bg-slate-50 px-6 py-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-blue-100"><Pencil className="h-3.5 w-3.5" />Edit Dataset</div>
+                    <h2 className="text-xl font-bold tracking-tight text-slate-950">编辑 Dataset</h2>
+                    <p className="mt-1 text-sm text-slate-500">修改名称、描述和标签，不影响已导入的 case。</p>
+                  </div>
+                  <button type="button" onClick={() => setEditDatasetOpen(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-500 hover:text-slate-900">关闭</button>
+                </div>
+              </div>
+              <form onSubmit={saveDataset} className="space-y-5 p-6">
+                <label className="block"><span className="text-sm font-bold text-slate-700">Dataset 名称 <b className="text-rose-500">*</b></span><input autoFocus value={editDatasetName} onChange={(e) => setEditDatasetName(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">描述</span><textarea value={editDatasetDescription} onChange={(e) => setEditDatasetDescription(e.target.value)} className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">标签</span><input value={editDatasetTags} onChange={(e) => setEditDatasetTags(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="用逗号分隔" /></label>
+                <div className="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" onClick={() => setEditDatasetOpen(false)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">取消</button><button type="submit" disabled={savingDataset} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50">{savingDataset ? '保存中...' : '保存修改'}</button></div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {editCaseItem && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
+              <div className="border-b border-slate-200 bg-slate-50 px-6 py-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-blue-100"><Pencil className="h-3.5 w-3.5" />Edit Case</div>
+                    <h2 className="text-xl font-bold tracking-tight text-slate-950">编辑 Case <span className="font-mono text-blue-700">{editCaseItem.caseId}</span></h2>
+                    <p className="mt-1 text-sm text-slate-500">修改 case JSON、正确答案标签和描述后立即重新计算可测试状态。</p>
+                  </div>
+                  <button type="button" onClick={() => setEditCaseItem(null)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-500 hover:text-slate-900">关闭</button>
+                </div>
+              </div>
+              <form onSubmit={saveCase} className="flex-1 space-y-4 overflow-y-auto p-6">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <label className="block"><span className="text-sm font-bold text-slate-700">标签（goodcase / badcase）</span>
+                    <select value={editCaseLabel} onChange={(e) => setEditCaseLabel(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50">
+                      <option value="">（未设置）</option>
+                      <option value="goodcase">goodcase</option>
+                      <option value="badcase">badcase</option>
+                    </select>
+                  </label>
+                  <label className="block"><span className="text-sm font-bold text-slate-700">Source Trace URL</span><input value={editCaseTraceUrl} onChange={(e) => setEditCaseTraceUrl(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="https://..." /></label>
+                </div>
+                <label className="block"><span className="text-sm font-bold text-slate-700">正确答案（description）</span><textarea value={editCaseDescription} onChange={(e) => setEditCaseDescription(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">备注（ground_truth）</span><textarea value={editCaseGroundTruth} onChange={(e) => setEditCaseGroundTruth(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">Case JSON</span><textarea value={editCaseJson} onChange={(e) => setEditCaseJson(e.target.value)} className="mt-2 h-64 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-5 text-slate-900 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder='{"case_id":"case_001", ...}' /></label>
+                <div className="flex justify-end gap-3 border-t border-slate-100 pt-4"><button type="button" onClick={() => setEditCaseItem(null)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">取消</button><button type="submit" disabled={savingCase} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50">{savingCase ? '保存中...' : '保存修改'}</button></div>
+              </form>
             </div>
           </div>
         )}
