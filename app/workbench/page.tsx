@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search } from 'lucide-react';
+import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Provider = 'claude' | 'codex';
@@ -181,6 +181,7 @@ export default function WorkbenchPage() {
   } | null>(null);
   const [promptProgress, setPromptProgress] = useState<PromptProgress[]>([]);
   const [finishedResult, setFinishedResult] = useState<FinishedResult | null>(null);
+  const [finishedCollapsed, setFinishedCollapsed] = useState(false);
 
   async function loadBase() {
     setMessage('');
@@ -403,6 +404,7 @@ export default function WorkbenchPage() {
             firstRunId: firstRun?.id || metaSnapshot?.runIds?.[0],
             promptProgress: perPrompt,
           });
+          setFinishedCollapsed(false);
           setRunning(false);
           setRunningMeta(null);
           setPromptProgress([]);
@@ -680,6 +682,26 @@ export default function WorkbenchPage() {
             const overallAcc = judgedTotal > 0 ? Math.round((finishedResult.matched / judgedTotal) * 100) : null;
             const anomalies = finishedResult.parseFailed + finishedResult.failed;
             const resultHref = finishedResult.datasetId ? `/runs?datasetId=${finishedResult.datasetId}` : '/runs';
+            if (finishedCollapsed) {
+              return (
+                <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-white px-4 py-2.5 shadow-sm">
+                  <div className="flex min-w-0 items-center gap-2 text-sm">
+                    <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                    <span className="font-semibold text-slate-900">本次评测已完成</span>
+                    <span className="truncate text-slate-500">整体准确率 {overallAcc === null ? '—' : `${overallAcc}%`}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <a href={resultHref} className="text-sm font-bold text-blue-600 transition hover:text-blue-700">查看结果</a>
+                    <button type="button" onClick={() => setFinishedCollapsed(false)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-bold text-slate-500 transition hover:text-slate-900">
+                      展开
+                    </button>
+                    <button type="button" onClick={() => setFinishedResult(null)} className="rounded-lg px-1.5 py-1.5 text-sm font-bold text-slate-400 transition hover:text-slate-700" title="关闭">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            }
             return (
               <div className="mb-5 overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
                 <div className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
@@ -696,8 +718,11 @@ export default function WorkbenchPage() {
                     <a href={resultHref} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700">
                       <BarChart3 className="h-4 w-4" />查看运行结果
                     </a>
-                    <button type="button" onClick={() => setFinishedResult(null)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-bold text-slate-500 transition hover:text-slate-900">
+                    <button type="button" onClick={() => setFinishedCollapsed(true)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-bold text-slate-500 transition hover:text-slate-900">
                       收起
+                    </button>
+                    <button type="button" onClick={() => setFinishedResult(null)} className="rounded-xl px-2 py-2.5 text-sm font-bold text-slate-400 transition hover:text-slate-700" title="关闭">
+                      <X className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
