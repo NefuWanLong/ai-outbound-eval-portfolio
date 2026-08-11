@@ -45,6 +45,21 @@ type ModelStat = {
   lastRunAt: string | null;
 };
 
+type PromptModelStat = {
+  promptId: string;
+  promptName: string;
+  groupName: string | null;
+  provider: string;
+  model: string;
+  runCount: number;
+  matched: number;
+  mismatched: number;
+  parseFailed: number;
+  apiFailed: number;
+  accuracy: number | null;
+  lastRunAt: string | null;
+};
+
 type CaseStat = {
   caseId: string;
   expectedLabel: string | null;
@@ -61,6 +76,7 @@ type CaseStat = {
 type AnalyticsData = {
   overview: Overview;
   prompts: PromptStat[];
+  promptModels: PromptModelStat[];
   models: ModelStat[];
   cases: CaseStat[];
 };
@@ -152,6 +168,20 @@ export default function AnalyticsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const promptModelGroups = useMemo(() => {
+    if (!data?.promptModels) return [];
+    const map = new Map<string, { promptId: string; promptName: string; groupName: string | null; rows: PromptModelStat[] }>();
+    for (const pm of data.promptModels) {
+      let g = map.get(pm.promptId);
+      if (!g) {
+        g = { promptId: pm.promptId, promptName: pm.promptName, groupName: pm.groupName, rows: [] };
+        map.set(pm.promptId, g);
+      }
+      g.rows.push(pm);
+    }
+    return Array.from(map.values()).sort((a, b) => a.promptName.localeCompare(b.promptName));
+  }, [data]);
 
   const filteredCases = useMemo(() => {
     if (!data) return [];
@@ -250,6 +280,61 @@ export default function AnalyticsPage() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+            </section>
+
+            {/* Prompt × 模型 */}
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+                <Cpu className="h-4 w-4 text-blue-600" />
+                <h2 className="text-sm font-bold text-slate-900">Prompt 在各模型的效果</h2>
+                <span className="text-xs text-slate-400">对比同一 Prompt 在不同模型上的准确率</span>
+              </div>
+              {promptModelGroups.length === 0 ? (
+                <div className="px-5 py-8 text-center text-sm text-slate-400">暂无已完成的运行记录</div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {promptModelGroups.map((g) => (
+                    <div key={g.promptId} className="px-5 py-4">
+                      <div className="mb-3 flex items-baseline gap-2">
+                        <span className="font-semibold text-slate-900">{g.promptName}</span>
+                        {g.groupName ? <span className="text-xs text-slate-400">{g.groupName}</span> : null}
+                        <span className="text-xs text-slate-400">· {g.rows.length} 个模型</span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">
+                              <th className="py-2 pr-4">模型</th>
+                              <th className="py-2 pr-4">准确率</th>
+                              <th className="py-2 pr-4 text-right">命中</th>
+                              <th className="py-2 pr-4 text-right">未命中</th>
+                              <th className="py-2 pr-4 text-right">异常</th>
+                              <th className="py-2 pr-4 text-right">运行</th>
+                              <th className="py-2 text-right">最近运行</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {g.rows.map((m) => (
+                              <tr key={`${m.provider}:${m.model}`} className="border-b border-slate-50 last:border-0">
+                                <td className="py-2 pr-4">
+                                  <span className="font-medium text-slate-800">{m.model}</span>
+                                  <span className="ml-2 text-xs text-slate-400">{providerLabel(m.provider)}</span>
+                                </td>
+                                <td className="py-2 pr-4"><AccuracyBar value={m.accuracy} /></td>
+                                <td className="py-2 pr-4 text-right font-semibold text-emerald-600 tabular-nums">{m.matched}</td>
+                                <td className="py-2 pr-4 text-right font-semibold text-rose-600 tabular-nums">{m.mismatched}</td>
+                                <td className="py-2 pr-4 text-right text-slate-400 tabular-nums">{m.parseFailed + m.apiFailed}</td>
+                                <td className="py-2 pr-4 text-right text-slate-500 tabular-nums">{m.runCount}</td>
+                                <td className="py-2 text-right text-xs text-slate-400">{formatDate(m.lastRunAt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>

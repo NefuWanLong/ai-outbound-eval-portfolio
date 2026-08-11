@@ -69,6 +69,27 @@ export async function GET(request: Request) {
       params
     );
 
+    // 按 Prompt × 模型 维度汇总（同一 prompt 在不同模型上的效果）
+    const promptModelRows = await queryRows<Record<string, unknown>>(
+      `select r.prompt_id,
+              p.name as prompt_name,
+              g.name as group_name,
+              r.provider,
+              r.model,
+              count(*)::int as run_count,
+              coalesce(sum(r.matched_cases), 0)::int as matched,
+              coalesce(sum(r.mismatched_cases), 0)::int as mismatched,
+              coalesce(sum(r.parse_failed_cases), 0)::int as parse_failed,
+              coalesce(sum(r.api_failed_cases), 0)::int as api_failed,
+              max(r.finished_at) as last_run_at
+       from jotl97ayswo1_evaluation_runs r
+       join jotl97ayswo1_prompts p on p.id = r.prompt_id
+       left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
+       ${runWhere ? runWhere + " and r.status = 'completed'" : "where r.status = 'completed'"}
+       group by r.prompt_id, p.name, g.name, r.provider, r.model`,
+      params
+    );
+
     // 按 case 维度分析（跨所有 run 的表现）
     const itemWhere = datasetId ? 'where r.dataset_id = $1' : '';
     const caseRows = await queryRows<Record<string, unknown>>(
@@ -128,6 +149,31 @@ export async function GET(request: Request) {
       return b.runCount - a.runCount;
     });
 
+    const promptModels = promptModelRows.map((row) => ({
+      promptId: String(row.prompt_id),
+      promptName: (row.prompt_name as string) || '未命名 Prompt',
+      groupName: (row.group_name as string) || null,
+      provider: row.provider as string,
+      model: row.model as string,
+      runCount: Number(row.run_count),
+      matched: Number(row.matched),
+      mismatched: Number(row.mismatched),
+      parseFailed: Number(row.parse_failed),
+      apiFailed: Number(row.api_failed),
+      accuracy: accuracy(Number(row.matched), Number(row.mismatched)),
+      lastRunAt: row.last_run_at,
+    }));
+    promptModels.sort((a, b) => {
+      // 先按 prompt 名分组稳定，再按准确率降序
+      if (a.promptId !== b.promptId) {
+        return a.promptName.localeCompare(b.promptName);
+      }
+      const av = a.accuracy ?? -1;
+      const bv = b.accuracy ?? -1;
+      if (bv !== av) return bv - av;
+      return b.runCount - a.runCount;
+    });
+
     const cases = caseRows.map((row) => ({
       caseId: row.case_id as string,
       expectedLabel: (row.expected_label as string) || null,
@@ -162,6 +208,7 @@ export async function GET(request: Request) {
         accuracy: accuracy(Number(overview?.matched || 0), Number(overview?.mismatched || 0)),
       },
       prompts,
+      promptModels,
       models,
       cases,
     });
