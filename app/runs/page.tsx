@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Clock, ExternalLink, Filter, RefreshCcw, Trash2, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import ConfirmDialog from '@/components/ConfirmDialog';
 
 type Run = {
   id: string;
@@ -109,6 +110,7 @@ export default function RunsPage() {
   const [promptFilter, setPromptFilter] = useState('');
   const [datasetScopeName, setDatasetScopeName] = useState('');
   const [deletingKey, setDeletingKey] = useState('');
+  const [pendingBatch, setPendingBatch] = useState<RunBatch | null>(null);
 
   async function loadRuns() {
     setLoading(true);
@@ -129,10 +131,14 @@ export default function RunsPage() {
 
   useEffect(() => { loadRuns(); }, []);
 
-  async function deleteBatch(batch: RunBatch) {
+  function deleteBatch(batch: RunBatch) {
+    setPendingBatch(batch);
+  }
+
+  async function confirmDeleteBatch() {
+    const batch = pendingBatch;
+    if (!batch) return;
     const isMatrix = batch.runs.length > 1;
-    const label = isMatrix ? `该批次的 ${batch.runs.length} 条运行记录` : '这条运行记录';
-    if (!window.confirm(`确定删除${label}吗？此操作不可恢复。`)) return;
     setDeletingKey(batch.key);
     setMessage('');
     try {
@@ -147,6 +153,7 @@ export default function RunsPage() {
       setMessage(error instanceof Error ? error.message : '删除失败');
     } finally {
       setDeletingKey('');
+      setPendingBatch(null);
     }
   }
 
@@ -288,6 +295,17 @@ export default function RunsPage() {
           </div>
         </section>
       </div>
+      <ConfirmDialog
+        open={!!pendingBatch}
+        title="删除运行记录"
+        message={pendingBatch && pendingBatch.runs.length > 1
+          ? <>确认删除该批次的 <span className="font-semibold text-slate-900">{pendingBatch.runs.length}</span> 条运行记录？</>
+          : <>确认删除这条运行记录？</>}
+        detail="此操作不可恢复。"
+        loading={!!deletingKey}
+        onConfirm={confirmDeleteBatch}
+        onCancel={() => { if (!deletingKey) setPendingBatch(null); }}
+      />
     </section>
   </main>;
 }

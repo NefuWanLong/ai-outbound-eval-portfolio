@@ -21,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
 
 type Dataset = {
@@ -170,6 +171,25 @@ export default function DatasetsPage() {
   const [editCaseGroundTruth, setEditCaseGroundTruth] = useState('');
   const [editCaseTraceUrl, setEditCaseTraceUrl] = useState('');
   const [savingCase, setSavingCase] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: React.ReactNode;
+    detail?: React.ReactNode;
+    confirmText?: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+
+  async function runConfirm() {
+    if (!confirmState) return;
+    setConfirmLoading(true);
+    try {
+      await confirmState.onConfirm();
+    } finally {
+      setConfirmLoading(false);
+      setConfirmState(null);
+    }
+  }
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
@@ -227,13 +247,20 @@ export default function DatasetsPage() {
     await loadDatasets(data.dataset.id, true);
   }
 
-  async function deleteDataset() {
-    if (!selectedId || !window.confirm('确认删除这个 Dataset、Case 和相关运行记录？')) return;
-    const res = await fetch(`/api/datasets/${selectedId}`, { method: 'DELETE' });
-    setMessage(res.ok ? 'Dataset 已删除' : '删除失败');
-    setSelectedId('');
-    setCases([]);
-    await loadDatasets('', true);
+  function deleteDataset() {
+    if (!selectedId) return;
+    setConfirmState({
+      title: '删除 Dataset',
+      message: <>确认删除数据集 <span className="font-semibold text-slate-900">「{selected?.name || selectedId}」</span>？其下所有 Case 和相关运行记录将一并删除。</>,
+      detail: '此操作不可恢复。',
+      onConfirm: async () => {
+        const res = await fetch(`/api/datasets/${selectedId}`, { method: 'DELETE' });
+        setMessage(res.ok ? 'Dataset 已删除' : '删除失败');
+        setSelectedId('');
+        setCases([]);
+        await loadDatasets('', true);
+      },
+    });
   }
 
   function openEditDataset() {
@@ -301,14 +328,21 @@ export default function DatasetsPage() {
     await loadDatasets(selectedId, true);
   }
 
-  async function deleteCase(item: CaseItem) {
-    if (!selectedId || !window.confirm(`确认删除 case「${item.caseId}」？`)) return;
-    const res = await fetch(`/api/datasets/${selectedId}/cases/${item.id}`, { method: 'DELETE' });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) { setMessage(data.error || 'Case 删除失败'); return; }
-    setMessage('Case 已删除');
-    await loadCases(selectedId);
-    await loadDatasets(selectedId, true);
+  function deleteCase(item: CaseItem) {
+    if (!selectedId) return;
+    setConfirmState({
+      title: '删除 Case',
+      message: <>确认删除 case <span className="font-mono font-semibold text-slate-900">「{item.caseId}」</span>？</>,
+      detail: '此操作不可恢复。',
+      onConfirm: async () => {
+        const res = await fetch(`/api/datasets/${selectedId}/cases/${item.id}`, { method: 'DELETE' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { setMessage(data.error || 'Case 删除失败'); return; }
+        setMessage('Case 已删除');
+        await loadCases(selectedId);
+        await loadDatasets(selectedId, true);
+      },
+    });
   }
 
   async function uploadJson(files: FileList | null) {
@@ -706,6 +740,16 @@ export default function DatasetsPage() {
             </form>
           </div>
         )}
+        <ConfirmDialog
+          open={!!confirmState}
+          title={confirmState?.title}
+          message={confirmState?.message}
+          detail={confirmState?.detail}
+          confirmText={confirmState?.confirmText}
+          loading={confirmLoading}
+          onConfirm={runConfirm}
+          onCancel={() => { if (!confirmLoading) setConfirmState(null); }}
+        />
       </section>
     </main>
   );

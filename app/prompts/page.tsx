@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { AppSidebar } from '@/components/AppSidebar';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
 import { Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
 
@@ -34,6 +35,24 @@ export default function PromptsPage() {
   const [showGroupDialog, setShowGroupDialog] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDescription, setNewGroupDescription] = useState('');
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: React.ReactNode;
+    detail?: React.ReactNode;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+
+  async function runConfirm() {
+    if (!confirmState) return;
+    setConfirmLoading(true);
+    try {
+      await confirmState.onConfirm();
+    } finally {
+      setConfirmLoading(false);
+      setConfirmState(null);
+    }
+  }
 
   async function refreshAll(nextSelectedPromptId?: string, nextSelectedGroupId?: string, force = false) {
     const [groupRes, promptRes] = await Promise.all([
@@ -111,19 +130,23 @@ export default function PromptsPage() {
       setMessage(`该分组下还有 ${promptCount} 个 Prompt，请先把它们移动到其他分组，或删除组内 Prompt 后再删除分组。`);
       return;
     }
-    if (!window.confirm(`确认删除分组「${group.name}」？`)) return;
-
-    const res = await fetch(`/api/prompt-groups/${groupId}`, { method: 'DELETE' });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setMessage(data.error || '删除分组失败');
-      return;
-    }
-
-    setMessage('Prompt 分组已删除');
-    if (selectedGroupId === groupId) setSelectedGroupId('');
-    invalidateCache('/api/prompt-groups', '/api/prompts');
-    await refreshAll(selectedId, '');
+    setConfirmState({
+      title: '删除 Prompt 分组',
+      message: <>确认删除分组 <span className="font-semibold text-slate-900">「{group.name}」</span>？</>,
+      detail: '此操作不可恢复。',
+      onConfirm: async () => {
+        const res = await fetch(`/api/prompt-groups/${groupId}`, { method: 'DELETE' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setMessage(data.error || '删除分组失败');
+          return;
+        }
+        setMessage('Prompt 分组已删除');
+        if (selectedGroupId === groupId) setSelectedGroupId('');
+        invalidateCache('/api/prompt-groups', '/api/prompts');
+        await refreshAll(selectedId, '');
+      },
+    });
   }
 
   async function createPrompt() {
@@ -161,13 +184,20 @@ export default function PromptsPage() {
     }
   }
 
-  async function deletePrompt() {
-    if (!selectedId || !window.confirm('确认删除这个 Prompt 及相关运行记录？')) return;
-    const res = await fetch(`/api/prompts/${selectedId}`, { method: 'DELETE' });
-    setMessage(res.ok ? 'Prompt 已删除' : '删除失败');
-    setSelectedId('');
-    invalidateCache('/api/prompt-groups', '/api/prompts');
-    await refreshAll('', selectedGroupId);
+  function deletePrompt() {
+    if (!selectedId) return;
+    setConfirmState({
+      title: '删除 Prompt',
+      message: <>确认删除 Prompt <span className="font-semibold text-slate-900">「{name || selectedId}」</span>？相关运行记录将一并删除。</>,
+      detail: '此操作不可恢复。',
+      onConfirm: async () => {
+        const res = await fetch(`/api/prompts/${selectedId}`, { method: 'DELETE' });
+        setMessage(res.ok ? 'Prompt 已删除' : '删除失败');
+        setSelectedId('');
+        invalidateCache('/api/prompt-groups', '/api/prompts');
+        await refreshAll('', selectedGroupId);
+      },
+    });
   }
 
   return (
@@ -294,6 +324,15 @@ export default function PromptsPage() {
             </section>
           </section>
         </div>
+        <ConfirmDialog
+          open={!!confirmState}
+          title={confirmState?.title}
+          message={confirmState?.message}
+          detail={confirmState?.detail}
+          loading={confirmLoading}
+          onConfirm={runConfirm}
+          onCancel={() => { if (!confirmLoading) setConfirmState(null); }}
+        />
       </section>
     </main>
   );
