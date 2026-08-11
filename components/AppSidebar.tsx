@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, BarChart3, Database, TerminalSquare } from 'lucide-react';
+import { Activity, BarChart3, Database, PieChart, TerminalSquare } from 'lucide-react';
 
 const navItems = [
   { href: '/workbench', label: '评测工作台', icon: Activity },
   { href: '/prompts', label: 'Prompt 管理', icon: TerminalSquare },
   { href: '/datasets', label: 'Dataset 管理', icon: Database },
   { href: '/runs', label: '运行结果', icon: BarChart3 },
+  { href: '/analytics', label: '结果汇总', icon: PieChart },
 ];
 
 function isActive(pathname: string, href: string) {

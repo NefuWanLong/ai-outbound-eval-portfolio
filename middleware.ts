@@ -109,10 +109,12 @@ export async function middleware(request: NextRequest) {
     pathname === '/datasets' ||
     pathname === '/runs' ||
     pathname.startsWith('/runs/') ||
+    pathname === '/analytics' ||
     pathname.startsWith('/api/prompts') ||
     pathname.startsWith('/api/prompt-groups') ||
     pathname.startsWith('/api/datasets') ||
     pathname.startsWith('/api/runs') ||
+    pathname.startsWith('/api/analytics') ||
     pathname.startsWith('/api/evaluate');
 
   // 开发/预览时放行 PromptEval 应用页和业务 API，避免 fetch 被 307 登录页污染导致页面看不到数据库数据。

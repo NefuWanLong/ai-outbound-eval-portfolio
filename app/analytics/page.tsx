@@ -1,0 +1,360 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { BarChart3, RefreshCcw, TerminalSquare, Cpu, ListChecks, AlertTriangle } from 'lucide-react';
+import { AppSidebar } from '@/components/AppSidebar';
+
+type Overview = {
+  totalRuns: number;
+  promptCount: number;
+  modelCount: number;
+  datasetCount: number;
+  matched: number;
+  mismatched: number;
+  parseFailed: number;
+  apiFailed: number;
+  actualCases: number;
+  accuracy: number | null;
+};
+
+type PromptStat = {
+  promptId: string;
+  promptName: string;
+  groupName: string | null;
+  runCount: number;
+  modelCount: number;
+  matched: number;
+  mismatched: number;
+  parseFailed: number;
+  apiFailed: number;
+  accuracy: number | null;
+  lastRunAt: string | null;
+};
+
+type ModelStat = {
+  provider: string;
+  model: string;
+  runCount: number;
+  promptCount: number;
+  matched: number;
+  mismatched: number;
+  parseFailed: number;
+  apiFailed: number;
+  accuracy: number | null;
+  lastRunAt: string | null;
+};
+
+type CaseStat = {
+  caseId: string;
+  expectedLabel: string | null;
+  category: string | null;
+  scored: number;
+  matched: number;
+  mismatched: number;
+  parseFailed: number;
+  apiFailed: number;
+  attempts: number;
+  accuracy: number | null;
+};
+
+type AnalyticsData = {
+  overview: Overview;
+  prompts: PromptStat[];
+  models: ModelStat[];
+  cases: CaseStat[];
+};
+
+type Dataset = { id: string; name: string };
+
+function formatAccuracy(value: number | null | undefined) {
+  if (value === null || value === undefined || Number.isNaN(value)) return '-';
+  return `${Math.round(value * 1000) / 10}%`;
+}
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return '-';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function accuracyTone(value: number | null | undefined) {
+  if (value === null || value === undefined) return 'text-slate-400';
+  if (value >= 0.85) return 'text-emerald-600';
+  if (value >= 0.6) return 'text-amber-600';
+  return 'text-rose-600';
+}
+
+function AccuracyBar({ value }: { value: number | null | undefined }) {
+  const pct = value === null || value === undefined ? 0 : Math.round(value * 100);
+  const color = value === null || value === undefined ? 'bg-slate-200' : value >= 0.85 ? 'bg-emerald-500' : value >= 0.6 ? 'bg-amber-500' : 'bg-rose-500';
+  return (
+    <div className="flex items-center gap-2">
+      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
+        <div className={`h-full rounded-full ${color}`} style={{ width: `${pct}%` }} />
+      </div>
+      <span className={`w-12 text-right text-xs font-bold tabular-nums ${accuracyTone(value)}`}>{formatAccuracy(value)}</span>
+    </div>
+  );
+}
+
+function providerLabel(provider: string) {
+  return provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
+}
+
+function StatCard({ label, value, sub, icon: Icon }: { label: string; value: string; sub?: string; icon: typeof BarChart3 }) {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</span>
+        <Icon className="h-4 w-4 text-slate-300" />
+      </div>
+      <div className="mt-3 text-2xl font-black text-slate-900 tabular-nums">{value}</div>
+      {sub ? <div className="mt-1 text-xs text-slate-500">{sub}</div> : null}
+    </div>
+  );
+}
+
+export default function AnalyticsPage() {
+  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [datasetId, setDatasetId] = useState<string>('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [caseFilter, setCaseFilter] = useState<'all' | 'problem'>('all');
+
+  useEffect(() => {
+    fetch('/api/datasets')
+      .then((r) => r.json())
+      .then((d) => setDatasets((d.datasets || []).map((x: Record<string, unknown>) => ({ id: String(x.id), name: String(x.name) }))))
+      .catch(() => {});
+  }, []);
+
+  const load = useMemo(
+    () => async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const url = datasetId ? `/api/analytics?datasetId=${encodeURIComponent(datasetId)}` : '/api/analytics';
+        const res = await fetch(url);
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || '加载失败');
+        setData(json);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : '加载失败');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [datasetId]
+  );
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const filteredCases = useMemo(() => {
+    if (!data) return [];
+    if (caseFilter === 'problem') return data.cases.filter((c) => (c.accuracy ?? 1) < 1 || c.parseFailed > 0 || c.apiFailed > 0);
+    return data.cases;
+  }, [data, caseFilter]);
+
+  const ov = data?.overview;
+
+  return (
+    <div className="flex min-h-screen bg-slate-50">
+      <AppSidebar />
+      <main className="flex-1 px-6 py-6 lg:px-10">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
+              <BarChart3 className="h-5 w-5 text-blue-600" /> 结果汇总
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">跨批次统计不同 Prompt、不同模型的准确率，以及 case 级别的表现分析。</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={datasetId}
+              onChange={(e) => setDatasetId(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
+            >
+              <option value="">全部 Dataset</option>
+              {datasets.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+            <button
+              onClick={() => load()}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+            >
+              <RefreshCcw className="h-4 w-4" /> 刷新
+            </button>
+          </div>
+        </header>
+
+        {error ? (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-700">{error}</div>
+        ) : null}
+
+        {loading && !data ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">加载中…</div>
+        ) : null}
+
+        {data ? (
+          <div className="space-y-8">
+            {/* 概览 */}
+            <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <StatCard label="总体准确率" value={formatAccuracy(ov?.accuracy)} sub={`命中 ${ov?.matched ?? 0} / 未命中 ${ov?.mismatched ?? 0}`} icon={BarChart3} />
+              <StatCard label="已完成运行" value={String(ov?.totalRuns ?? 0)} sub={`${ov?.actualCases ?? 0} 次 case 调用`} icon={ListChecks} />
+              <StatCard label="Prompt / 模型" value={`${ov?.promptCount ?? 0} / ${ov?.modelCount ?? 0}`} sub={`${ov?.datasetCount ?? 0} 个数据集`} icon={TerminalSquare} />
+              <StatCard label="异常（不计权重）" value={String((ov?.parseFailed ?? 0) + (ov?.apiFailed ?? 0))} sub={`解析失败 ${ov?.parseFailed ?? 0} · API 失败 ${ov?.apiFailed ?? 0}`} icon={AlertTriangle} />
+            </section>
+
+            {/* 按 Prompt */}
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+                <TerminalSquare className="h-4 w-4 text-blue-600" />
+                <h2 className="text-sm font-bold text-slate-900">按 Prompt 汇总</h2>
+                <span className="text-xs text-slate-400">共 {data.prompts.length} 个</span>
+              </div>
+              {data.prompts.length === 0 ? (
+                <div className="px-5 py-8 text-center text-sm text-slate-400">暂无已完成的运行记录</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        <th className="px-5 py-3">Prompt</th>
+                        <th className="px-5 py-3">准确率</th>
+                        <th className="px-5 py-3 text-right">命中</th>
+                        <th className="px-5 py-3 text-right">未命中</th>
+                        <th className="px-5 py-3 text-right">异常</th>
+                        <th className="px-5 py-3 text-right">运行 / 模型</th>
+                        <th className="px-5 py-3 text-right">最近运行</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.prompts.map((p) => (
+                        <tr key={p.promptId} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
+                          <td className="px-5 py-3">
+                            <div className="font-semibold text-slate-900">{p.promptName}</div>
+                            {p.groupName ? <div className="text-xs text-slate-400">{p.groupName}</div> : null}
+                          </td>
+                          <td className="px-5 py-3"><AccuracyBar value={p.accuracy} /></td>
+                          <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">{p.matched}</td>
+                          <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">{p.mismatched}</td>
+                          <td className="px-5 py-3 text-right text-slate-400 tabular-nums">{p.parseFailed + p.apiFailed}</td>
+                          <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{p.runCount} / {p.modelCount}</td>
+                          <td className="px-5 py-3 text-right text-xs text-slate-400">{formatDate(p.lastRunAt)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* 按模型 */}
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
+                <Cpu className="h-4 w-4 text-violet-600" />
+                <h2 className="text-sm font-bold text-slate-900">按模型汇总</h2>
+                <span className="text-xs text-slate-400">共 {data.models.length} 个</span>
+              </div>
+              {data.models.length === 0 ? (
+                <div className="px-5 py-8 text-center text-sm text-slate-400">暂无已完成的运行记录</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        <th className="px-5 py-3">模型</th>
+                        <th className="px-5 py-3">准确率</th>
+                        <th className="px-5 py-3 text-right">命中</th>
+                        <th className="px-5 py-3 text-right">未命中</th>
+                        <th className="px-5 py-3 text-right">异常</th>
+                        <th className="px-5 py-3 text-right">运行 / Prompt</th>
+                        <th className="px-5 py-3 text-right">最近运行</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.models.map((m) => (
+                        <tr key={`${m.provider}:${m.model}`} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
+                          <td className="px-5 py-3">
+                            <div className="font-semibold text-slate-900">{m.model}</div>
+                            <div className="text-xs text-slate-400">{providerLabel(m.provider)}</div>
+                          </td>
+                          <td className="px-5 py-3"><AccuracyBar value={m.accuracy} /></td>
+                          <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">{m.matched}</td>
+                          <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">{m.mismatched}</td>
+                          <td className="px-5 py-3 text-right text-slate-400 tabular-nums">{m.parseFailed + m.apiFailed}</td>
+                          <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{m.runCount} / {m.promptCount}</td>
+                          <td className="px-5 py-3 text-right text-xs text-slate-400">{formatDate(m.lastRunAt)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* 按 case */}
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-4">
+                <ListChecks className="h-4 w-4 text-blue-600" />
+                <h2 className="text-sm font-bold text-slate-900">Case 分析</h2>
+                <span className="text-xs text-slate-400">共 {data.cases.length} 个 case · 显示 {filteredCases.length}</span>
+                <div className="ml-auto flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-xs font-semibold">
+                  <button
+                    onClick={() => setCaseFilter('all')}
+                    className={`rounded-md px-3 py-1 ${caseFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                  >全部</button>
+                  <button
+                    onClick={() => setCaseFilter('problem')}
+                    className={`rounded-md px-3 py-1 ${caseFilter === 'problem' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                  >仅问题 case</button>
+                </div>
+              </div>
+              {filteredCases.length === 0 ? (
+                <div className="px-5 py-8 text-center text-sm text-slate-400">暂无数据</div>
+              ) : (
+                <div className="max-h-[560px] overflow-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-white">
+                      <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        <th className="px-5 py-3">Case</th>
+                        <th className="px-5 py-3">正确标签</th>
+                        <th className="px-5 py-3">准确率</th>
+                        <th className="px-5 py-3 text-right">命中</th>
+                        <th className="px-5 py-3 text-right">未命中</th>
+                        <th className="px-5 py-3 text-right">异常</th>
+                        <th className="px-5 py-3 text-right">测试次数</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredCases.map((c) => (
+                        <tr key={c.caseId} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
+                          <td className="px-5 py-3 font-mono text-xs font-semibold text-slate-900">{c.caseId}</td>
+                          <td className="px-5 py-3">
+                            {c.expectedLabel ? (
+                              <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${c.expectedLabel === 'goodcase' ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'}`}>{c.expectedLabel}</span>
+                            ) : <span className="text-xs text-slate-300">-</span>}
+                          </td>
+                          <td className="px-5 py-3"><AccuracyBar value={c.accuracy} /></td>
+                          <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">{c.matched}</td>
+                          <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">{c.mismatched}</td>
+                          <td className="px-5 py-3 text-right text-slate-400 tabular-nums">{c.parseFailed + c.apiFailed}</td>
+                          <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{c.attempts}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        ) : null}
+      </main>
+    </div>
+  );
+}
