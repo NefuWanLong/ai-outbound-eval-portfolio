@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, Clock, ExternalLink, RefreshCcw, Trash2 } from 'lucide-react';
+import { BarChart3, Clock, ExternalLink, Filter, RefreshCcw, Trash2, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Run = {
@@ -205,12 +205,28 @@ export default function RunsPage() {
         </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div><h2 className="font-bold">运行历史</h2><p className="text-sm text-slate-500">同一批次的多 Prompt / 多模型会放在一张矩阵里对比展示。</p></div>
-            <div className="flex flex-wrap gap-2">
-              <select value={providerFilter} onChange={(e) => setProviderFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部 Provider</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
-              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部状态</option><option value="completed">completed</option><option value="failed">failed</option><option value="running">running</option><option value="cancelled">cancelled</option></select>
-              <select value={promptFilter} onChange={(e) => setPromptFilter(e.target.value)} className="max-w-[220px] rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部 Prompt</option>{promptOptions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+          <div className="mb-4 flex flex-col gap-4">
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+              <div><h2 className="font-bold">运行历史</h2><p className="text-sm text-slate-500">同一批次的多 Prompt / 多模型会放在一张矩阵里对比展示。</p></div>
+              <div className="text-xs font-semibold text-slate-500">共 {batches.length} 个批次 · {filteredRuns.length}/{runs.length} 条运行</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
+              <span className="inline-flex items-center gap-1.5 pl-1.5 pr-1 text-xs font-bold uppercase tracking-wide text-slate-500"><Filter className="h-3.5 w-3.5" />筛选</span>
+              <label className="relative">
+                <select value={providerFilter} onChange={(e) => setProviderFilter(e.target.value)} className="cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white py-2 pl-3 pr-8 text-sm font-semibold text-slate-700 shadow-sm outline-none transition hover:border-blue-300 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"><option value="">全部 Provider</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
+                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">▾</span>
+              </label>
+              <label className="relative">
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white py-2 pl-3 pr-8 text-sm font-semibold text-slate-700 shadow-sm outline-none transition hover:border-blue-300 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"><option value="">全部状态</option><option value="completed">completed</option><option value="failed">failed</option><option value="running">running</option><option value="cancelled">cancelled</option></select>
+                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">▾</span>
+              </label>
+              <label className="relative">
+                <select value={promptFilter} onChange={(e) => setPromptFilter(e.target.value)} className="max-w-[240px] cursor-pointer appearance-none truncate rounded-lg border border-slate-200 bg-white py-2 pl-3 pr-8 text-sm font-semibold text-slate-700 shadow-sm outline-none transition hover:border-blue-300 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"><option value="">全部 Prompt</option>{promptOptions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">▾</span>
+              </label>
+              {(providerFilter || statusFilter || promptFilter) && (
+                <button type="button" onClick={() => { setProviderFilter(''); setStatusFilter(''); setPromptFilter(''); }} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-500 transition hover:bg-slate-200 hover:text-slate-700"><X className="h-3.5 w-3.5" />清除筛选</button>
+              )}
             </div>
           </div>
 
