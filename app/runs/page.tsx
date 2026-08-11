@@ -106,6 +106,7 @@ export default function RunsPage() {
   const [message, setMessage] = useState('');
   const [providerFilter, setProviderFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [promptFilter, setPromptFilter] = useState('');
   const [datasetScopeName, setDatasetScopeName] = useState('');
   const [deletingKey, setDeletingKey] = useState('');
 
@@ -149,11 +150,20 @@ export default function RunsPage() {
     }
   }
 
+  const promptOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const run of runs) {
+      if (run.promptName) names.add(run.promptName);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [runs]);
+
   const filteredRuns = useMemo(() => runs.filter((run) => {
     if (providerFilter && run.provider !== providerFilter) return false;
     if (statusFilter && run.status !== statusFilter) return false;
+    if (promptFilter && run.promptName !== promptFilter) return false;
     return true;
-  }), [runs, providerFilter, statusFilter]);
+  }), [runs, providerFilter, statusFilter, promptFilter]);
 
   const batches = useMemo(() => {
     const grouped = new Map<string, Run[]>();
@@ -200,6 +210,7 @@ export default function RunsPage() {
             <div className="flex flex-wrap gap-2">
               <select value={providerFilter} onChange={(e) => setProviderFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部 Provider</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
               <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部状态</option><option value="completed">completed</option><option value="failed">failed</option><option value="running">running</option><option value="cancelled">cancelled</option></select>
+              <select value={promptFilter} onChange={(e) => setPromptFilter(e.target.value)} className="max-w-[220px] rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部 Prompt</option>{promptOptions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
             </div>
           </div>
 
