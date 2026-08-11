@@ -397,7 +397,7 @@ export default function DatasetsPage() {
             </div>
           )}
 
-          <section className="grid gap-5 xl:grid-cols-[360px_1fr]">
+          <section className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
             <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <form onSubmit={handleSearchSubmit} className="mb-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
                 <Search className="h-4 w-4" />
@@ -438,7 +438,7 @@ export default function DatasetsPage() {
               {datasets.length === 0 && <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">暂无 Dataset，请先新建。</div>}
             </aside>
 
-            <section className="space-y-5">
+            <section className="min-w-0 space-y-5">
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div>
@@ -538,16 +538,16 @@ export default function DatasetsPage() {
                 </div>
 
                 <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                  <table className="w-full min-w-[960px] text-left text-sm">
+                  <table className="w-full min-w-[760px] text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                       <tr>
-                        <th className="px-4 py-3">case_id</th>
-                        <th className="px-4 py-3">数据完整性</th>
-                        <th className="px-4 py-3">标签</th>
-                        <th className="px-4 py-3">正确答案</th>
-                        <th className="px-4 py-3">状态</th>
-                        <th className="px-4 py-3">备注 / Trace</th>
-                        <th className="px-4 py-3 text-right">操作</th>
+                        <th className="px-3 py-3">case_id</th>
+                        <th className="px-3 py-3">数据完整性</th>
+                        <th className="px-3 py-3">标签</th>
+                        <th className="px-3 py-3">正确答案</th>
+                        <th className="px-3 py-3">状态</th>
+                        <th className="px-3 py-3">备注 / Trace</th>
+                        <th className="px-3 py-3 text-right">操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -555,28 +555,28 @@ export default function DatasetsPage() {
                         const meta = statusMeta[item.status];
                         return (
                           <tr key={item.id} className={`border-t border-slate-200 ${meta?.row || ''}`}>
-                            <td className="px-4 py-4 align-top">
+                            <td className="px-3 py-4 align-top">
                               <div className="font-mono font-semibold text-slate-950">{item.caseId}</div>
                               <div className="mt-1 text-xs text-slate-400">version {item.versionNo}</div>
                             </td>
-                            <td className="px-4 py-4 align-top">
+                            <td className="px-3 py-4 align-top">
                               <div className="flex flex-wrap gap-1.5">
                                 <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${item.caseJson ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-400'}`}>JSON {item.caseJson ? '已导入' : '缺失'}</span>
                                 <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${item.csvLabel ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>答案 {item.csvLabel ? '已匹配' : '缺失'}</span>
                               </div>
                             </td>
-                            <td className="px-4 py-4 align-top"><LabelBadge label={item.csvLabel} /></td>
-                            <td className="max-w-[360px] px-4 py-4 align-top text-slate-700">
+                            <td className="px-3 py-4 align-top"><LabelBadge label={item.csvLabel} /></td>
+                            <td className="max-w-[280px] px-3 py-4 align-top text-slate-700">
                               <div className="line-clamp-3 leading-6">{item.csvDescription || '-'}</div>
                             </td>
-                            <td className="px-4 py-4 align-top"><StatusBadge status={item.status} /></td>
-                            <td className="max-w-[260px] px-4 py-4 align-top text-slate-500">
+                            <td className="px-3 py-4 align-top"><StatusBadge status={item.status} /></td>
+                            <td className="max-w-[220px] px-3 py-4 align-top text-slate-500">
                               <div className="flex items-start gap-2">
                                 <span className="line-clamp-3 leading-6">{item.csvGroundTruth || '-'}</span>
                                 {item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer" className="mt-1 shrink-0"><Link2 className="h-3.5 w-3.5 text-slate-400" /></a>}
                               </div>
                             </td>
-                            <td className="px-4 py-4 align-top">
+                            <td className="px-3 py-4 align-top">
                               <div className="flex items-center justify-end gap-1.5">
                                 <button onClick={() => openEditCase(item)} title="编辑 case" className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
                                   <Pencil className="h-3.5 w-3.5" />
