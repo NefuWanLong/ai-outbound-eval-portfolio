@@ -426,11 +426,26 @@ export default function DatasetsPage() {
                           {dataset.tags.slice(0, 3).map((tag) => <span key={tag} className="rounded-md bg-white px-2 py-1 text-[11px] font-semibold text-slate-500 ring-1 ring-slate-200">{tag}</span>)}
                         </div>
                       ) : null}
-                      <div className="mt-3 grid grid-cols-4 overflow-hidden rounded-xl border border-slate-200 bg-white text-center text-xs">
-                        <div className="border-r border-slate-200 p-2"><b className="block text-slate-950">{dataset.totalCases || 0}</b><span className="text-slate-500">总数</span></div>
-                        <div className="border-r border-slate-200 p-2"><b className="block text-emerald-700">{dataset.readyCases || 0}</b><span className="text-slate-500">可测</span></div>
-                        <div className="border-r border-slate-200 p-2"><b className="block text-sky-700">{dataset.missingJsonCases || 0}</b><span className="text-slate-500">缺 JSON</span></div>
-                        <div className="p-2"><b className="block text-amber-700">{dataset.missingLabelCases || 0}</b><span className="text-slate-500">缺答案</span></div>
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-lg font-bold leading-none text-slate-950">{dataset.totalCases || 0}</span>
+                          <span className="text-[11px] text-slate-400">个 Case</span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />可测 {dataset.readyCases || 0}
+                          </span>
+                          {dataset.missingJsonCases ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">
+                              <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />缺 JSON {dataset.missingJsonCases}
+                            </span>
+                          ) : null}
+                          {dataset.missingLabelCases ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />缺答案 {dataset.missingLabelCases}
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                     </button>
                   );
