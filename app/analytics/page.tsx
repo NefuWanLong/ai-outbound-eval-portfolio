@@ -88,6 +88,31 @@ function formatAccuracy(value: number | null | undefined) {
   return `${Math.round(value * 1000) / 10}%`;
 }
 
+// 排序规则：待测 Prompt 排最前，其余按版本号倒序（如 V3.3, V3.2, V3.1, v3, v2, v1）
+function promptVersionValue(name: string): number {
+  const nums = (name.match(/\d+/g) || []).map((n) => Number(n));
+  if (nums.length === 0) return 0;
+  // 拼成可比较的小数：主版本.次版本，如 [3,3] -> 3.03
+  const [major, ...rest] = nums;
+  let frac = 0;
+  let scale = 0.01;
+  for (const r of rest) {
+    frac += r * scale;
+    scale *= 0.01;
+  }
+  return major + frac;
+}
+
+function comparePromptName(a: string, b: string): number {
+  const aPending = a.includes('待测');
+  const bPending = b.includes('待测');
+  if (aPending !== bPending) return aPending ? -1 : 1;
+  const va = promptVersionValue(a);
+  const vb = promptVersionValue(b);
+  if (va !== vb) return vb - va; // 版本号倒序
+  return b.localeCompare(a);
+}
+
 function formatDate(value: string | null | undefined) {
   if (!value) return '-';
   const d = new Date(value);
@@ -180,7 +205,7 @@ export default function AnalyticsPage() {
       }
       g.rows.push(pm);
     }
-    return Array.from(map.values()).sort((a, b) => a.promptName.localeCompare(b.promptName));
+    return Array.from(map.values()).sort((a, b) => comparePromptName(a.promptName, b.promptName));
   }, [data]);
 
   const filteredCases = useMemo(() => {
@@ -264,7 +289,7 @@ export default function AnalyticsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.prompts.map((p) => (
+                      {[...data.prompts].sort((a, b) => comparePromptName(a.promptName, b.promptName)).map((p) => (
                         <tr key={p.promptId} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
                           <td className="px-5 py-3">
                             <div className="font-semibold text-slate-900">{p.promptName}</div>
