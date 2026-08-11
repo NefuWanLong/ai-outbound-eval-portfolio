@@ -48,8 +48,7 @@ export async function GET(request: Request) {
        join jotl97ayswo1_prompts p on p.id = r.prompt_id
        left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
        ${runWhere ? runWhere + " and r.status = 'completed'" : "where r.status = 'completed'"}
-       group by r.prompt_id, p.name, g.name
-       order by matched::float / nullif(matched + mismatched, 0) desc nulls last, run_count desc`,
+       group by r.prompt_id, p.name, g.name`,
       params
     );
 
@@ -66,8 +65,7 @@ export async function GET(request: Request) {
               max(r.finished_at) as last_run_at
        from jotl97ayswo1_evaluation_runs r
        ${runWhere ? runWhere + " and r.status = 'completed'" : "where r.status = 'completed'"}
-       group by r.provider, r.model
-       order by matched::float / nullif(matched + mismatched, 0) desc nulls last, run_count desc`,
+       group by r.provider, r.model`,
       params
     );
 
@@ -87,8 +85,7 @@ export async function GET(request: Request) {
        join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
        left join jotl97ayswo1_cases c on c.case_id = i.case_id and c.dataset_id = r.dataset_id
        ${itemWhere}
-       group by i.case_id
-       order by matched::float / nullif(matched + mismatched, 0) asc nulls last, mismatched desc`,
+       group by i.case_id`,
       params
     );
 
@@ -105,6 +102,12 @@ export async function GET(request: Request) {
       accuracy: accuracy(Number(row.matched), Number(row.mismatched)),
       lastRunAt: row.last_run_at,
     }));
+    prompts.sort((a, b) => {
+      const av = a.accuracy ?? -1;
+      const bv = b.accuracy ?? -1;
+      if (bv !== av) return bv - av;
+      return b.runCount - a.runCount;
+    });
 
     const models = modelRows.map((row) => ({
       provider: row.provider as string,
@@ -118,6 +121,12 @@ export async function GET(request: Request) {
       accuracy: accuracy(Number(row.matched), Number(row.mismatched)),
       lastRunAt: row.last_run_at,
     }));
+    models.sort((a, b) => {
+      const av = a.accuracy ?? -1;
+      const bv = b.accuracy ?? -1;
+      if (bv !== av) return bv - av;
+      return b.runCount - a.runCount;
+    });
 
     const cases = caseRows.map((row) => ({
       caseId: row.case_id as string,
@@ -131,6 +140,13 @@ export async function GET(request: Request) {
       attempts: Number(row.attempts),
       accuracy: accuracy(Number(row.matched), Number(row.mismatched)),
     }));
+    // 命中率低的、错得多的 case 排在前面，便于排查
+    cases.sort((a, b) => {
+      const av = a.accuracy ?? 2; // null(无评分) 排最后
+      const bv = b.accuracy ?? 2;
+      if (av !== bv) return av - bv;
+      return b.mismatched - a.mismatched;
+    });
 
     return NextResponse.json({
       overview: {
