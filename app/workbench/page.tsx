@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { cachedGet, invalidateCache } from '@/lib/client-cache';
 
 type Provider = 'claude' | 'codex';
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
@@ -247,23 +248,23 @@ export default function WorkbenchPage() {
   const [finishedCollapsed, setFinishedCollapsed] = useState(false);
   const [runSessionReady, setRunSessionReady] = useState(false);
 
-  async function loadBase() {
+  async function loadBase(force = false) {
     setMessage('');
     try {
       const [groupRes, promptRes, datasetRes] = await Promise.all([
-        fetch('/api/prompt-groups'),
-        fetch('/api/prompts'),
-        fetch('/api/datasets'),
+        cachedGet<{ groups?: PromptGroup[]; error?: string }>('/api/prompt-groups', { force }),
+        cachedGet<{ prompts?: Prompt[]; error?: string }>('/api/prompts', { force }),
+        cachedGet<{ datasets?: Dataset[]; error?: string }>('/api/datasets', { force }),
       ]);
-      const groupData = await groupRes.json();
-      const promptData = await promptRes.json();
-      const datasetData = await datasetRes.json();
-      if (!groupRes.ok) throw new Error(groupData.error || '加载 Prompt 分组失败');
-      if (!promptRes.ok) throw new Error(promptData.error || '加载 Prompt 失败');
-      if (!datasetRes.ok) throw new Error(datasetData.error || '加载 Dataset 失败');
-      const groupList: PromptGroup[] = groupData.groups || [];
-      const promptList: Prompt[] = promptData.prompts || [];
-      const datasetList: Dataset[] = datasetData.datasets || [];
+      const groupData = groupRes.data;
+      const promptData = promptRes.data;
+      const datasetData = datasetRes.data;
+      if (!groupRes.ok) throw new Error(groupData?.error || '加载 Prompt 分组失败');
+      if (!promptRes.ok) throw new Error(promptData?.error || '加载 Prompt 失败');
+      if (!datasetRes.ok) throw new Error(datasetData?.error || '加载 Dataset 失败');
+      const groupList: PromptGroup[] = groupData?.groups || [];
+      const promptList: Prompt[] = promptData?.prompts || [];
+      const datasetList: Dataset[] = datasetData?.datasets || [];
       setGroups(groupList);
       setPrompts(promptList);
       setDatasets(datasetList);
@@ -632,6 +633,7 @@ export default function WorkbenchPage() {
         throw new Error(data.error || '保存失败');
       }
       setPrompts((current) => current.map((item) => item.id === selectedPromptId ? { ...item, draftSystemPrompt: systemPrompt } : item));
+      invalidateCache('/api/prompts');
       setMessage(`已保存到 Prompt「${selectedPrompt?.name || ''}」`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '保存失败');
@@ -761,7 +763,7 @@ export default function WorkbenchPage() {
               <button onClick={() => run('selected')} disabled={running} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />运行选中</button>
               <button onClick={() => run('filtered')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行筛选</button>
               <button onClick={() => run('all')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行全部</button>
-              <button onClick={loadBase} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"><RefreshCcw className="h-4 w-4" /></button>
+              <button onClick={() => loadBase(true)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"><RefreshCcw className="h-4 w-4" /></button>
             </div>
           </div>
         </header>

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, RefreshCcw, TerminalSquare, Cpu, ListChecks, AlertTriangle } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { cachedGet } from '@/lib/client-cache';
 
 type Overview = {
   totalRuns: number;
@@ -124,9 +125,8 @@ export default function AnalyticsPage() {
   const [caseFilter, setCaseFilter] = useState<'all' | 'problem'>('all');
 
   useEffect(() => {
-    fetch('/api/datasets')
-      .then((r) => r.json())
-      .then((d) => setDatasets((d.datasets || []).map((x: Record<string, unknown>) => ({ id: String(x.id), name: String(x.name) }))))
+    cachedGet<{ datasets?: Record<string, unknown>[] }>('/api/datasets')
+      .then((r) => setDatasets((r.data?.datasets || []).map((x: Record<string, unknown>) => ({ id: String(x.id), name: String(x.name) }))))
       .catch(() => {});
   }, []);
 

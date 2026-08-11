@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { cachedGet, invalidateCache } from '@/lib/client-cache';
 import { Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
@@ -34,32 +35,26 @@ export default function PromptsPage() {
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDescription, setNewGroupDescription] = useState('');
 
-  async function loadGroups(nextSelectedGroupId?: string) {
-    const res = await fetch('/api/prompt-groups');
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '加载 Prompt 分组失败');
-    const list: PromptGroup[] = data.groups || [];
-    setGroups(list);
-    const candidate = nextSelectedGroupId || selectedGroupId || list[0]?.id || '';
-    const nextId = list.some((group) => group.id === candidate) ? candidate : list[0]?.id || '';
-    if (nextId) setSelectedGroupId(nextId);
-    return list;
-  }
+  async function refreshAll(nextSelectedPromptId?: string, nextSelectedGroupId?: string, force = false) {
+    const [groupRes, promptRes] = await Promise.all([
+      cachedGet<{ groups?: PromptGroup[]; error?: string }>('/api/prompt-groups', { force }),
+      cachedGet<{ prompts?: Prompt[]; error?: string }>('/api/prompts', { force }),
+    ]);
+    if (!groupRes.ok) throw new Error(groupRes.data?.error || '加载 Prompt 分组失败');
+    if (!promptRes.ok) throw new Error(promptRes.data?.error || '加载 Prompt 失败');
 
-  async function loadPrompts(nextSelectedId?: string) {
-    const res = await fetch('/api/prompts');
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '加载 Prompt 失败');
-    const list: Prompt[] = data.prompts || [];
-    setPrompts(list);
-    const candidate = nextSelectedId || selectedId || list.find((item) => item.groupId === selectedGroupId)?.id || list[0]?.id || '';
-    const target = list.find((item) => item.id === candidate) || list[0];
+    const groupList: PromptGroup[] = groupRes.data?.groups || [];
+    const promptList: Prompt[] = promptRes.data?.prompts || [];
+    setGroups(groupList);
+    setPrompts(promptList);
+
+    const groupCandidate = nextSelectedGroupId || selectedGroupId || groupList[0]?.id || '';
+    const nextGroupId = groupList.some((group) => group.id === groupCandidate) ? groupCandidate : groupList[0]?.id || '';
+    if (nextGroupId) setSelectedGroupId(nextGroupId);
+
+    const promptCandidate = nextSelectedPromptId || selectedId || promptList.find((item) => item.groupId === nextGroupId)?.id || promptList[0]?.id || '';
+    const target = promptList.find((item) => item.id === promptCandidate) || promptList[0];
     if (target) selectPrompt(target);
-  }
-
-  async function refreshAll(nextSelectedPromptId?: string, nextSelectedGroupId?: string) {
-    await loadGroups(nextSelectedGroupId);
-    await loadPrompts(nextSelectedPromptId);
   }
 
   function selectPrompt(prompt: Prompt) {
@@ -104,6 +99,7 @@ export default function PromptsPage() {
     setNewGroupName('');
     setNewGroupDescription('');
     setMessage('Prompt 分组已创建');
+    invalidateCache('/api/prompt-groups', '/api/prompts');
     await refreshAll(selectedId, data.group.id);
   }
 
@@ -126,6 +122,7 @@ export default function PromptsPage() {
 
     setMessage('Prompt 分组已删除');
     if (selectedGroupId === groupId) setSelectedGroupId('');
+    invalidateCache('/api/prompt-groups', '/api/prompts');
     await refreshAll(selectedId, '');
   }
 
@@ -145,6 +142,7 @@ export default function PromptsPage() {
       return;
     }
     setMessage('Prompt 已创建');
+    invalidateCache('/api/prompt-groups', '/api/prompts');
     await refreshAll(data.prompt.id, selectedGroupId);
   }
 
@@ -157,7 +155,10 @@ export default function PromptsPage() {
     });
     const data = await res.json();
     setMessage(res.ok ? '草稿已保存' : data.error || '保存失败');
-    if (res.ok) await refreshAll(selectedId, selectedGroupId);
+    if (res.ok) {
+      invalidateCache('/api/prompt-groups', '/api/prompts');
+      await refreshAll(selectedId, selectedGroupId);
+    }
   }
 
   async function deletePrompt() {
@@ -165,6 +166,7 @@ export default function PromptsPage() {
     const res = await fetch(`/api/prompts/${selectedId}`, { method: 'DELETE' });
     setMessage(res.ok ? 'Prompt 已删除' : '删除失败');
     setSelectedId('');
+    invalidateCache('/api/prompt-groups', '/api/prompts');
     await refreshAll('', selectedGroupId);
   }
 

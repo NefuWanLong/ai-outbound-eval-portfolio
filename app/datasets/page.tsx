@@ -21,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { cachedGet, invalidateCache } from '@/lib/client-cache';
 
 type Dataset = {
   id: string;
@@ -177,11 +178,11 @@ export default function DatasetsPage() {
     if (folderInputRef.current) folderInputRef.current.setAttribute('webkitdirectory', 'true');
   }, []);
 
-  async function loadDatasets(nextSelectedId?: string) {
-    const res = await fetch('/api/datasets');
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '加载 Dataset 失败');
-    const list = data.datasets || [];
+  async function loadDatasets(nextSelectedId?: string, force = false) {
+    const res = await cachedGet<{ datasets?: Dataset[]; error?: string }>('/api/datasets', { force });
+    const data = res.data;
+    if (!res.ok) throw new Error(data?.error || '加载 Dataset 失败');
+    const list = data?.datasets || [];
     setDatasets(list);
     const id = nextSelectedId ?? (selectedId || list[0]?.id || '');
     setSelectedId(id);
@@ -223,7 +224,7 @@ export default function DatasetsPage() {
     setNewDatasetName('');
     setNewDatasetDescription('');
     setNewDatasetTags('');
-    await loadDatasets(data.dataset.id);
+    await loadDatasets(data.dataset.id, true);
   }
 
   async function deleteDataset() {
@@ -232,7 +233,7 @@ export default function DatasetsPage() {
     setMessage(res.ok ? 'Dataset 已删除' : '删除失败');
     setSelectedId('');
     setCases([]);
-    await loadDatasets('');
+    await loadDatasets('', true);
   }
 
   function openEditDataset() {
@@ -259,7 +260,7 @@ export default function DatasetsPage() {
     if (!res.ok) { setMessage(data.error || '保存失败'); return; }
     setMessage('Dataset 已更新');
     setEditDatasetOpen(false);
-    await loadDatasets(selectedId);
+    await loadDatasets(selectedId, true);
   }
 
   function openEditCase(item: CaseItem) {
@@ -297,7 +298,7 @@ export default function DatasetsPage() {
     setMessage('Case 已更新');
     setEditCaseItem(null);
     await loadCases(selectedId);
-    await loadDatasets(selectedId);
+    await loadDatasets(selectedId, true);
   }
 
   async function deleteCase(item: CaseItem) {
@@ -307,7 +308,7 @@ export default function DatasetsPage() {
     if (!res.ok) { setMessage(data.error || 'Case 删除失败'); return; }
     setMessage('Case 已删除');
     await loadCases(selectedId);
-    await loadDatasets(selectedId);
+    await loadDatasets(selectedId, true);
   }
 
   async function uploadJson(files: FileList | null) {
@@ -320,7 +321,7 @@ export default function DatasetsPage() {
     const data = await res.json();
     setReport(data.report || null);
     setMessage(res.ok ? `JSON 导入完成：${formatReport(data.report)}` : data.error || 'JSON 导入失败');
-    await loadDatasets(selectedId);
+    await loadDatasets(selectedId, true);
   }
 
   async function uploadCsv(files: FileList | null) {
@@ -332,7 +333,7 @@ export default function DatasetsPage() {
     const data = await res.json();
     setReport(data.report || null);
     setMessage(res.ok ? `CSV 导入完成：${formatReport(data.report)}` : data.error || 'CSV 导入失败');
-    await loadDatasets(selectedId);
+    await loadDatasets(selectedId, true);
   }
 
   async function pasteManualJson() {
@@ -346,7 +347,7 @@ export default function DatasetsPage() {
     });
     const data = await res.json();
     setMessage(res.ok ? '手动 JSON 已保存' : data.error || '保存失败');
-    if (res.ok) { setManualOpen(false); setManualJson(''); await loadDatasets(selectedId); }
+    if (res.ok) { setManualOpen(false); setManualJson(''); await loadDatasets(selectedId, true); }
   }
 
   function handleSearchSubmit(e: React.FormEvent) {
