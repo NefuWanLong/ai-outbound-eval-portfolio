@@ -1176,7 +1176,7 @@ export default function WorkbenchPage() {
                   <button onClick={() => loadCases().catch((err) => setMessage(err.message))} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white">应用筛选</button>
                 </div>
                 <div className="grid gap-3 lg:grid-cols-[1fr_180px_180px]">
-                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 case_id / 正确答案" className="w-full bg-transparent text-sm outline-none" /></div>
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 case_id / 描述" className="w-full bg-transparent text-sm outline-none" /></div>
                   <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部状态</option><option value="ready">可测试</option><option value="missing_label">缺答案</option><option value="missing_json">缺 JSON</option><option value="invalid_json">JSON 异常</option><option value="invalid_label">标签异常</option></select>
                   <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select>
                 </div>

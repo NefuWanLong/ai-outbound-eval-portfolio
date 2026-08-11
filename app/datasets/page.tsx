@@ -548,7 +548,7 @@ export default function DatasetsPage() {
                 <div className="mb-5 flex items-center justify-between">
                   <div>
                     <h2 className="text-base font-bold">Case List</h2>
-                    <p className="text-sm text-slate-500">每行合并展示 JSON case、CSV 正确答案、标签和可测试状态。</p>
+                    <p className="text-sm text-slate-500">每行合并展示 JSON case、正确答案标签、描述和可测试状态。</p>
                   </div>
                   <FileJson className="h-5 w-5 text-blue-600" />
                 </div>
@@ -559,10 +559,10 @@ export default function DatasetsPage() {
                       <tr>
                         <th className="px-3 py-3">case_id</th>
                         <th className="px-3 py-3">数据完整性</th>
-                        <th className="px-3 py-3">标签</th>
-                        <th className="px-3 py-3">正确答案</th>
+                        <th className="px-3 py-3">正确答案标签</th>
+                        <th className="px-3 py-3">描述</th>
                         <th className="px-3 py-3">状态</th>
-                        <th className="px-3 py-3">备注 / Trace</th>
+                        <th className="px-3 py-3">期望回复 / Trace</th>
                         <th className="px-3 py-3 text-right">操作</th>
                       </tr>
                     </thead>
@@ -688,9 +688,9 @@ export default function DatasetsPage() {
                 </div>
               </div>
               <div className="flex-1 space-y-4 overflow-y-auto p-6">
-                <p className="text-sm text-slate-500">修改 case JSON、正确答案标签和描述后立即重新计算可测试状态。</p>
+                <p className="text-sm text-slate-500">标签（goodcase / badcase）即正确答案，修改后立即重新计算可测试状态。</p>
                 <div className="grid gap-4 md:grid-cols-2">
-                  <label className="block"><span className="text-sm font-bold text-slate-700">标签（goodcase / badcase）</span>
+                  <label className="block"><span className="text-sm font-bold text-slate-700">正确答案标签（goodcase / badcase）</span>
                     <select value={editCaseLabel} onChange={(e) => setEditCaseLabel(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50">
                       <option value="">（未设置）</option>
                       <option value="goodcase">goodcase</option>
@@ -699,8 +699,8 @@ export default function DatasetsPage() {
                   </label>
                   <label className="block"><span className="text-sm font-bold text-slate-700">Source Trace URL</span><input value={editCaseTraceUrl} onChange={(e) => setEditCaseTraceUrl(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="https://..." /></label>
                 </div>
-                <label className="block"><span className="text-sm font-bold text-slate-700">正确答案（description）</span><textarea value={editCaseDescription} onChange={(e) => setEditCaseDescription(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
-                <label className="block"><span className="text-sm font-bold text-slate-700">备注（ground_truth）</span><textarea value={editCaseGroundTruth} onChange={(e) => setEditCaseGroundTruth(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">描述（description）</span><textarea value={editCaseDescription} onChange={(e) => setEditCaseDescription(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">期望回复（ground_truth）</span><textarea value={editCaseGroundTruth} onChange={(e) => setEditCaseGroundTruth(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
                 <label className="block"><span className="text-sm font-bold text-slate-700">Case JSON</span><textarea value={editCaseJson} onChange={(e) => setEditCaseJson(e.target.value)} className="mt-2 h-64 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-5 text-slate-900 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder='{"case_id":"case_001", ...}' /></label>
               </div>
             </form>

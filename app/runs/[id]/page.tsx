@@ -136,12 +136,12 @@ function CaseConversation({ item }: { item: RunItem }) {
       </div>
       <div className="grid gap-3 text-sm md:grid-cols-4">
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">case_id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">期望标签</div><div className="mt-1 font-bold">{item.expectedLabel || '-'}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">正确答案标签</div><div className="mt-1 font-bold">{item.expectedLabel || '-'}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">模型预测</div><div className="mt-1 font-bold">{item.predictedLabel || '-'}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">命中</Badge> : <Badge tone="red">未命中</Badge>}</div></div>
       </div>
-      {item.correctAnswer && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">CSV 正确答案（description）</div><div className="whitespace-pre-wrap text-slate-800">{item.correctAnswer}</div></div>}
-      {item.note && <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">备注（ground_truth）</div><div className="whitespace-pre-wrap text-slate-700">{item.note}</div></div>}
+      {item.correctAnswer && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">描述（description）</div><div className="whitespace-pre-wrap text-slate-800">{item.correctAnswer}</div></div>}
+      {item.note && <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">期望回复（ground_truth）</div><div className="whitespace-pre-wrap text-slate-700">{item.note}</div></div>}
     </section>
 
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -173,7 +173,7 @@ function CaseConversation({ item }: { item: RunItem }) {
     </section>
 
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
-      <h3 className="mb-3 font-bold">模型输出与 CSV 正确答案</h3>
+      <h3 className="mb-3 font-bold">模型输出与描述对比</h3>
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-sm shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3">
@@ -186,8 +186,8 @@ function CaseConversation({ item }: { item: RunItem }) {
         </div>
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="text-xs font-bold uppercase tracking-wide text-emerald-700">CSV 正确答案（description）</div>
-            <Badge tone="green">Answer</Badge>
+            <div className="text-xs font-bold uppercase tracking-wide text-emerald-700">描述（description）</div>
+            <Badge tone="green">Description</Badge>
           </div>
           <div className="max-h-80 overflow-auto rounded-lg border border-emerald-100 bg-white p-3 leading-6 text-slate-800">
             <pre className="whitespace-pre-wrap break-words font-sans">{item.correctAnswer || '-'}</pre>
