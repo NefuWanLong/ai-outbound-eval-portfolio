@@ -22,6 +22,17 @@ const nextConfig = {
           },
         ],
       },
+      {
+        // 对所有 HTML 页面和 API（排除带哈希的静态资源）禁用缓存，
+        // 避免浏览器一直抓着旧的 bundle 不放，导致数据加载不出来
+        source: "/((?!_next/static|_next/image|favicon.ico).*)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-store, no-cache, must-revalidate, max-age=0",
+          },
+        ],
+      },
     ];
   },
 };
