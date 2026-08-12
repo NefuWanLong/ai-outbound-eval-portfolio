@@ -988,24 +988,32 @@ export default function WorkbenchPage() {
                       <div className="text-xs font-bold text-slate-500">Prompt 配置</div>
                       <Badge tone="blue">{selectedPrompt ? selectedGroup?.name || selectedPrompt.groupName || '未分组' : '未选择'}</Badge>
                     </div>
-                    <div className="grid grid-cols-1 gap-1 rounded-lg bg-slate-100 p-1">
-                      {groups.map((group) => (
-                        <button
-                          key={group.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedGroupId(group.id);
-                            const firstPrompt = promptsByGroup.find((item) => item.id === group.id)?.prompts[0];
-                            if (firstPrompt) selectPrompt(firstPrompt.id);
-                          }}
-                          className={`rounded-md px-2 py-1.5 text-left text-xs font-bold transition ${selectedPromptGroup === group.id ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
-                        >
-                          <span className="block truncate">{group.name}</span>
-                          <span className="block truncate text-[10px] font-medium text-slate-400">{group.description || `${promptsByGroup.find((item) => item.id === group.id)?.prompts.length || 0} 个 Prompt`}</span>
-                        </button>
-                      ))}
-                      {groups.length === 0 && <div className="rounded-md bg-white px-2 py-2 text-xs text-slate-500">暂无 Prompt 分组，请先到 Prompt 管理中新建分组。</div>}
-                    </div>
+                    {groups.length === 0 ? (
+                      <div className="rounded-lg bg-slate-100 px-2 py-2 text-xs text-slate-500">暂无 Prompt 分组，请先到 Prompt 管理中新建分组。</div>
+                    ) : (
+                      <select
+                        value={selectedPromptGroup}
+                        onChange={(e) => {
+                          const groupId = e.target.value;
+                          setSelectedGroupId(groupId);
+                          const firstPrompt = promptsByGroup.find((item) => item.id === groupId)?.prompts[0];
+                          if (firstPrompt) selectPrompt(firstPrompt.id);
+                        }}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"
+                      >
+                        {groups.map((group) => {
+                          const count = promptsByGroup.find((item) => item.id === group.id)?.prompts.length || 0;
+                          return (
+                            <option key={group.id} value={group.id}>
+                              {group.name}（{count} 个 Prompt）
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
+                    {selectedGroup?.description && (
+                      <div className="mt-1.5 truncate text-[11px] text-slate-400" title={selectedGroup.description}>{selectedGroup.description}</div>
+                    )}
 
                     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
