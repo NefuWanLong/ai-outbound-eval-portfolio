@@ -316,10 +316,13 @@ export default function PromptsPage() {
                   描述
                   <input value={description} onChange={(e) => setDescription(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2" />
                 </label>
-                <label className="mt-4 block text-sm font-bold">
-                  systemprompt
+                <div className="mt-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold">System Prompt</span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-500">{systemPrompt.length} 字符</span>
+                  </div>
                   <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="mt-2 h-80 w-full rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-sm leading-6 text-slate-900 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100" />
-                </label>
+                </div>
               </div>
             </section>
           </section>
