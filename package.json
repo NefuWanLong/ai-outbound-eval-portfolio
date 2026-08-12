@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "NODE_ENV=development next dev -p 8000 --webpack",
+    "dev": "NODE_ENV=development NODE_OPTIONS=--max-old-space-size=3072 next dev -p 8000 --webpack",
     "build": "next build --webpack",
     "start": "next start -p 8000",
     "lint": "next lint",
