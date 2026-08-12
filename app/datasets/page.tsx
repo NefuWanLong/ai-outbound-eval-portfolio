@@ -491,8 +491,11 @@ export default function DatasetsPage() {
             <section className="min-w-0 space-y-5">
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <h2 className="text-xl font-bold">{selected?.name || '请选择或新建 Dataset'}</h2>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h2 className="truncate text-lg font-bold">{selected?.name || '请选择或新建 Dataset'}</h2>
+                      {selectedId ? <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">{selected?.totalCases || 0} 个 Case</span> : null}
+                    </div>
                     <p className="mt-1 text-sm text-slate-500">CSV 规则：description 是正确答案，case_category 是 goodcase / badcase 标签。</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -511,18 +514,20 @@ export default function DatasetsPage() {
                 </div>
 
                 <div className="grid gap-3 md:grid-cols-4">
-                  <button disabled={!selectedId} onClick={() => jsonInputRef.current?.click()} className="group rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
-                    <FileJson className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 JSON</div><p className="mt-1 text-xs leading-5 text-slate-500">一个文件 = 一个 case</p>
-                  </button>
-                  <button disabled={!selectedId} onClick={() => folderInputRef.current?.click()} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
-                    <FolderUp className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 JSON 文件夹</div><p className="mt-1 text-xs leading-5 text-slate-500">批量扫描 .json</p>
-                  </button>
-                  <button disabled={!selectedId} onClick={() => csvInputRef.current?.click()} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
-                    <Table2 className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">上传 CSV 答案</div><p className="mt-1 text-xs leading-5 text-slate-500">description / case_category</p>
-                  </button>
-                  <button disabled={!selectedId} onClick={() => setManualOpen(true)} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
-                    <ClipboardPaste className="mb-3 h-5 w-5 text-blue-700" /><div className="font-bold">手动粘贴 JSON</div><p className="mt-1 text-xs leading-5 text-slate-500">快速添加单 case</p>
-                  </button>
+                  {[
+                    { Icon: FileJson, title: '上传 JSON', desc: '一个文件 = 一个 case', onClick: () => jsonInputRef.current?.click() },
+                    { Icon: FolderUp, title: '上传 JSON 文件夹', desc: '批量扫描 .json', onClick: () => folderInputRef.current?.click() },
+                    { Icon: Table2, title: '上传 CSV 答案', desc: 'description / case_category', onClick: () => csvInputRef.current?.click() },
+                    { Icon: ClipboardPaste, title: '手动粘贴 JSON', desc: '快速添加单 case', onClick: () => setManualOpen(true) },
+                  ].map(({ Icon, title, desc, onClick }) => (
+                    <button key={title} disabled={!selectedId} onClick={onClick} className="group flex flex-col rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 hover:shadow-sm disabled:opacity-40">
+                      <span className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-100 text-blue-700 transition group-hover:bg-blue-600 group-hover:text-white">
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <div className="font-bold">{title}</div>
+                      <p className="mt-1 text-xs leading-5 text-slate-500">{desc}</p>
+                    </button>
+                  ))}
                 </div>
 
                 <input ref={jsonInputRef} type="file" accept=".json,application/json" multiple className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadJson(e.target.files)} />
