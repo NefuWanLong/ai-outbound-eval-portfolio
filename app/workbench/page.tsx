@@ -1150,6 +1150,7 @@ export default function WorkbenchPage() {
                   <div className="flex items-center gap-2">
                     {selectedPrompt && systemPrompt !== (selectedPrompt.draftSystemPrompt || defaultSystemPrompt) && <Badge tone="amber">未保存</Badge>}
                     <Badge tone="blue">{selectedPrompt ? selectedPrompt.name : '未选择'}</Badge>
+                    <span className="rounded-lg bg-slate-100 px-2 py-1 font-mono text-xs font-bold text-slate-500">{systemPrompt.length.toLocaleString()} 字符</span>
                   </div>
                 </div>
                 <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500" />
