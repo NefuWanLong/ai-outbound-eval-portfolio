@@ -982,10 +982,10 @@ export default function WorkbenchPage() {
             <aside className="space-y-4 pb-6 xl:pr-1">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <h2 className="mb-4 font-bold">运行配置</h2>
-                <div className="space-y-3">
-                  <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <div className="space-y-4">
+                  <div>
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <div className="text-xs font-bold text-slate-500">Prompt 配置</div>
+                      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Prompt</div>
                       <Badge tone="blue">{selectedPrompt ? selectedGroup?.name || selectedPrompt.groupName || '未分组' : '未选择'}</Badge>
                     </div>
                     {groups.length === 0 ? (
