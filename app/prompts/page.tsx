@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AppSidebar } from '@/components/AppSidebar';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
-import { Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pencil, Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = {
@@ -35,6 +35,11 @@ export default function PromptsPage() {
   const [showGroupDialog, setShowGroupDialog] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDescription, setNewGroupDescription] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [editingGroupId, setEditingGroupId] = useState('');
+  const [editGroupName, setEditGroupName] = useState('');
+  const [editGroupDescription, setEditGroupDescription] = useState('');
+  const [savingGroup, setSavingGroup] = useState(false);
   const [confirmState, setConfirmState] = useState<{
     title: string;
     message: React.ReactNode;
@@ -149,6 +154,49 @@ export default function PromptsPage() {
     });
   }
 
+  function toggleGroupCollapsed(groupId: string) {
+    setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  }
+
+  function startEditGroup(group: PromptGroup) {
+    setEditingGroupId(group.id);
+    setEditGroupName(group.name);
+    setEditGroupDescription(group.description || '');
+  }
+
+  function cancelEditGroup() {
+    setEditingGroupId('');
+    setEditGroupName('');
+    setEditGroupDescription('');
+  }
+
+  async function saveGroup(groupId: string) {
+    const groupName = editGroupName.trim();
+    if (!groupName) {
+      setMessage('分组名称不能为空');
+      return;
+    }
+    setSavingGroup(true);
+    try {
+      const res = await fetch(`/api/prompt-groups/${groupId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: groupName, description: editGroupDescription }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMessage(data.error || '更新分组失败');
+        return;
+      }
+      setMessage('分组信息已更新');
+      cancelEditGroup();
+      invalidateCache('/api/prompt-groups', '/api/prompts');
+      await refreshAll(selectedId, groupId);
+    } finally {
+      setSavingGroup(false);
+    }
+  }
+
   async function createPrompt() {
     if (!selectedGroupId) {
       setMessage('请先选择或创建一个 Prompt 分组');
@@ -245,23 +293,68 @@ export default function PromptsPage() {
                 <input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Prompt" />
               </div>
               <div className="space-y-4">
-                {groupedPrompts.map((group) => (
+                {groupedPrompts.map((group) => {
+                  const collapsed = !!collapsedGroups[group.id];
+                  const isEditing = editingGroupId === group.id;
+                  return (
                   <div key={group.id}>
-                    <div className={`group flex items-center gap-2 rounded-lg px-2 py-1.5 transition ${group.id === selectedGroupId ? 'bg-blue-50' : 'hover:bg-slate-50'}`}>
+                    {isEditing ? (
+                      <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3">
+                        <input
+                          value={editGroupName}
+                          onChange={(e) => setEditGroupName(e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold"
+                          placeholder="分组名称"
+                          autoFocus
+                        />
+                        <input
+                          value={editGroupDescription}
+                          onChange={(e) => setEditGroupDescription(e.target.value)}
+                          className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                          placeholder="分组描述"
+                        />
+                        <div className="mt-2 flex gap-2">
+                          <button
+                            onClick={() => saveGroup(group.id)}
+                            disabled={savingGroup}
+                            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"
+                          >
+                            保存
+                          </button>
+                          <button onClick={cancelEditGroup} disabled={savingGroup} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600 disabled:opacity-40">取消</button>
+                        </div>
+                      </div>
+                    ) : (
+                    <div className={`group flex items-center gap-1 rounded-lg px-2 py-1.5 transition ${group.id === selectedGroupId ? 'bg-blue-50' : 'hover:bg-slate-50'}`}>
+                      <button
+                        onClick={() => toggleGroupCollapsed(group.id)}
+                        title={collapsed ? '展开分组' : '收起分组'}
+                        className="shrink-0 rounded-md p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-600"
+                      >
+                        {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                      </button>
                       <button onClick={() => setSelectedGroupId(group.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${group.id === selectedGroupId ? 'bg-blue-500' : 'bg-slate-300'}`} />
-                        <span className="truncate text-sm font-bold text-slate-900">{group.name}</span>
+                        <span className={`truncate text-sm font-bold text-slate-900`} title={group.description || group.name}>{group.name}</span>
                         <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-xs font-semibold text-slate-500">{group.prompts.length}</span>
+                      </button>
+                      <button
+                        onClick={() => startEditGroup(group)}
+                        title="编辑分组信息"
+                        className="shrink-0 rounded-md p-1 text-slate-300 opacity-0 transition hover:bg-blue-50 hover:text-blue-600 group-hover:opacity-100"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
                       </button>
                       <button
                         onClick={() => deleteGroup(group.id)}
                         disabled={Number(group.promptCount || 0) > 0}
                         title={Number(group.promptCount || 0) > 0 ? '该分组下还有 Prompt，不能删除' : '删除分组'}
-                        className="shrink-0 rounded-md p-1 text-slate-300 transition hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:text-slate-200 disabled:hover:bg-transparent"
+                        className="shrink-0 rounded-md p-1 text-slate-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 disabled:cursor-not-allowed disabled:text-slate-200 disabled:hover:bg-transparent"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
+                    )}
+                    {!collapsed && !isEditing && (
                     <div className="mt-1 space-y-1 border-l border-slate-100 pl-3">
                       {group.prompts.map((prompt) => (
                         <button
@@ -277,8 +370,10 @@ export default function PromptsPage() {
                       ))}
                       {group.prompts.length === 0 && <div className="rounded-lg px-3 py-2 text-xs text-slate-400">该分组暂无 Prompt</div>}
                     </div>
+                    )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </aside>
 
