@@ -541,53 +541,53 @@ export default function DatasetsPage() {
                 )}
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <h2 className="text-xl font-bold">Dataset 概览</h2>
-                    <p className="mt-1 text-sm text-slate-500">缺少 JSON 或有效答案时，case 会保留在列表里但不可测试。</p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <div className="flex min-w-[220px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500">
-                      <Search className="h-4 w-4" />
-                      <input value={caseSearch} onChange={(e) => setCaseSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} className="w-full bg-transparent outline-none" placeholder="搜索 case_id / 正确答案" />
-                    </div>
-                    <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
-                      <option value="">全部状态</option>
-                      {Object.entries(statusMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}
-                    </select>
-                    <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
-                      <option value="">全部标签</option>
-                      <option value="goodcase">goodcase</option>
-                      <option value="badcase">badcase</option>
-                    </select>
-                    <button onClick={() => loadCases().catch((e) => setMessage(e.message))} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-40">
-                      <RefreshCw className="h-4 w-4" />刷新
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-4">
-                  {statCards.map(({ label, value, Icon }) => (
-                    <div key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                      <Icon className="mb-2 h-4 w-4 text-blue-600" />
-                      <div className="text-xs font-semibold text-slate-500">{label}</div>
-                      <div className="mt-1 text-2xl font-bold text-slate-950">{value}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="mb-5 flex items-center justify-between">
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex flex-col gap-4 border-b border-slate-100 p-5 lg:flex-row lg:items-center lg:justify-between">
                   <div>
                     <h2 className="text-base font-bold">Case List</h2>
-                    <p className="text-sm text-slate-500">每行合并展示 JSON case、正确答案标签、描述和可测试状态。</p>
+                    <p className="mt-1 text-sm text-slate-500">每行合并展示 JSON case、正确答案标签、描述和可测试状态。缺 JSON 或答案的 case 会保留但不可测试。</p>
                   </div>
-                  <FileJson className="h-5 w-5 text-blue-600" />
+                  <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
+                    {statCards.map(({ label, value, Icon, tone }) => {
+                      const toneText: Record<string, string> = {
+                        slate: 'text-slate-500',
+                        emerald: 'text-emerald-600',
+                        amber: 'text-amber-600',
+                        sky: 'text-sky-600',
+                      };
+                      return (
+                        <div key={label} className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                          <Icon className={`h-4 w-4 shrink-0 ${toneText[tone] || 'text-slate-500'}`} />
+                          <div className="min-w-0">
+                            <div className="text-lg font-bold leading-none text-slate-950">{value}</div>
+                            <div className="mt-1 truncate text-[11px] text-slate-500">{label}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
+                  <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
+                    <Search className="h-4 w-4" />
+                    <input value={caseSearch} onChange={(e) => setCaseSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} className="w-full bg-transparent outline-none" placeholder="搜索 case_id / 正确答案" />
+                  </div>
+                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                    <option value="">全部状态</option>
+                    {Object.entries(statusMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}
+                  </select>
+                  <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                    <option value="">全部标签</option>
+                    <option value="goodcase">goodcase</option>
+                    <option value="badcase">badcase</option>
+                  </select>
+                  <button onClick={() => loadCases().catch((e) => setMessage(e.message))} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-40">
+                    <RefreshCw className="h-4 w-4" />刷新
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
                   <table className="w-full min-w-[760px] text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                       <tr>
