@@ -105,6 +105,18 @@ type AnalyticsData = {
 
 type Dataset = { id: string; name: string };
 
+type RunOption = {
+  id: string;
+  batchKey: string;
+  promptName?: string;
+  provider: string;
+  model: string;
+  batchPromptCount?: number;
+  batchModelCount?: number;
+  startedAt: string;
+  datasetName?: string;
+};
+
 function formatAccuracy(value: number | null | undefined) {
   if (value === null || value === undefined || Number.isNaN(value)) return '-';
   return `${Math.round(value * 1000) / 10}%`;
@@ -229,7 +241,11 @@ function StatCard({ label, value, sub, icon: Icon }: { label: string; value: str
 export default function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [runOptions, setRunOptions] = useState<RunOption[]>([]);
   const [datasetId, setDatasetId] = useState<string>('');
+  const [promptId, setPromptId] = useState<string>('');
+  const [model, setModel] = useState<string>(''); // provider:model
+  const [batchKey, setBatchKey] = useState<string>(''); // 某一次运行/批次
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [caseFilter, setCaseFilter] = useState<'all' | 'problem'>('all');
@@ -240,12 +256,64 @@ export default function AnalyticsPage() {
       .catch(() => {});
   }, []);
 
+  // 加载运行列表，用于「某一次运行」下拉；随 Dataset 变化重新拉取
+  useEffect(() => {
+    const url = datasetId ? `/api/runs?datasetId=${encodeURIComponent(datasetId)}` : '/api/runs';
+    fetch(url)
+      .then((r) => r.json())
+      .then((json) => {
+        const runs = (json.runs || []) as Record<string, unknown>[];
+        setRunOptions(runs.map((x) => ({
+          id: String(x.id),
+          batchKey: String(x.batchKey || x.matrixBatchId || x.id),
+          promptName: x.promptName as string | undefined,
+          provider: String(x.provider),
+          model: String(x.model),
+          batchPromptCount: x.batchPromptCount as number | undefined,
+          batchModelCount: x.batchModelCount as number | undefined,
+          startedAt: String(x.startedAt || x.batchStartedAt || ''),
+          datasetName: x.datasetName as string | undefined,
+        })));
+      })
+      .catch(() => setRunOptions([]));
+  }, [datasetId]);
+
+  // 「某一次运行」下拉：按 batchKey 聚合去重（同一批次的多个 run 只显示一条）
+  const batchOptions = useMemo(() => {
+    const map = new Map<string, RunOption & { runCount: number }>();
+    for (const r of runOptions) {
+      const existing = map.get(r.batchKey);
+      if (existing) existing.runCount += 1;
+      else map.set(r.batchKey, { ...r, runCount: 1 });
+    }
+    return Array.from(map.values());
+  }, [runOptions]);
+
+  // Prompt 下拉选项（来自已完成的运行汇总）
+  const promptSelectOptions = useMemo(() => {
+    if (!data?.prompts) return [];
+    return [...data.prompts]
+      .map((p) => ({ id: p.promptId, name: p.promptName }))
+      .sort((a, b) => comparePromptName(a.name, b.name));
+  }, [data]);
+
+  // 模型下拉选项
+  const modelSelectOptions = useMemo(() => {
+    if (!data?.models) return [];
+    return data.models.map((m) => ({ key: `${m.provider}:${m.model}`, provider: m.provider, model: m.model }));
+  }, [data]);
+
   const load = useMemo(
     () => async () => {
       setLoading(true);
       setError(null);
       try {
-        const url = datasetId ? `/api/analytics?datasetId=${encodeURIComponent(datasetId)}` : '/api/analytics';
+        const qs = new URLSearchParams();
+        if (datasetId) qs.set('datasetId', datasetId);
+        if (promptId) qs.set('promptId', promptId);
+        if (model) qs.set('model', model);
+        if (batchKey) qs.set('batchKey', batchKey);
+        const url = qs.toString() ? `/api/analytics?${qs.toString()}` : '/api/analytics';
         const res = await fetch(url);
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || '加载失败');
@@ -256,12 +324,20 @@ export default function AnalyticsPage() {
         setLoading(false);
       }
     },
-    [datasetId]
+    [datasetId, promptId, model, batchKey]
   );
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const hasFilter = Boolean(datasetId || promptId || model || batchKey);
+  function clearFilters() {
+    setDatasetId('');
+    setPromptId('');
+    setModel('');
+    setBatchKey('');
+  }
 
   const promptModelGroups = useMemo(() => {
     if (!data?.promptModels) return [];
@@ -296,7 +372,7 @@ export default function AnalyticsPage() {
             </h1>
             <p className="mt-1 text-sm text-slate-500">跨批次统计不同 Prompt、不同模型的准确率，以及 case 级别的表现分析。</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={datasetId}
               onChange={(e) => setDatasetId(e.target.value)}
@@ -307,6 +383,48 @@ export default function AnalyticsPage() {
                 <option key={d.id} value={d.id}>{d.name}</option>
               ))}
             </select>
+            <select
+              value={promptId}
+              onChange={(e) => setPromptId(e.target.value)}
+              className="max-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
+            >
+              <option value="">全部 Prompt</option>
+              {promptSelectOptions.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="max-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
+            >
+              <option value="">全部模型</option>
+              {modelSelectOptions.map((m) => (
+                <option key={m.key} value={m.key}>{m.model}（{providerLabel(m.provider)}）</option>
+              ))}
+            </select>
+            <select
+              value={batchKey}
+              onChange={(e) => setBatchKey(e.target.value)}
+              className="max-w-[280px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
+            >
+              <option value="">全部运行批次</option>
+              {batchOptions.map((b) => {
+                const isMatrix = b.runCount > 1;
+                const label = isMatrix
+                  ? `${formatDate(b.startedAt)} · 矩阵批次（${b.batchPromptCount ?? '?'}P×${b.batchModelCount ?? '?'}M）`
+                  : `${formatDate(b.startedAt)} · ${b.promptName || '-'} / ${b.model}`;
+                return <option key={b.batchKey} value={b.batchKey}>{label}</option>;
+              })}
+            </select>
+            {hasFilter && (
+              <button
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-500 shadow-sm hover:bg-slate-50"
+              >
+                清除筛选
+              </button>
+            )}
             <button
               onClick={() => load()}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"

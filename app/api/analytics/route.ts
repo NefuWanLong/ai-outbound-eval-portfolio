@@ -58,9 +58,27 @@ function emptyCells(): ConfusionCells {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const datasetId = searchParams.get('datasetId');
+  const promptId = searchParams.get('promptId');
+  const model = searchParams.get('model'); // 形如 "claude:xxx" 的 provider:model 组合
+  const batchKey = searchParams.get('batchKey'); // 某一次运行/批次：matrix_batch_id 或单次 run id
+
+  // 统一构建过滤条件，所有查询共用同一个 params 数组
   const params: string[] = [];
-  const runWhere = datasetId ? 'where r.dataset_id = $1' : '';
-  if (datasetId) params.push(datasetId);
+  const conditions: string[] = [];
+  const add = (build: (i: number) => string, value: string) => {
+    params.push(value);
+    conditions.push(build(params.length));
+  };
+  if (datasetId) add((i) => `r.dataset_id = $${i}`, datasetId);
+  if (promptId) add((i) => `r.prompt_id = $${i}`, promptId);
+  if (model) add((i) => `(r.provider || ':' || r.model) = $${i}`, model);
+  if (batchKey) add((i) => `coalesce(r.matrix_batch_id, r.id) = $${i}`, batchKey);
+
+  // 拼接 where 子句：把公共过滤条件与各查询自己的额外条件合并
+  const whereWith = (...extra: string[]) => {
+    const all = [...conditions, ...extra];
+    return all.length ? 'where ' + all.join(' and ') : '';
+  };
 
   try {
     // 概览指标：只统计已完成的 run
@@ -76,7 +94,7 @@ export async function GET(request: Request) {
          coalesce(sum(r.api_failed_cases), 0)::int as api_failed,
          coalesce(sum(r.actual_run_cases), 0)::int as actual_cases
        from jotl97ayswo1_evaluation_runs r
-       ${runWhere ? runWhere + " and r.status = 'completed'" : "where r.status = 'completed'"}`,
+       ${whereWith("r.status = 'completed'")}`,
       params
     );
 
@@ -95,7 +113,7 @@ export async function GET(request: Request) {
        from jotl97ayswo1_evaluation_runs r
        join jotl97ayswo1_prompts p on p.id = r.prompt_id
        left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
-       ${runWhere ? runWhere + " and r.status = 'completed'" : "where r.status = 'completed'"}
+       ${whereWith("r.status = 'completed'")}
        group by r.prompt_id, p.name, g.name`,
       params
     );
@@ -112,7 +130,7 @@ export async function GET(request: Request) {
               coalesce(sum(r.api_failed_cases), 0)::int as api_failed,
               max(r.finished_at) as last_run_at
        from jotl97ayswo1_evaluation_runs r
-       ${runWhere ? runWhere + " and r.status = 'completed'" : "where r.status = 'completed'"}
+       ${whereWith("r.status = 'completed'")}
        group by r.provider, r.model`,
       params
     );
@@ -133,13 +151,12 @@ export async function GET(request: Request) {
        from jotl97ayswo1_evaluation_runs r
        join jotl97ayswo1_prompts p on p.id = r.prompt_id
        left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
-       ${runWhere ? runWhere + " and r.status = 'completed'" : "where r.status = 'completed'"}
+       ${whereWith("r.status = 'completed'")}
        group by r.prompt_id, p.name, g.name, r.provider, r.model`,
       params
     );
 
     // 按 case 维度分析（跨所有 run 的表现）
-    const itemWhere = datasetId ? 'where r.dataset_id = $1' : '';
     const caseRows = await queryRows<Record<string, unknown>>(
       `select i.case_id,
               max(i.expected_label) as expected_label,
@@ -153,7 +170,7 @@ export async function GET(request: Request) {
        from jotl97ayswo1_evaluation_run_items i
        join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
        left join jotl97ayswo1_cases c on c.case_id = i.case_id and c.dataset_id = r.dataset_id
-       ${itemWhere}
+       ${whereWith()}
        group by i.case_id`,
       params
     );
@@ -171,9 +188,7 @@ export async function GET(request: Request) {
        from jotl97ayswo1_evaluation_run_items i
        join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
        join jotl97ayswo1_prompts p on p.id = r.prompt_id
-       ${itemWhere ? itemWhere + ' and' : 'where'} i.status = 'completed'
-         and i.expected_label in ('goodcase', 'badcase')
-         and i.predicted_label in ('goodcase', 'badcase')
+       ${whereWith("i.status = 'completed'", "i.expected_label in ('goodcase', 'badcase')", "i.predicted_label in ('goodcase', 'badcase')")}
        group by r.prompt_id, p.name, r.provider, r.model, i.expected_label, i.predicted_label`,
       params
     );
