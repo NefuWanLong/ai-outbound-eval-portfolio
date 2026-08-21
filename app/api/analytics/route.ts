@@ -7,6 +7,54 @@ function accuracy(matched: number, mismatched: number): number | null {
   return matched / denom;
 }
 
+// 混淆矩阵：以 badcase 作为正类（positive），goodcase 作为负类（negative）
+// tp: 真实 badcase 且预测 badcase；fn: 真实 badcase 但预测 goodcase
+// fp: 真实 goodcase 但预测 badcase；tn: 真实 goodcase 且预测 goodcase
+type ConfusionCells = { tp: number; fp: number; tn: number; fn: number };
+
+function ratio(numer: number, denom: number): number | null {
+  if (denom <= 0) return null;
+  return numer / denom;
+}
+
+function computeMetrics(c: ConfusionCells) {
+  const total = c.tp + c.fp + c.tn + c.fn;
+  const precision = ratio(c.tp, c.tp + c.fp);
+  const recall = ratio(c.tp, c.tp + c.fn);
+  const f1 =
+    precision !== null && recall !== null && precision + recall > 0
+      ? (2 * precision * recall) / (precision + recall)
+      : null;
+  return {
+    tp: c.tp,
+    fp: c.fp,
+    tn: c.tn,
+    fn: c.fn,
+    total,
+    accuracy: ratio(c.tp + c.tn, total),
+    precision,
+    recall,
+    f1,
+    // badcase 与 goodcase 的支持度（真实样本数），用于展示类别分布
+    positiveSupport: c.tp + c.fn,
+    negativeSupport: c.tn + c.fp,
+  };
+}
+
+// 把一行 (expected, predicted, cnt) 累加进混淆矩阵单元
+function addToCells(cells: ConfusionCells, expected: string, predicted: string, cnt: number) {
+  const expBad = expected === 'badcase';
+  const predBad = predicted === 'badcase';
+  if (expBad && predBad) cells.tp += cnt;
+  else if (!expBad && predBad) cells.fp += cnt;
+  else if (!expBad && !predBad) cells.tn += cnt;
+  else cells.fn += cnt; // expBad && !predBad
+}
+
+function emptyCells(): ConfusionCells {
+  return { tp: 0, fp: 0, tn: 0, fn: 0 };
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const datasetId = searchParams.get('datasetId');
@@ -110,6 +158,26 @@ export async function GET(request: Request) {
       params
     );
 
+    // 混淆矩阵原始数据：交叉统计 expected_label × predicted_label
+    // 仅统计已完成（status='completed'）且标签为 goodcase/badcase 的 item
+    const matrixRows = await queryRows<Record<string, unknown>>(
+      `select r.prompt_id,
+              p.name as prompt_name,
+              r.provider,
+              r.model,
+              i.expected_label,
+              i.predicted_label,
+              count(*)::int as cnt
+       from jotl97ayswo1_evaluation_run_items i
+       join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
+       join jotl97ayswo1_prompts p on p.id = r.prompt_id
+       ${itemWhere ? itemWhere + ' and' : 'where'} i.status = 'completed'
+         and i.expected_label in ('goodcase', 'badcase')
+         and i.predicted_label in ('goodcase', 'badcase')
+       group by r.prompt_id, p.name, r.provider, r.model, i.expected_label, i.predicted_label`,
+      params
+    );
+
     const prompts = promptRows.map((row) => ({
       promptId: String(row.prompt_id),
       promptName: (row.prompt_name as string) || '未命名 Prompt',
@@ -194,6 +262,42 @@ export async function GET(request: Request) {
       return b.mismatched - a.mismatched;
     });
 
+    // 聚合混淆矩阵：总体 + 按 Prompt + 按模型
+    const overallCells = emptyCells();
+    const promptCellsMap = new Map<string, { promptName: string; cells: ConfusionCells }>();
+    const modelCellsMap = new Map<string, { provider: string; model: string; cells: ConfusionCells }>();
+
+    for (const row of matrixRows) {
+      const expected = String(row.expected_label);
+      const predicted = String(row.predicted_label);
+      const cnt = Number(row.cnt);
+      addToCells(overallCells, expected, predicted, cnt);
+
+      const promptId = String(row.prompt_id);
+      let pc = promptCellsMap.get(promptId);
+      if (!pc) {
+        pc = { promptName: (row.prompt_name as string) || '未命名 Prompt', cells: emptyCells() };
+        promptCellsMap.set(promptId, pc);
+      }
+      addToCells(pc.cells, expected, predicted, cnt);
+
+      const modelKey = `${row.provider}:${row.model}`;
+      let mc = modelCellsMap.get(modelKey);
+      if (!mc) {
+        mc = { provider: row.provider as string, model: row.model as string, cells: emptyCells() };
+        modelCellsMap.set(modelKey, mc);
+      }
+      addToCells(mc.cells, expected, predicted, cnt);
+    }
+
+    const confusionOverall = computeMetrics(overallCells);
+    const confusionByPrompt = Array.from(promptCellsMap.entries())
+      .map(([promptId, v]) => ({ promptId, promptName: v.promptName, ...computeMetrics(v.cells) }))
+      .sort((a, b) => (b.f1 ?? -1) - (a.f1 ?? -1));
+    const confusionByModel = Array.from(modelCellsMap.values())
+      .map((v) => ({ provider: v.provider, model: v.model, ...computeMetrics(v.cells) }))
+      .sort((a, b) => (b.f1 ?? -1) - (a.f1 ?? -1));
+
     return NextResponse.json({
       overview: {
         totalRuns: Number(overview?.total_runs || 0),
@@ -211,6 +315,12 @@ export async function GET(request: Request) {
       promptModels,
       models,
       cases,
+      confusion: {
+        positiveClass: 'badcase',
+        overall: confusionOverall,
+        byPrompt: confusionByPrompt,
+        byModel: confusionByModel,
+      },
     });
   } catch (error) {
     console.error('[api/analytics] GET failed:', error);

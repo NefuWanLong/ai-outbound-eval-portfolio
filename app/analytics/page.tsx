@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, RefreshCcw, TerminalSquare, Cpu, ListChecks, AlertTriangle } from 'lucide-react';
+import { BarChart3, RefreshCcw, TerminalSquare, Cpu, ListChecks, AlertTriangle, Grid3x3 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet } from '@/lib/client-cache';
 
@@ -73,12 +73,34 @@ type CaseStat = {
   accuracy: number | null;
 };
 
+type Metrics = {
+  tp: number;
+  fp: number;
+  tn: number;
+  fn: number;
+  total: number;
+  accuracy: number | null;
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+  positiveSupport: number;
+  negativeSupport: number;
+};
+
+type ConfusionData = {
+  positiveClass: string;
+  overall: Metrics;
+  byPrompt: (Metrics & { promptId: string; promptName: string })[];
+  byModel: (Metrics & { provider: string; model: string })[];
+};
+
 type AnalyticsData = {
   overview: Overview;
   prompts: PromptStat[];
   promptModels: PromptModelStat[];
   models: ModelStat[];
   cases: CaseStat[];
+  confusion: ConfusionData;
 };
 
 type Dataset = { id: string; name: string };
@@ -142,6 +164,53 @@ function AccuracyBar({ value }: { value: number | null | undefined }) {
 
 function providerLabel(provider: string) {
   return provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
+}
+
+function formatMetric(value: number | null | undefined) {
+  if (value === null || value === undefined || Number.isNaN(value)) return '-';
+  return `${Math.round(value * 1000) / 10}%`;
+}
+
+// 单个指标小卡片
+function MetricPill({ label, value, hint }: { label: string; value: number | null; hint?: string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</span>
+        {hint ? <span className="text-[10px] text-slate-300">{hint}</span> : null}
+      </div>
+      <div className={`mt-1.5 text-xl font-black tabular-nums ${accuracyTone(value)}`}>{formatMetric(value)}</div>
+    </div>
+  );
+}
+
+// 2×2 混淆矩阵表格（正类 = badcase）
+function ConfusionMatrix({ m }: { m: Metrics }) {
+  const cell = (n: number, tone: 'good' | 'bad' | 'muted') => {
+    const color = tone === 'good' ? 'bg-emerald-50 text-emerald-700' : tone === 'bad' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700';
+    return <div className={`rounded-lg px-3 py-4 text-center text-lg font-black tabular-nums ${color}`}>{n}</div>;
+  };
+  return (
+    <div>
+      <div className="grid grid-cols-[auto_1fr_1fr] gap-2 text-xs">
+        <div />
+        <div className="text-center font-semibold text-slate-500">预测 badcase</div>
+        <div className="text-center font-semibold text-slate-500">预测 goodcase</div>
+        <div className="flex items-center justify-end pr-2 font-semibold text-slate-500">真实 badcase</div>
+        {cell(m.tp, 'good')}
+        {cell(m.fn, 'bad')}
+        <div className="flex items-center justify-end pr-2 font-semibold text-slate-500">真实 goodcase</div>
+        {cell(m.fp, 'bad')}
+        {cell(m.tn, 'good')}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+        <span>TP {m.tp}（真实 bad·预测 bad）</span>
+        <span>FN {m.fn}（漏报）</span>
+        <span>FP {m.fp}（误报）</span>
+        <span>TN {m.tn}（真实 good·预测 good）</span>
+      </div>
+    </div>
+  );
 }
 
 function StatCard({ label, value, sub, icon: Icon }: { label: string; value: string; sub?: string; icon: typeof BarChart3 }) {
@@ -263,6 +332,109 @@ export default function AnalyticsPage() {
               <StatCard label="已完成运行" value={String(ov?.totalRuns ?? 0)} sub={`${ov?.actualCases ?? 0} 次 case 调用`} icon={ListChecks} />
               <StatCard label="Prompt / 模型" value={`${ov?.promptCount ?? 0} / ${ov?.modelCount ?? 0}`} sub={`${ov?.datasetCount ?? 0} 个数据集`} icon={TerminalSquare} />
               <StatCard label="异常（不计权重）" value={String((ov?.parseFailed ?? 0) + (ov?.apiFailed ?? 0))} sub={`解析失败 ${ov?.parseFailed ?? 0} · API 失败 ${ov?.apiFailed ?? 0}`} icon={AlertTriangle} />
+            </section>
+
+            {/* 混淆矩阵与分类指标 */}
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-4">
+                <Grid3x3 className="h-4 w-4 text-blue-600" />
+                <h2 className="text-sm font-bold text-slate-900">混淆矩阵与分类指标</h2>
+                <span className="text-xs text-slate-400">正类 = badcase · 仅统计已完成且成功解析的 case</span>
+              </div>
+              {data.confusion.overall.total === 0 ? (
+                <div className="px-5 py-8 text-center text-sm text-slate-400">暂无可用于计算指标的记录</div>
+              ) : (
+                <div className="space-y-6 px-5 py-5">
+                  {/* 总体 */}
+                  <div className="grid gap-5 lg:grid-cols-[minmax(0,340px)_1fr]">
+                    <div>
+                      <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-400">总体混淆矩阵</div>
+                      <ConfusionMatrix m={data.confusion.overall} />
+                    </div>
+                    <div>
+                      <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-400">总体指标</div>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        <MetricPill label="Accuracy" value={data.confusion.overall.accuracy} hint={`n=${data.confusion.overall.total}`} />
+                        <MetricPill label="Precision" value={data.confusion.overall.precision} hint="TP/(TP+FP)" />
+                        <MetricPill label="Recall" value={data.confusion.overall.recall} hint="TP/(TP+FN)" />
+                        <MetricPill label="F1" value={data.confusion.overall.f1} hint="badcase" />
+                      </div>
+                      <div className="mt-3 text-xs text-slate-400">
+                        样本分布：badcase {data.confusion.overall.positiveSupport} · goodcase {data.confusion.overall.negativeSupport}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 按 Prompt 指标表 */}
+                  {data.confusion.byPrompt.length > 0 ? (
+                    <div>
+                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">按 Prompt 指标</div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">
+                              <th className="py-2 pr-4">Prompt</th>
+                              <th className="py-2 pr-4 text-right">Accuracy</th>
+                              <th className="py-2 pr-4 text-right">Precision</th>
+                              <th className="py-2 pr-4 text-right">Recall</th>
+                              <th className="py-2 pr-4 text-right">F1</th>
+                              <th className="py-2 pr-4 text-right">TP/FP/TN/FN</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {[...data.confusion.byPrompt].sort((a, b) => comparePromptName(a.promptName, b.promptName)).map((p) => (
+                              <tr key={p.promptId} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
+                                <td className="py-2 pr-4 font-semibold text-slate-800">{p.promptName}</td>
+                                <td className={`py-2 pr-4 text-right font-bold tabular-nums ${accuracyTone(p.accuracy)}`}>{formatMetric(p.accuracy)}</td>
+                                <td className="py-2 pr-4 text-right tabular-nums text-slate-600">{formatMetric(p.precision)}</td>
+                                <td className="py-2 pr-4 text-right tabular-nums text-slate-600">{formatMetric(p.recall)}</td>
+                                <td className={`py-2 pr-4 text-right font-bold tabular-nums ${accuracyTone(p.f1)}`}>{formatMetric(p.f1)}</td>
+                                <td className="py-2 pr-4 text-right font-mono text-xs text-slate-400">{p.tp}/{p.fp}/{p.tn}/{p.fn}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* 按模型指标表 */}
+                  {data.confusion.byModel.length > 0 ? (
+                    <div>
+                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">按模型指标</div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">
+                              <th className="py-2 pr-4">模型</th>
+                              <th className="py-2 pr-4 text-right">Accuracy</th>
+                              <th className="py-2 pr-4 text-right">Precision</th>
+                              <th className="py-2 pr-4 text-right">Recall</th>
+                              <th className="py-2 pr-4 text-right">F1</th>
+                              <th className="py-2 pr-4 text-right">TP/FP/TN/FN</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {data.confusion.byModel.map((m) => (
+                              <tr key={`${m.provider}:${m.model}`} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
+                                <td className="py-2 pr-4">
+                                  <span className="font-medium text-slate-800">{m.model}</span>
+                                  <span className="ml-2 text-xs text-slate-400">{providerLabel(m.provider)}</span>
+                                </td>
+                                <td className={`py-2 pr-4 text-right font-bold tabular-nums ${accuracyTone(m.accuracy)}`}>{formatMetric(m.accuracy)}</td>
+                                <td className="py-2 pr-4 text-right tabular-nums text-slate-600">{formatMetric(m.precision)}</td>
+                                <td className="py-2 pr-4 text-right tabular-nums text-slate-600">{formatMetric(m.recall)}</td>
+                                <td className={`py-2 pr-4 text-right font-bold tabular-nums ${accuracyTone(m.f1)}`}>{formatMetric(m.f1)}</td>
+                                <td className="py-2 pr-4 text-right font-mono text-xs text-slate-400">{m.tp}/{m.fp}/{m.tn}/{m.fn}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
             </section>
 
             {/* 按 Prompt */}
