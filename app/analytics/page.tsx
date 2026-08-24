@@ -154,6 +154,21 @@ function formatDate(value: string | null | undefined) {
   return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
+// 逆序排序：按最近运行时间倒序（最新运行的排最上面），无时间的排最后
+function recencyValue(value: string | null | undefined): number {
+  if (!value) return 0;
+  const t = new Date(value).getTime();
+  return Number.isNaN(t) ? 0 : t;
+}
+
+// 按最近运行时间倒序；时间相同时用 Prompt 版本号作为次级排序，保持稳定顺序
+function compareByRecency(aLast: string | null | undefined, bLast: string | null | undefined, aName?: string, bName?: string): number {
+  const diff = recencyValue(bLast) - recencyValue(aLast);
+  if (diff !== 0) return diff;
+  if (aName !== undefined && bName !== undefined) return comparePromptName(aName, bName);
+  return 0;
+}
+
 function accuracyTone(value: number | null | undefined) {
   if (value === null || value === undefined) return 'text-slate-400';
   if (value >= 0.85) return 'text-emerald-600';
@@ -350,7 +365,16 @@ export default function AnalyticsPage() {
       }
       g.rows.push(pm);
     }
-    return Array.from(map.values()).sort((a, b) => comparePromptName(a.promptName, b.promptName));
+    // 组内按最近运行时间倒序
+    const groupList = Array.from(map.values());
+    groupList.forEach((g) => g.rows.sort((a, b) => compareByRecency(a.lastRunAt, b.lastRunAt)));
+    // 组间按该组最近一次运行时间倒序（最新运行的 Prompt 排最上），时间相同再按版本号
+    const groupLast = (g: { rows: PromptModelStat[] }) => g.rows.reduce((max, r) => Math.max(max, recencyValue(r.lastRunAt)), 0);
+    return groupList.sort((a, b) => {
+      const diff = groupLast(b) - groupLast(a);
+      if (diff !== 0) return diff;
+      return comparePromptName(a.promptName, b.promptName);
+    });
   }, [data]);
 
   const filteredCases = useMemo(() => {
@@ -579,7 +603,7 @@ export default function AnalyticsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {[...data.prompts].sort((a, b) => comparePromptName(a.promptName, b.promptName)).map((p) => (
+                      {[...data.prompts].sort((a, b) => compareByRecency(a.lastRunAt, b.lastRunAt, a.promptName, b.promptName)).map((p) => (
                         <tr key={p.promptId} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
                           <td className="px-5 py-3">
                             <div className="font-semibold text-slate-900">{p.promptName}</div>
@@ -678,7 +702,7 @@ export default function AnalyticsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.models.map((m) => (
+                      {[...data.models].sort((a, b) => compareByRecency(a.lastRunAt, b.lastRunAt)).map((m) => (
                         <tr key={`${m.provider}:${m.model}`} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
                           <td className="px-5 py-3">
                             <div className="font-semibold text-slate-900">{m.model}</div>
