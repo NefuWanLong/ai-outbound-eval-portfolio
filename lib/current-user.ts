@@ -91,6 +91,15 @@ export async function getCurrentUser(request: Request): Promise<CurrentUser | nu
     }
 
     const data = await response.json();
+    // 临时诊断：把原始用户信息落到临时文件，用于确认「集团身份」字段。使用后删除。
+    try {
+      const { writeFile } = await import('node:fs/promises');
+      const { tmpdir } = await import('node:os');
+      const { join } = await import('node:path');
+      await writeFile(join(tmpdir(), 'whoami-dump.json'), JSON.stringify(data, null, 2), 'utf8');
+    } catch {
+      // ignore
+    }
     const userId = extractUserId(data);
     if (!userId) return null;
     return { userId, displayName: extractDisplayName(data) };
