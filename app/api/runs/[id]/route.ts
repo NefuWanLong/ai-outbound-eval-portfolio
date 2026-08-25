@@ -1,12 +1,9 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { mapRunItem, toRunRecord } from '@/lib/run-utils';
-import { guardAdmin, guardMember } from '@/lib/current-user';
+import { guardAdmin } from '@/lib/current-user';
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await guardMember(request);
-  if (denied) return denied;
-
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const run = await queryOne<Record<string, unknown>>(
     `select

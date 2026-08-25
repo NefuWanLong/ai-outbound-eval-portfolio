@@ -91,15 +91,6 @@ export async function getCurrentUser(request: Request): Promise<CurrentUser | nu
     }
 
     const data = await response.json();
-    // 临时诊断：把原始用户信息落到临时文件，用于确认「集团身份」字段。使用后删除。
-    try {
-      const { writeFile } = await import('node:fs/promises');
-      const { tmpdir } = await import('node:os');
-      const { join } = await import('node:path');
-      await writeFile(join(tmpdir(), 'whoami-dump.json'), JSON.stringify(data, null, 2), 'utf8');
-    } catch {
-      // ignore
-    }
     const userId = extractUserId(data);
     if (!userId) return null;
     return { userId, displayName: extractDisplayName(data) };
@@ -129,33 +120,17 @@ async function countMembers(): Promise<number> {
 }
 
 /**
- * 开放访问模式下的兜底成员。
- *
- * ⚠️ 当前项目已关闭登录/权限验证：所有人都可以浏览和编辑（应用户明确要求）。
- * 当无法从 cookie 解析出真实身份、或该用户尚未登记为成员时，一律回退为该
- * 匿名管理员，从而让前端渲染出全部编辑入口、后端各守卫全部放行。
- * 若后续要恢复「按身份鉴权」，删除此兜底并还原下方 getCurrentMember 的
- * `return null` 分支即可。
- */
-const OPEN_ACCESS_MEMBER: Member = {
-  userId: 'anonymous',
-  displayName: '访客',
-  role: 'admin',
-  addedBy: null,
-};
-
-/**
  * 获取当前登录用户对应的成员记录（含角色）。
  *
- * ⚠️ 开放访问模式：验证已关闭，所有人都可浏览和编辑。
  * 逻辑：
- * 1. 尽力解析真实身份并返回其成员记录（便于正确记录 added_by / 展示名）。
- * 2. 解析不到身份、或该用户未登记 → 回退为匿名管理员（OPEN_ACCESS_MEMBER），
- *    保证所有人都有 admin 权限，可浏览可编辑。
+ * 1. 解析 userid；失败返回 null（未登录）。
+ * 2. 若成员表为空 → bootstrap：把该用户写为首个 admin。
+ * 3. 若已登记 → 返回其记录（并顺带更新展示名）。
+ * 4. 未登记但已登录 → 默认按 visitor 处理（不自动落库）。
  */
 export async function getCurrentMember(request: Request): Promise<Member | null> {
   const user = await getCurrentUser(request);
-  if (!user) return OPEN_ACCESS_MEMBER;
+  if (!user) return null;
 
   const existing = await queryOne<Record<string, unknown>>(
     'select * from jotl97ayswo1_members where user_id = $1',
@@ -187,8 +162,13 @@ export async function getCurrentMember(request: Request): Promise<Member | null>
     return mapMemberRow(created);
   }
 
-  // 开放访问模式：未登记的登录用户也放行为匿名管理员（原为 return null）。
-  return { ...OPEN_ACCESS_MEMBER, userId: user.userId, displayName: user.displayName };
+  // 未登记但已登录 → 视为访客（只读），不落库
+  return {
+    userId: user.userId,
+    displayName: user.displayName,
+    role: 'visitor',
+    addedBy: null,
+  };
 }
 
 export class ForbiddenError extends Error {
@@ -250,21 +230,6 @@ export function authErrorStatus(error: unknown): number | null {
 }
 
 /**
- * 读操作守卫：要求当前用户为已登记成员（admin 或 visitor 皆可）。
- * - 未登录 → 抛 UnauthorizedError(401)
- * - 已登录但非成员 → 抛 ForbiddenError(403)
- * 返回该成员记录。
- */
-export async function requireMember(request: Request): Promise<Member> {
-  const member = await getCurrentMember(request);
-  if (member) return member;
-  // 区分未登录与「已登录但无身份」：后者需管理员开通权限。
-  const user = await getCurrentUser(request);
-  if (!user) throw new UnauthorizedError();
-  throw new ForbiddenError('无访问权限，请联系管理员开通');
-}
-
-/**
  * 写操作路由守卫（便捷版）。
  * - 有权限：返回 null，调用方继续执行业务逻辑。
  * - 无权限 / 未登录：返回一个 NextResponse（401 / 403），调用方直接 return 即可。
@@ -283,26 +248,6 @@ export async function guardAdmin(request: Request): Promise<Response | null> {
       return NextResponse.json({ error: (error as Error).message }, { status });
     }
     console.error('[guardAdmin] 授权检查异常:', error);
-    return NextResponse.json({ error: '授权检查失败' }, { status: 500 });
-  }
-}
-
-/**
- * 读操作路由守卫（便捷版）：要求当前用户为已登记成员。
- * 「没有身份的人无法访问网站」的服务端强校验，用于保护数据读取接口。
- * - 有身份：返回 null，调用方继续执行。
- * - 未登录 / 非成员：返回 NextResponse（401 / 403），调用方直接 return。
- */
-export async function guardMember(request: Request): Promise<Response | null> {
-  try {
-    await requireMember(request);
-    return null;
-  } catch (error) {
-    const status = authErrorStatus(error);
-    if (status) {
-      return NextResponse.json({ error: (error as Error).message }, { status });
-    }
-    console.error('[guardMember] 授权检查异常:', error);
     return NextResponse.json({ error: '授权检查失败' }, { status: 500 });
   }
 }

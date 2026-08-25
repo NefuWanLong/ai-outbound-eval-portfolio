@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
 import { normalizeTags } from '@/lib/case-utils';
-import { guardAdmin, guardMember } from '@/lib/current-user';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapPrompt(row: Record<string, unknown>) {
   return {
@@ -17,10 +17,7 @@ function mapPrompt(row: Record<string, unknown>) {
   };
 }
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await guardMember(request);
-  if (denied) return denied;
-
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const prompt = await queryOne<Record<string, unknown>>('select p.*, g.name as group_name from jotl97ayswo1_prompts p left join jotl97ayswo1_prompt_groups g on g.id = p.group_id where p.id = $1', [id]);
   if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });

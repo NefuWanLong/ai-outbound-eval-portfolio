@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { createOrReusePromptVersion } from '@/lib/run-utils';
-import { guardAdmin, guardMember } from '@/lib/current-user';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapVersion(row: Record<string, unknown>) {
   return {
@@ -16,10 +16,7 @@ function mapVersion(row: Record<string, unknown>) {
   };
 }
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await guardMember(request);
-  if (denied) return denied;
-
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const rows = await queryRows<Record<string, unknown>>(
     'select * from jotl97ayswo1_prompt_versions where prompt_id = $1 order by created_at desc',

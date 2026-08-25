@@ -175,10 +175,11 @@ export default function AnalyticsPage() {
   }, [load]);
 
   const allBatches = data?.batches ?? [];
-  // 有效的批次视图：batchView 为 null（默认）或指向已不存在的批次时，展示全部批次
+  // 有效的批次视图：batchView 为 null 或指向已不存在的批次时，回退到最新批次
   const effectiveView = useMemo(() => {
-    if (batchView && batchView !== ALL_BATCHES && allBatches.some((b) => b.batchKey === batchView)) return batchView;
-    return ALL_BATCHES; // 默认展示全部运行结果（后端已按最近时间倒序，最新的在最上面）
+    if (batchView === ALL_BATCHES) return ALL_BATCHES;
+    if (batchView && allBatches.some((b) => b.batchKey === batchView)) return batchView;
+    return allBatches[0]?.batchKey ?? ALL_BATCHES; // 默认展示最新批次（后端已按最近时间倒序）
   }, [batchView, allBatches]);
 
   // 实际渲染的批次：默认只展示最新一个，可切换到某批次或「全部」
@@ -226,7 +227,7 @@ export default function AnalyticsPage() {
             <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
               <BarChart3 className="h-5 w-5 text-blue-600" /> 结果汇总
             </h1>
-            <p className="mt-1 text-sm text-slate-500">默认展示全部运行结果（最新的在最上面），可通过「运行批次」切换只看某个批次。</p>
+            <p className="mt-1 text-sm text-slate-500">默认展示最新一次运行的结果，可通过「运行批次」切换查看其它批次或全部。</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -308,8 +309,8 @@ export default function AnalyticsPage() {
 
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
-            {visibleBatches.map((b, idx) => (
-              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} expandFirst={idx === 0} />
+            {visibleBatches.map((b) => (
+              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} />
             ))}
           </div>
         ) : null}
@@ -359,7 +360,7 @@ function ConfusionMatrixView({ cm }: { cm: ConfusionMatrix }) {
         </thead>
         <tbody>
           <tr>
-            <th rowSpan={2} className="px-2 py-1.5 text-center align-middle font-semibold text-slate-500 [writing-mode:vertical-rl]">期望</th>
+            <th rowSpan={2} className="px-2 py-1.5 text-center align-middle font-semibold text-slate-500 [writing-mode:vertical-rl] rotate-180">期望</th>
             <th className="px-3 py-2.5 text-right font-semibold text-slate-500">goodcase</th>
             {cell(cm.tp, 'good')}
             {cell(cm.fn, 'bad')}
@@ -384,8 +385,16 @@ function ConfusionMatrixView({ cm }: { cm: ConfusionMatrix }) {
 }
 
 // 单个批次卡片：批次头 + 批次内按 Prompt / 模型逐条列出
-function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: Batch; deleting: boolean; onDelete: () => void; expandFirst?: boolean }) {
+function BatchCard({ batch, deleting, onDelete }: { batch: Batch; deleting: boolean; onDelete: () => void }) {
   const isMatrix = batch.runCount > 1;
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggle = (runId: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(runId)) next.delete(runId);
+      else next.add(runId);
+      return next;
+    });
   // 批次内 run：先按 Prompt 名排序，再按模型名
   const rows = useMemo(() => {
     return [...batch.runs].sort((a, b) => {
@@ -394,17 +403,6 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
       return `${a.provider}:${a.model}`.localeCompare(`${b.provider}:${b.model}`);
     });
   }, [batch.runs]);
-  // 第一个批次默认展开首行的混淆矩阵
-  const [expanded, setExpanded] = useState<Set<string>>(() =>
-    expandFirst && rows[0] ? new Set([rows[0].runId]) : new Set()
-  );
-  const toggle = (runId: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(runId)) next.delete(runId);
-      else next.add(runId);
-      return next;
-    });
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
 import { normalizeTags } from '@/lib/case-utils';
-import { guardAdmin, guardMember } from '@/lib/current-user';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapDataset(row: Record<string, unknown>) {
   return {
@@ -14,10 +14,7 @@ function mapDataset(row: Record<string, unknown>) {
   };
 }
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await guardMember(request);
-  if (denied) return denied;
-
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const dataset = await queryOne<Record<string, unknown>>('select * from jotl97ayswo1_datasets where id = $1', [id]);
   if (!dataset) return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });

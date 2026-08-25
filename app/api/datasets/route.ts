@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { normalizeTags } from '@/lib/case-utils';
-import { guardAdmin, guardMember } from '@/lib/current-user';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapDataset(row: Record<string, unknown>) {
   return {
@@ -19,10 +19,7 @@ function mapDataset(row: Record<string, unknown>) {
   };
 }
 
-export async function GET(request: Request) {
-  const denied = await guardMember(request);
-  if (denied) return denied;
-
+export async function GET() {
   try {
     const rows = await queryRows<Record<string, unknown>>(
       `select d.*,

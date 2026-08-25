@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
-import { guardMember } from '@/lib/current-user';
 
 function accuracy(matched: number, mismatched: number): number | null {
   const denom = matched + mismatched;
@@ -13,9 +12,6 @@ function accuracy(matched: number, mismatched: number): number | null {
 // 再在批次内按 Prompt / 模型逐条列出每个 run 的表现。
 // 不做跨批次的总数聚合（概览卡片、全局混淆矩阵等）。
 export async function GET(request: Request) {
-  const denied = await guardMember(request);
-  if (denied) return denied;
-
   const { searchParams } = new URL(request.url);
   const datasetId = searchParams.get('datasetId');
   const promptId = searchParams.get('promptId');

@@ -17,7 +17,7 @@
  * - true: 启用权限检查
  * - false: 禁用权限检查（所有权限检查将返回 true）
  */
-export const PERMISSION_ENABLED = false;
+export const PERMISSION_ENABLED = true;
 
 /**
  * 权限系统角色 ID
@@ -25,7 +25,7 @@ export const PERMISSION_ENABLED = false;
  * - null: 未创建角色
  * - number: 权限系统中的角色 ID
  */
-export const PERMISSION_ROLE_ID: number | null = null;
+export const PERMISSION_ROLE_ID: number | null = 3496;
 
 // ============================================================================
 // 权限接口配置（由 Rush Agent 在安装时写入固定值）
