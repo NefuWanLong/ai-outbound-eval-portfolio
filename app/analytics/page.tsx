@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, RefreshCcw, Layers } from 'lucide-react';
+import { BarChart3, RefreshCcw, Layers, ExternalLink } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet } from '@/lib/client-cache';
 
@@ -341,6 +341,7 @@ function BatchCard({ batch }: { batch: Batch }) {
               <th className="px-5 py-3 text-right">未命中</th>
               <th className="px-5 py-3 text-right">异常</th>
               <th className="px-5 py-3 text-right">评测次数</th>
+              <th className="px-5 py-3 text-right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -359,6 +360,14 @@ function BatchCard({ batch }: { batch: Batch }) {
                 <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">{r.mismatched}</td>
                 <td className="px-5 py-3 text-right text-slate-400 tabular-nums">{r.parseFailed + r.apiFailed}</td>
                 <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
+                <td className="px-5 py-3 text-right">
+                  <a
+                    href={`/runs/${r.runId}`}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
+                  >
+                    查看详情<ExternalLink className="h-3 w-3" />
+                  </a>
+                </td>
               </tr>
             ))}
           </tbody>
