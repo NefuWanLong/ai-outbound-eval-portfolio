@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import RumProvider from './components/RumProvider';
 import { ClientScripts } from './components/ClientScripts';
 import { RushBridgeScript } from './_rush-bridge-script';
+import { AccessGate } from '@/components/AccessGate';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -22,7 +23,7 @@ export default function RootLayout({
       <body>
         <ClientScripts />
         <RumProvider />
-        {children}
+        <AccessGate>{children}</AccessGate>
       </body>
     </html>
   );

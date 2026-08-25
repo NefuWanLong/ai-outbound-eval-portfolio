@@ -1,14 +1,25 @@
 import { NextResponse } from 'next/server';
-import { getCurrentMember } from '@/lib/current-user';
+import { getCurrentMember, getCurrentUser } from '@/lib/current-user';
 
 // 返回当前登录用户的身份 + 角色，供前端渲染权限
+//
+// 三种状态：
+// - authenticated=false, member=null      → 未登录 / 无法解析身份（应由网关拦截，正常不会命中）
+// - authenticated=true,  member=null      → 已登录公司账号，但不是本平台成员 → 无访问权限
+// - authenticated=true,  member={...}      → 已登录且为平台成员（admin / visitor）
 export async function GET(request: Request) {
   try {
     const member = await getCurrentMember(request);
     if (!member) {
-      // 未登录 / 无法解析身份
+      // 区分「未登录」与「已登录但非成员」：前者应被网关拦截，后者需管理员开通权限。
+      const user = await getCurrentUser(request);
       return NextResponse.json(
-        { authenticated: false, member: null },
+        {
+          authenticated: Boolean(user),
+          member: null,
+          userId: user?.userId ?? null,
+          displayName: user?.displayName ?? null,
+        },
         { status: 200 }
       );
     }

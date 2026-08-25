@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { guardAdmin } from '@/lib/current-user';
+import { guardAdmin, guardMember } from '@/lib/current-user';
 
 function mapGroup(row: Record<string, unknown>) {
   return {
@@ -13,7 +13,10 @@ function mapGroup(row: Record<string, unknown>) {
   };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = await guardMember(request);
+  if (denied) return denied;
+
   const rows = await queryRows<Record<string, unknown>>(
     `select g.*, count(p.id)::int as prompt_count
      from jotl97ayswo1_prompt_groups g

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { normalizeTags } from '@/lib/case-utils';
-import { guardAdmin } from '@/lib/current-user';
+import { guardAdmin, guardMember } from '@/lib/current-user';
 
 function mapPrompt(row: Record<string, unknown>) {
   return {
@@ -20,7 +20,10 @@ function mapPrompt(row: Record<string, unknown>) {
   };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = await guardMember(request);
+  if (denied) return denied;
+
   const rows = await queryRows<Record<string, unknown>>(
     `select p.*, g.name as group_name, count(v.id)::int as version_count,
       (array_agg(v.version_name order by v.created_at desc) filter (where v.id is not null))[1] as latest_version_name,
