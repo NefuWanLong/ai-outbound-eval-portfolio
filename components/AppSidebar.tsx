@@ -30,7 +30,7 @@ export function AppSidebar() {
   const items = isAdmin ? [...navItems, ...adminNavItems] : navItems;
 
   return (
-    <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block">
+    <aside className="hidden min-h-screen w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:flex">
       <div className="mb-8 flex items-center gap-3 px-2">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-sm font-black text-white">PE</div>
         <div>
@@ -59,13 +59,20 @@ export function AppSidebar() {
         })}
       </nav>
       {member ? (
-        <div className="mt-8 border-t border-slate-800 px-2 pt-4">
-          <div className="text-xs text-slate-500">当前登录</div>
-          <div className="mt-1 truncate text-sm font-semibold text-slate-200">
-            {member.displayName || member.userId}
-          </div>
-          <div className="mt-1 inline-flex items-center rounded-full bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300">
-            {member.role === 'admin' ? '管理员' : '访客'}
+        <div className="mt-auto border-t border-slate-800 px-2 pt-4">
+          <div className="flex items-center gap-2">
+            <span
+              className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-semibold ${
+                member.role === 'admin'
+                  ? 'bg-amber-500/15 text-amber-400 ring-1 ring-inset ring-amber-500/30'
+                  : 'bg-sky-500/15 text-sky-400 ring-1 ring-inset ring-sky-500/30'
+              }`}
+            >
+              {member.role === 'admin' ? '管理员' : '访客'}
+            </span>
+            <span className="truncate text-sm font-semibold text-slate-200">
+              {member.displayName || member.userId}
+            </span>
           </div>
         </div>
       ) : null}
