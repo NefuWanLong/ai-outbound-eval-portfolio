@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { computeCaseState, extractCaseIdFromJson } from '@/lib/case-utils';
-import { guardAdmin } from '@/lib/current-user';
+import { guardAdmin, guardMember } from '@/lib/current-user';
 
 function mapCase(row: Record<string, unknown>, includeJson = false) {
   return {
@@ -24,6 +24,9 @@ function mapCase(row: Record<string, unknown>, includeJson = false) {
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardMember(request);
+  if (denied) return denied;
+
   const { id } = await params;
   const { searchParams } = new URL(request.url);
   const status = searchParams.get('status');

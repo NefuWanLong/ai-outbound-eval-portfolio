@@ -126,7 +126,8 @@ async function countMembers(): Promise<number> {
  * 1. 解析 userid；失败返回 null（未登录）。
  * 2. 若成员表为空 → bootstrap：把该用户写为首个 admin。
  * 3. 若已登记 → 返回其记录（并顺带更新展示名）。
- * 4. 未登记但已登录 → 默认按 visitor 处理（不自动落库）。
+ * 4. 未登记但已登录 → 返回 null（无访问权限）。
+ *    即「没有身份的人无法访问网站」：必须由管理员在成员管理中显式添加后才能访问。
  */
 export async function getCurrentMember(request: Request): Promise<Member | null> {
   const user = await getCurrentUser(request);
@@ -162,13 +163,9 @@ export async function getCurrentMember(request: Request): Promise<Member | null>
     return mapMemberRow(created);
   }
 
-  // 未登记但已登录 → 视为访客（只读），不落库
-  return {
-    userId: user.userId,
-    displayName: user.displayName,
-    role: 'visitor',
-    addedBy: null,
-  };
+  // 未登记但已登录 → 无访问权限（不落库）。
+  // 「没有身份的人无法访问网站」：需管理员在成员管理中显式添加后才能访问。
+  return null;
 }
 
 export class ForbiddenError extends Error {
@@ -230,6 +227,21 @@ export function authErrorStatus(error: unknown): number | null {
 }
 
 /**
+ * 读操作守卫：要求当前用户为已登记成员（admin 或 visitor 皆可）。
+ * - 未登录 → 抛 UnauthorizedError(401)
+ * - 已登录但非成员 → 抛 ForbiddenError(403)
+ * 返回该成员记录。
+ */
+export async function requireMember(request: Request): Promise<Member> {
+  const member = await getCurrentMember(request);
+  if (member) return member;
+  // 区分未登录与「已登录但无身份」：后者需管理员开通权限。
+  const user = await getCurrentUser(request);
+  if (!user) throw new UnauthorizedError();
+  throw new ForbiddenError('无访问权限，请联系管理员开通');
+}
+
+/**
  * 写操作路由守卫（便捷版）。
  * - 有权限：返回 null，调用方继续执行业务逻辑。
  * - 无权限 / 未登录：返回一个 NextResponse（401 / 403），调用方直接 return 即可。
@@ -248,6 +260,26 @@ export async function guardAdmin(request: Request): Promise<Response | null> {
       return NextResponse.json({ error: (error as Error).message }, { status });
     }
     console.error('[guardAdmin] 授权检查异常:', error);
+    return NextResponse.json({ error: '授权检查失败' }, { status: 500 });
+  }
+}
+
+/**
+ * 读操作路由守卫（便捷版）：要求当前用户为已登记成员。
+ * 「没有身份的人无法访问网站」的服务端强校验，用于保护数据读取接口。
+ * - 有身份：返回 null，调用方继续执行。
+ * - 未登录 / 非成员：返回 NextResponse（401 / 403），调用方直接 return。
+ */
+export async function guardMember(request: Request): Promise<Response | null> {
+  try {
+    await requireMember(request);
+    return null;
+  } catch (error) {
+    const status = authErrorStatus(error);
+    if (status) {
+      return NextResponse.json({ error: (error as Error).message }, { status });
+    }
+    console.error('[guardMember] 授权检查异常:', error);
     return NextResponse.json({ error: '授权检查失败' }, { status: 500 });
   }
 }
