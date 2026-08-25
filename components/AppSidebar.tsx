@@ -2,14 +2,13 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, BarChart3, Database, PieChart, TerminalSquare, Users } from 'lucide-react';
+import { Activity, Database, PieChart, TerminalSquare, Users } from 'lucide-react';
 import { useCurrentUser } from '@/lib/use-current-user';
 
 const navItems = [
   { href: '/workbench', label: '评测工作台', icon: Activity },
   { href: '/prompts', label: 'Prompt 管理', icon: TerminalSquare },
   { href: '/datasets', label: 'Dataset 管理', icon: Database },
-  { href: '/runs', label: '运行结果', icon: BarChart3 },
   { href: '/analytics', label: '结果汇总', icon: PieChart },
 ];
 
@@ -20,6 +19,8 @@ const adminNavItems = [
 
 function isActive(pathname: string, href: string) {
   if (href === '/workbench') return pathname === '/' || pathname === '/workbench';
+  // 结果汇总已合并运行结果：/runs 及运行详情 /runs/[id] 也高亮到「结果汇总」
+  if (href === '/analytics') return pathname === '/analytics' || pathname === '/runs' || pathname.startsWith('/runs/');
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

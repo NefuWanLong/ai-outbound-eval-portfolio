@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight } from 'lucide-react';
+import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet } from '@/lib/client-cache';
+import ConfirmDialog from '@/components/ConfirmDialog';
+
+// 「运行批次」下拉的「全部批次」选项值
+const ALL_BATCHES = '__all__';
 
 type RunRow = {
   runId: string;
@@ -40,17 +44,6 @@ type Batch = {
 type AnalyticsData = { batches: Batch[] };
 
 type Dataset = { id: string; name: string };
-
-type RunOption = {
-  id: string;
-  batchKey: string;
-  promptName?: string;
-  provider: string;
-  model: string;
-  batchPromptCount?: number;
-  batchModelCount?: number;
-  startedAt: string;
-};
 
 function formatAccuracy(value: number | null | undefined) {
   if (value === null || value === undefined || Number.isNaN(value)) return '-';
@@ -115,51 +108,27 @@ function providerLabel(provider: string) {
 export default function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [runOptions, setRunOptions] = useState<RunOption[]>([]);
   const [datasetId, setDatasetId] = useState<string>('');
   const [promptId, setPromptId] = useState<string>('');
   const [model, setModel] = useState<string>(''); // provider:model
-  const [batchKey, setBatchKey] = useState<string>(''); // 某一次运行/批次
+  // 当前查看的批次：null=默认（最新批次），ALL_BATCHES=全部，其余为具体 batchKey
+  const [batchView, setBatchView] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pendingBatch, setPendingBatch] = useState<Batch | null>(null);
+  const [deletingKey, setDeletingKey] = useState('');
+
+  // 初始若带 ?datasetId= 则限定 Dataset 范围（沿用运行结果页的跳转能力）
+  useEffect(() => {
+    const scoped = new URLSearchParams(window.location.search).get('datasetId');
+    if (scoped) setDatasetId(scoped);
+  }, []);
 
   useEffect(() => {
     cachedGet<{ datasets?: Record<string, unknown>[] }>('/api/datasets')
       .then((r) => setDatasets((r.data?.datasets || []).map((x: Record<string, unknown>) => ({ id: String(x.id), name: String(x.name) }))))
       .catch(() => {});
   }, []);
-
-  // 加载运行列表，用于「某一次运行」下拉；随 Dataset 变化重新拉取
-  useEffect(() => {
-    const url = datasetId ? `/api/runs?datasetId=${encodeURIComponent(datasetId)}` : '/api/runs';
-    fetch(url)
-      .then((r) => r.json())
-      .then((json) => {
-        const runs = (json.runs || []) as Record<string, unknown>[];
-        setRunOptions(runs.map((x) => ({
-          id: String(x.id),
-          batchKey: String(x.batchKey || x.matrixBatchId || x.id),
-          promptName: x.promptName as string | undefined,
-          provider: String(x.provider),
-          model: String(x.model),
-          batchPromptCount: x.batchPromptCount as number | undefined,
-          batchModelCount: x.batchModelCount as number | undefined,
-          startedAt: String(x.startedAt || x.batchStartedAt || ''),
-        })));
-      })
-      .catch(() => setRunOptions([]));
-  }, [datasetId]);
-
-  // 「某一次运行」下拉：按 batchKey 聚合去重
-  const batchOptions = useMemo(() => {
-    const map = new Map<string, RunOption & { runCount: number }>();
-    for (const r of runOptions) {
-      const existing = map.get(r.batchKey);
-      if (existing) existing.runCount += 1;
-      else map.set(r.batchKey, { ...r, runCount: 1 });
-    }
-    return Array.from(map.values());
-  }, [runOptions]);
 
   // Prompt / 模型下拉选项：从当前批次数据里提取
   const promptSelectOptions = useMemo(() => {
@@ -187,7 +156,6 @@ export default function AnalyticsPage() {
         if (datasetId) qs.set('datasetId', datasetId);
         if (promptId) qs.set('promptId', promptId);
         if (model) qs.set('model', model);
-        if (batchKey) qs.set('batchKey', batchKey);
         const url = qs.toString() ? `/api/analytics?${qs.toString()}` : '/api/analytics';
         const res = await fetch(url);
         const json = await res.json();
@@ -199,19 +167,55 @@ export default function AnalyticsPage() {
         setLoading(false);
       }
     },
-    [datasetId, promptId, model, batchKey]
+    [datasetId, promptId, model]
   );
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const hasFilter = Boolean(datasetId || promptId || model || batchKey);
+  const allBatches = data?.batches ?? [];
+  // 有效的批次视图：batchView 为 null 或指向已不存在的批次时，回退到最新批次
+  const effectiveView = useMemo(() => {
+    if (batchView === ALL_BATCHES) return ALL_BATCHES;
+    if (batchView && allBatches.some((b) => b.batchKey === batchView)) return batchView;
+    return allBatches[0]?.batchKey ?? ALL_BATCHES; // 默认展示最新批次（后端已按最近时间倒序）
+  }, [batchView, allBatches]);
+
+  // 实际渲染的批次：默认只展示最新一个，可切换到某批次或「全部」
+  const visibleBatches = useMemo(() => {
+    if (effectiveView === ALL_BATCHES) return allBatches;
+    return allBatches.filter((b) => b.batchKey === effectiveView);
+  }, [allBatches, effectiveView]);
+
+  const hasFilter = Boolean(datasetId || promptId || model || (batchView && batchView !== ALL_BATCHES));
   function clearFilters() {
     setDatasetId('');
     setPromptId('');
     setModel('');
-    setBatchKey('');
+    setBatchView(null);
+  }
+
+  async function confirmDelete() {
+    const batch = pendingBatch;
+    if (!batch) return;
+    setDeletingKey(batch.batchKey);
+    setError(null);
+    try {
+      const single = batch.runs.length === 1;
+      const endpoint = single ? `/api/runs/${batch.runs[0].runId}` : `/api/run-batches/${batch.batchKey}`;
+      const res = await fetch(endpoint, { method: 'DELETE' });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || '删除失败');
+      // 若删的正是当前查看的批次，回退到默认（最新批次）
+      if (batchView === batch.batchKey) setBatchView(null);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '删除失败');
+    } finally {
+      setDeletingKey('');
+      setPendingBatch(null);
+    }
   }
 
   return (
@@ -223,7 +227,7 @@ export default function AnalyticsPage() {
             <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
               <BarChart3 className="h-5 w-5 text-blue-600" /> 结果汇总
             </h1>
-            <p className="mt-1 text-sm text-slate-500">按运行批次组织，每个批次内按 Prompt / 模型逐条对比准确率。</p>
+            <p className="mt-1 text-sm text-slate-500">默认展示最新一次运行的结果，可通过「运行批次」切换查看其它批次或全部。</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -257,17 +261,21 @@ export default function AnalyticsPage() {
               ))}
             </select>
             <select
-              value={batchKey}
-              onChange={(e) => setBatchKey(e.target.value)}
-              className="max-w-[280px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
+              value={effectiveView}
+              onChange={(e) => setBatchView(e.target.value)}
+              className="max-w-[320px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
             >
-              <option value="">全部运行批次</option>
-              {batchOptions.map((b) => {
+              <option value={ALL_BATCHES}>全部运行批次</option>
+              {allBatches.map((b, idx) => {
                 const isMatrix = b.runCount > 1;
-                const label = isMatrix
-                  ? `${formatDate(b.startedAt)} · 矩阵批次（${b.batchPromptCount ?? '?'}P×${b.batchModelCount ?? '?'}M）`
-                  : `${formatDate(b.startedAt)} · ${b.promptName || '-'} / ${b.model}`;
-                return <option key={b.batchKey} value={b.batchKey}>{label}</option>;
+                const summary = isMatrix
+                  ? `矩阵 ${b.promptCount}P×${b.modelCount}M`
+                  : `${b.runs[0]?.promptName || '-'} / ${b.runs[0]?.model || '-'}`;
+                return (
+                  <option key={b.batchKey} value={b.batchKey}>
+                    {idx === 0 ? '最新 · ' : ''}{formatDate(b.startedAt)} · {summary}
+                  </option>
+                );
               })}
             </select>
             {hasFilter && (
@@ -295,18 +303,30 @@ export default function AnalyticsPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">加载中…</div>
         ) : null}
 
-        {data && data.batches.length === 0 && !loading ? (
+        {data && allBatches.length === 0 && !loading ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">暂无已完成的运行批次</div>
         ) : null}
 
-        {data && data.batches.length > 0 ? (
+        {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
-            {data.batches.map((b) => (
-              <BatchCard key={b.batchKey} batch={b} />
+            {visibleBatches.map((b) => (
+              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} />
             ))}
           </div>
         ) : null}
       </main>
+
+      <ConfirmDialog
+        open={!!pendingBatch}
+        title="删除运行记录"
+        message={pendingBatch && pendingBatch.runs.length > 1
+          ? <>确认删除该批次的 <span className="font-semibold text-slate-900">{pendingBatch.runs.length}</span> 条运行记录？</>
+          : <>确认删除这条运行记录？</>}
+        detail="此操作不可恢复。"
+        loading={!!deletingKey}
+        onConfirm={confirmDelete}
+        onCancel={() => { if (!deletingKey) setPendingBatch(null); }}
+      />
     </div>
   );
 }
@@ -365,7 +385,7 @@ function ConfusionMatrixView({ cm }: { cm: ConfusionMatrix }) {
 }
 
 // 单个批次卡片：批次头 + 批次内按 Prompt / 模型逐条列出
-function BatchCard({ batch }: { batch: Batch }) {
+function BatchCard({ batch, deleting, onDelete }: { batch: Batch; deleting: boolean; onDelete: () => void }) {
   const isMatrix = batch.runCount > 1;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const toggle = (runId: string) =>
@@ -393,6 +413,14 @@ function BatchCard({ batch }: { batch: Batch }) {
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
         {batch.datasetName ? <span className="text-xs text-slate-400">{batch.datasetName}</span> : null}
+        <button
+          onClick={onDelete}
+          disabled={deleting}
+          title="删除记录"
+          className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+        >
+          <Trash2 className="h-3.5 w-3.5" />{deleting ? '删除中' : '删除'}
+        </button>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
