@@ -359,7 +359,7 @@ function ConfusionMatrixView({ cm }: { cm: ConfusionMatrix }) {
         </thead>
         <tbody>
           <tr>
-            <th rowSpan={2} className="px-2 py-1.5 text-center align-middle font-semibold text-slate-500 [writing-mode:vertical-rl] rotate-180">期望</th>
+            <th rowSpan={2} className="px-2 py-1.5 text-center align-middle font-semibold text-slate-500 [writing-mode:vertical-rl]">期望</th>
             <th className="px-3 py-2.5 text-right font-semibold text-slate-500">goodcase</th>
             {cell(cm.tp, 'good')}
             {cell(cm.fn, 'bad')}
@@ -384,16 +384,8 @@ function ConfusionMatrixView({ cm }: { cm: ConfusionMatrix }) {
 }
 
 // 单个批次卡片：批次头 + 批次内按 Prompt / 模型逐条列出
-function BatchCard({ batch, deleting, onDelete }: { batch: Batch; deleting: boolean; onDelete: () => void }) {
+function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: Batch; deleting: boolean; onDelete: () => void; expandFirst?: boolean }) {
   const isMatrix = batch.runCount > 1;
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const toggle = (runId: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(runId)) next.delete(runId);
-      else next.add(runId);
-      return next;
-    });
   // 批次内 run：先按 Prompt 名排序，再按模型名
   const rows = useMemo(() => {
     return [...batch.runs].sort((a, b) => {
@@ -402,6 +394,17 @@ function BatchCard({ batch, deleting, onDelete }: { batch: Batch; deleting: bool
       return `${a.provider}:${a.model}`.localeCompare(`${b.provider}:${b.model}`);
     });
   }, [batch.runs]);
+  // 第一个批次默认展开首行的混淆矩阵
+  const [expanded, setExpanded] = useState<Set<string>>(() =>
+    expandFirst && rows[0] ? new Set([rows[0].runId]) : new Set()
+  );
+  const toggle = (runId: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(runId)) next.delete(runId);
+      else next.add(runId);
+      return next;
+    });
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
