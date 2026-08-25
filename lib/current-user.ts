@@ -129,18 +129,33 @@ async function countMembers(): Promise<number> {
 }
 
 /**
+ * 开放访问模式下的兜底成员。
+ *
+ * ⚠️ 当前项目已关闭登录/权限验证：所有人都可以浏览和编辑（应用户明确要求）。
+ * 当无法从 cookie 解析出真实身份、或该用户尚未登记为成员时，一律回退为该
+ * 匿名管理员，从而让前端渲染出全部编辑入口、后端各守卫全部放行。
+ * 若后续要恢复「按身份鉴权」，删除此兜底并还原下方 getCurrentMember 的
+ * `return null` 分支即可。
+ */
+const OPEN_ACCESS_MEMBER: Member = {
+  userId: 'anonymous',
+  displayName: '访客',
+  role: 'admin',
+  addedBy: null,
+};
+
+/**
  * 获取当前登录用户对应的成员记录（含角色）。
  *
+ * ⚠️ 开放访问模式：验证已关闭，所有人都可浏览和编辑。
  * 逻辑：
- * 1. 解析 userid；失败返回 null（未登录）。
- * 2. 若成员表为空 → bootstrap：把该用户写为首个 admin。
- * 3. 若已登记 → 返回其记录（并顺带更新展示名）。
- * 4. 未登记但已登录 → 返回 null（无访问权限）。
- *    即「没有身份的人无法访问网站」：必须由管理员在成员管理中显式添加后才能访问。
+ * 1. 尽力解析真实身份并返回其成员记录（便于正确记录 added_by / 展示名）。
+ * 2. 解析不到身份、或该用户未登记 → 回退为匿名管理员（OPEN_ACCESS_MEMBER），
+ *    保证所有人都有 admin 权限，可浏览可编辑。
  */
 export async function getCurrentMember(request: Request): Promise<Member | null> {
   const user = await getCurrentUser(request);
-  if (!user) return null;
+  if (!user) return OPEN_ACCESS_MEMBER;
 
   const existing = await queryOne<Record<string, unknown>>(
     'select * from jotl97ayswo1_members where user_id = $1',
@@ -172,9 +187,8 @@ export async function getCurrentMember(request: Request): Promise<Member | null>
     return mapMemberRow(created);
   }
 
-  // 未登记但已登录 → 无访问权限（不落库）。
-  // 「没有身份的人无法访问网站」：需管理员在成员管理中显式添加后才能访问。
-  return null;
+  // 开放访问模式：未登记的登录用户也放行为匿名管理员（原为 return null）。
+  return { ...OPEN_ACCESS_MEMBER, userId: user.userId, displayName: user.displayName };
 }
 
 export class ForbiddenError extends Error {
