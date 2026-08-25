@@ -196,10 +196,6 @@ export class UnauthorizedError extends Error {
  * 返回该 admin 成员，供调用方记录 added_by 等。
  */
 export async function requireAdmin(request: Request): Promise<Member> {
-  // 开发环境无登录 cookie，返回虚拟管理员身份，与 dev 免登逻辑保持一致。
-  if (process.env.NODE_ENV === 'development') {
-    return { userId: 'dev', displayName: '本地开发', role: 'admin', addedBy: null };
-  }
   const member = await getCurrentMember(request);
   if (!member) throw new UnauthorizedError();
   if (member.role !== 'admin') throw new ForbiddenError();
@@ -243,11 +239,6 @@ export function authErrorStatus(error: unknown): number | null {
  *   if (denied) return denied;
  */
 export async function guardAdmin(request: Request): Promise<Response | null> {
-  // 开发环境放行写操作，与 middleware.ts / ClientScripts 的 dev 免登逻辑保持一致，
-  // 避免本地无登录 cookie 时所有写接口被 401 拦死。线上生产环境正常强校验。
-  if (process.env.NODE_ENV === 'development') {
-    return null;
-  }
   try {
     await requireAdmin(request);
     return null;

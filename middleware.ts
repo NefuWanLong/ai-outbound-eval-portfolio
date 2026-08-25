@@ -99,32 +99,9 @@ function getFullUrl(request: NextRequest) {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const host = request.headers.get('host') || request.nextUrl.host;
-  const isDevelopmentServer = process.env.NODE_ENV === 'development';
-  const isLocalDev = host.startsWith('localhost:') || host.startsWith('127.0.0.1:');
-  const isPromptEvalAppPath =
-    pathname === '/' ||
-    pathname === '/workbench' ||
-    pathname === '/prompts' ||
-    pathname === '/datasets' ||
-    pathname === '/runs' ||
-    pathname.startsWith('/runs/') ||
-    pathname === '/analytics' ||
-    pathname === '/members' ||
-    pathname.startsWith('/api/prompts') ||
-    pathname.startsWith('/api/prompt-groups') ||
-    pathname.startsWith('/api/datasets') ||
-    pathname.startsWith('/api/runs') ||
-    pathname.startsWith('/api/run-batches') ||
-    pathname.startsWith('/api/analytics') ||
-    pathname.startsWith('/api/members') ||
-    pathname.startsWith('/api/evaluate');
 
-  // 开发/预览时放行 PromptEval 应用页和业务 API，避免 fetch 被 307 登录页污染导致页面看不到数据库数据。
-  // 线上生产环境仍保留统一登录认证和权限控制。
-  if ((isDevelopmentServer || isLocalDev) && isPromptEvalAppPath) {
-    return NextResponse.next();
-  }
+  // 说明：此前为方便本地/预览调试，曾对 PromptEval 应用页与业务 API 做过 dev 免登放行。
+  // 现按需求「必须登录才能访问，本地也得登录」移除该放行，所有环境统一走登录认证与权限校验。
 
   // 如果权限模块已禁用，直接放行
   if (!isPermissionEnabled()) {

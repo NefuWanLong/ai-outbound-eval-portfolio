@@ -5,21 +5,6 @@ import { useEffect } from 'react';
 const RUSH_BRIDGE_SCRIPT_ID = 'rush-bridge';
 const RUSH_BRIDGE_SRC = '/api/rush-bridge';
 
-function isDevelopmentPreviewPath(pathname: string) {
-  return (
-    pathname === '/' ||
-    pathname === '/workbench' ||
-    pathname === '/prompts' ||
-    pathname === '/datasets' ||
-    pathname === '/runs' ||
-    pathname.startsWith('/runs/') ||
-    pathname === '/analytics' ||
-    pathname === '/members' ||
-    pathname === '/style-preview' ||
-    pathname === '/style-preview/'
-  );
-}
-
 function injectRushBridge() {
   if (process.env.NODE_ENV === 'production') return;
   if (typeof document === 'undefined') return;
@@ -36,13 +21,9 @@ function injectRushBridge() {
 async function runPermissionCheck() {
   if (typeof window === 'undefined') return;
 
-  const { pathname, port, hostname, href } = window.location;
-  const isDevelopmentHost = port === '8000' || hostname === 'localhost' || hostname === '127.0.0.1';
+  const { pathname, href } = window.location;
 
-  if (isDevelopmentHost && isDevelopmentPreviewPath(pathname)) {
-    return;
-  }
-
+  // 仅保留视觉风格预览页为公开路径；其余页面一律要求登录（本地也不例外）。
   if (pathname === '/style-preview' || pathname === '/style-preview/') {
     return;
   }
