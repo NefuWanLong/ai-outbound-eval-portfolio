@@ -76,12 +76,21 @@ function formatDate(value: string | null | undefined) {
   return new Date(value).toLocaleString('zh-CN');
 }
 
+// 后端返回的 startedAt/finishedAt 是 Date.toString() 格式（如 "Tue Aug 11 2026 ..."，以星期几开头），
+// 不能直接用字符串比较排序（会按 "Fri"<"Mon"<"Tue" 的字母序排，导致时间倒序错乱）。
+// 统一转成时间戳数值再比较。
+function timeValue(value: string | null | undefined): number {
+  if (!value) return 0;
+  const t = new Date(value).getTime();
+  return Number.isNaN(t) ? 0 : t;
+}
+
 function modelName(run: Pick<Run, 'provider' | 'model'>) {
   return `${run.provider === 'claude' ? 'Claude' : 'Codex'} · ${run.model.replace(/^anthropic-/, '').replace(/^openai-/, '')}`;
 }
 
 function buildBatch(runs: Run[]): RunBatch {
-  const sorted = [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const sorted = [...runs].sort((a, b) => timeValue(b.startedAt) - timeValue(a.startedAt));
   const prompts = Array.from(new Set(sorted.map((run) => run.promptName || '-')));
   const models = Array.from(new Map(sorted.map((run) => [`${run.provider}:${run.model}`, { key: `${run.provider}:${run.model}`, provider: run.provider, model: run.model }])).values());
   const actualRunCases = sorted.reduce((sum, run) => sum + run.actualRunCases, 0);
@@ -89,8 +98,8 @@ function buildBatch(runs: Run[]): RunBatch {
   return {
     key: sorted[0]?.batchKey || sorted[0]?.matrixBatchId || sorted[0]?.id || '',
     runs: sorted,
-    startedAt: sorted.reduce((min, run) => (run.startedAt < min ? run.startedAt : min), sorted[0]?.startedAt || ''),
-    finishedAt: sorted.every((run) => run.finishedAt) ? sorted.reduce<string | null>((max, run) => (!max || (run.finishedAt && run.finishedAt > max) ? run.finishedAt : max), sorted[0]?.finishedAt || null) : null,
+    startedAt: sorted.reduce((min, run) => (timeValue(run.startedAt) < timeValue(min) ? run.startedAt : min), sorted[0]?.startedAt || ''),
+    finishedAt: sorted.every((run) => run.finishedAt) ? sorted.reduce<string | null>((max, run) => (!max || (run.finishedAt && timeValue(run.finishedAt) > timeValue(max)) ? run.finishedAt : max), sorted[0]?.finishedAt || null) : null,
     datasetName: sorted[0]?.datasetName || '-',
     status: sorted.some((run) => run.status === 'running' || run.status === 'pending') ? 'running' : sorted.some((run) => run.status === 'failed') ? 'failed' : 'completed',
     actualRunCases,
@@ -178,7 +187,9 @@ export default function RunsPage() {
       const key = run.batchKey || run.matrixBatchId || run.id;
       grouped.set(key, [...(grouped.get(key) || []), run]);
     }
-    return Array.from(grouped.values()).map(buildBatch).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    // 按批次内「最近一次运行」的时间倒序，确保近期运行的批次始终排在最上面
+    const latestRunTime = (batch: RunBatch) => batch.runs.reduce((max, run) => Math.max(max, timeValue(run.startedAt)), 0);
+    return Array.from(grouped.values()).map(buildBatch).sort((a, b) => latestRunTime(b) - latestRunTime(a));
   }, [filteredRuns]);
 
   const latest = runs[0];
