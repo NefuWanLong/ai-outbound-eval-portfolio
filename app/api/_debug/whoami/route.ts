@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
+import { writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // 临时诊断路由：查看公司用户信息接口 www.zhenguanyu.com/api/home/v2/user/info
 // 的原始返回结构，用于确定「集团身份」应绑定哪个字段。
 // 使用后请删除。
 const USER_INFO_URL = 'https://www.zhenguanyu.com/api/home/v2/user/info';
+const DUMP_PATH = join(tmpdir(), 'whoami-dump.json');
 
 // 递归收集字段路径 -> 类型（值做脱敏，仅保留形态）
 function describe(value: unknown, prefix = ''): Record<string, string> {
@@ -53,11 +57,18 @@ export async function GET(request: Request) {
     try {
       data = JSON.parse(text);
     } catch {
+      console.log('[whoami] non-json status=%s raw=%s', resp.status, text.slice(0, 500));
       return NextResponse.json({ status: resp.status, raw: text.slice(0, 500) });
+    }
+    const fields = describe(data);
+    try {
+      await writeFile(DUMP_PATH, JSON.stringify({ status: resp.status, raw: data }, null, 2), 'utf8');
+    } catch {
+      // ignore write failures
     }
     return NextResponse.json({
       status: resp.status,
-      fields: describe(data),
+      fields,
     });
   } catch (error) {
     return NextResponse.json(
