@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
 import { computeCaseState } from '@/lib/case-utils';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapCase(row: Record<string, unknown>) {
   return {
@@ -24,6 +25,8 @@ function mapCase(row: Record<string, unknown>) {
 
 // caseId here is the row primary key (uuid)
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string; caseId: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id, caseId } = await params;
   const body = await request.json();
 
@@ -89,7 +92,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   return NextResponse.json({ case: mapCase(updated || {}) });
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string; caseId: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string; caseId: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id, caseId } = await params;
   const deleted = await queryOne<Record<string, unknown>>(
     'delete from jotl97ayswo1_cases where id = $1 and dataset_id = $2 returning id',

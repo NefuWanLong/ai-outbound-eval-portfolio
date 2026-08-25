@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { executeEvaluationRun, toRunRecord } from '@/lib/run-utils';
+import { guardAdmin } from '@/lib/current-user';
 import { isReasoningEffort, type Provider } from '@/lib/model-gateway';
 
 export async function GET(request: Request) {
@@ -43,6 +44,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const body = await request.json();
   const provider = body.provider as Provider;
   if (provider !== 'claude' && provider !== 'codex') return NextResponse.json({ error: 'provider must be claude or codex' }, { status: 400 });

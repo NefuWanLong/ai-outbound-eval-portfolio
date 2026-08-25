@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, BarChart3, Database, PieChart, TerminalSquare } from 'lucide-react';
+import { Activity, BarChart3, Database, PieChart, TerminalSquare, Users } from 'lucide-react';
+import { useCurrentUser } from '@/lib/use-current-user';
 
 const navItems = [
   { href: '/workbench', label: '评测工作台', icon: Activity },
@@ -12,6 +13,11 @@ const navItems = [
   { href: '/analytics', label: '结果汇总', icon: PieChart },
 ];
 
+// 仅管理员可见的导航项
+const adminNavItems = [
+  { href: '/members', label: '成员管理', icon: Users },
+];
+
 function isActive(pathname: string, href: string) {
   if (href === '/workbench') return pathname === '/' || pathname === '/workbench';
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -19,6 +25,9 @@ function isActive(pathname: string, href: string) {
 
 export function AppSidebar() {
   const pathname = usePathname() || '/workbench';
+  const { isAdmin, member } = useCurrentUser();
+
+  const items = isAdmin ? [...navItems, ...adminNavItems] : navItems;
 
   return (
     <aside className="hidden min-h-screen w-64 shrink-0 border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:block">
@@ -30,7 +39,7 @@ export function AppSidebar() {
         </div>
       </div>
       <nav className="space-y-1">
-        {navItems.map((item) => {
+        {items.map((item) => {
           const Icon = item.icon;
           const active = isActive(pathname, item.href);
           return (
@@ -49,6 +58,17 @@ export function AppSidebar() {
           );
         })}
       </nav>
+      {member ? (
+        <div className="mt-8 border-t border-slate-800 px-2 pt-4">
+          <div className="text-xs text-slate-500">当前登录</div>
+          <div className="mt-1 truncate text-sm font-semibold text-slate-200">
+            {member.displayName || member.userId}
+          </div>
+          <div className="mt-1 inline-flex items-center rounded-full bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300">
+            {member.role === 'admin' ? '管理员' : '访客'}
+          </div>
+        </div>
+      ) : null}
     </aside>
   );
 }

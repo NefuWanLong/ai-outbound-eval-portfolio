@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapGroup(row: Record<string, unknown>) {
   return {
@@ -24,6 +25,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const body = await request.json();
   const name = String(body.name || '').trim();
   if (!name) return NextResponse.json({ error: 'name is required' }, { status: 400 });

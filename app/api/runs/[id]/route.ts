@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { mapRunItem, toRunRecord } from '@/lib/run-utils';
+import { guardAdmin } from '@/lib/current-user';
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -71,7 +72,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   });
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   await queryOne('delete from jotl97ayswo1_evaluation_runs where id = $1 returning id', [id]);
   return NextResponse.json({ success: true });

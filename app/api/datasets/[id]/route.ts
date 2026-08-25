@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
 import { normalizeTags } from '@/lib/case-utils';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapDataset(row: Record<string, unknown>) {
   return {
@@ -21,6 +22,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 }
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   const body = await request.json();
   const dataset = await queryOne<Record<string, unknown>>(
@@ -31,7 +34,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   return NextResponse.json({ dataset: mapDataset(dataset) });
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   await queryOne('delete from jotl97ayswo1_datasets where id = $1 returning id', [id]);
   return NextResponse.json({ success: true });

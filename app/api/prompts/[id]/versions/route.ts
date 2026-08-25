@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { createOrReusePromptVersion } from '@/lib/run-utils';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapVersion(row: Record<string, unknown>) {
   return {
@@ -25,6 +26,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   const body = await request.json();
   const systemPrompt = String(body.systemPrompt || '').trim();

@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server';
 import { query, queryOne } from '@/lib/db';
+import { guardAdmin } from '@/lib/current-user';
 
 export async function PUT(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   if (!id) return NextResponse.json({ error: 'group id is required' }, { status: 400 });
 
@@ -49,9 +52,11 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   if (!id) return NextResponse.json({ error: 'group id is required' }, { status: 400 });
 

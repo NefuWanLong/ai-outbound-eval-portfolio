@@ -13,6 +13,8 @@ function isDevelopmentPreviewPath(pathname: string) {
     pathname === '/datasets' ||
     pathname === '/runs' ||
     pathname.startsWith('/runs/') ||
+    pathname === '/analytics' ||
+    pathname === '/members' ||
     pathname === '/style-preview' ||
     pathname === '/style-preview/'
   );

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
 import { normalizeTags } from '@/lib/case-utils';
+import { guardAdmin } from '@/lib/current-user';
 
 function mapPrompt(row: Record<string, unknown>) {
   return {
@@ -24,6 +25,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 }
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   const body = await request.json();
   const groupId = body.groupId === undefined ? null : body.groupId;
@@ -42,7 +45,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   return NextResponse.json({ prompt: mapPrompt(prompt) });
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   await queryOne('delete from jotl97ayswo1_prompts where id = $1 returning id', [id]);
   return NextResponse.json({ success: true });

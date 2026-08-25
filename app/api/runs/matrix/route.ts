@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
 import { startEvaluationRun, toRunRecord } from '@/lib/run-utils';
 import { isReasoningEffort, type Provider } from '@/lib/model-gateway';
+import { guardAdmin } from '@/lib/current-user';
 
 type MatrixModelInput = {
   provider: Provider;
@@ -18,6 +19,8 @@ function isProvider(value: unknown): value is Provider {
 }
 
 export async function POST(request: Request) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const body = await request.json();
   const datasetId = String(body.datasetId || '');
   const prompts = Array.isArray(body.prompts) ? (body.prompts as PromptInput[]) : [];

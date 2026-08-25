@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { parseCaseLabel, runEvaluation, type Provider } from '@/lib/model-gateway';
+import { guardAdmin } from '@/lib/current-user';
 
 const VALID_PROVIDERS = new Set<Provider>(['codex', 'claude']);
 const VALID_LABELS = new Set(['goodcase', 'badcase']);
@@ -10,6 +11,8 @@ function normalizeExpectedLabel(value: unknown) {
 }
 
 export async function POST(request: Request) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const provider = body.provider as Provider;

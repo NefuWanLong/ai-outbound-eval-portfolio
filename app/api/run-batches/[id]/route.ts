@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { query, queryRows } from '@/lib/db';
 import { toRunRecord } from '@/lib/run-utils';
+import { guardAdmin } from '@/lib/current-user';
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -57,7 +58,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   });
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
   const { id } = await params;
   const result = await query(
     'delete from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid',
