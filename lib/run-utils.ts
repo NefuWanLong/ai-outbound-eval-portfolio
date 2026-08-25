@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
-import { runEvaluation, type Provider, type CaseLabel } from './model-gateway';
+import { runEvaluation, type Provider, type CaseLabel, type ReasoningEffort } from './model-gateway';
 import type { EvaluationRunRecord, EvaluationRunItemRecord, RunScope } from './prompt-eval-types';
 
 export function hashPrompt(systemPrompt: string) {
@@ -94,6 +94,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     runScope: row.run_scope as RunScope,
     concurrency: Number(row.concurrency),
     retryCount: Number(row.retry_count),
+    reasoningEffort: (row.reasoning_effort as ReasoningEffort | null) ?? null,
     status: row.status as EvaluationRunRecord['status'],
     totalCases: Number(row.total_cases),
     testableCases: Number(row.testable_cases),
@@ -123,6 +124,7 @@ type RunInput = {
   filters?: { status?: string; label?: string; search?: string };
   concurrency: number;
   retryCount: number;
+  reasoningEffort?: ReasoningEffort | null;
 };
 
 async function getRunnableCases(input: RunInput) {
@@ -187,10 +189,10 @@ export async function createEvaluationRun(input: RunInput) {
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, provider, model, run_scope, concurrency, retry_count, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'running',$10,$11,$12,$13,$14::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, provider, model, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,$15::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.provider, input.model, input.runScope, input.concurrency, input.retryCount, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.provider, input.model, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 
@@ -219,7 +221,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       );
 
       const retryResult = await runWithRetry(
-        () => runEvaluation({ provider: input.provider, model: input.model, systemPrompt: input.systemPrompt, caseJson: item.case_json }),
+        () => runEvaluation({ provider: input.provider, model: input.model, systemPrompt: input.systemPrompt, caseJson: item.case_json, reasoningEffort: input.reasoningEffort || undefined }),
         input.retryCount,
         async (attempt) => {
           await query(

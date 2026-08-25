@@ -1,11 +1,36 @@
 export type Provider = 'codex' | 'claude';
 export type CaseLabel = 'goodcase' | 'badcase' | 'unknown';
+export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
+
+export const REASONING_EFFORTS: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high'];
+export const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'medium';
+
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return value === 'minimal' || value === 'low' || value === 'medium' || value === 'high';
+}
+
+// 开启推理后，思考 token 会占用输出预算，64 太小会导致最终答案被吃光 → 空输出 → parse_failed。
+// 最终答案只是 goodcase/badcase，很短，但需要给思考留足空间。
+const OUTPUT_TOKEN_BUDGET: Record<ReasoningEffort, number> = {
+  minimal: 512,
+  low: 2048,
+  medium: 4096,
+  high: 8192,
+};
+
+// 未开启推理（未选择思考程度）时保持精简预算。
+const BASE_OUTPUT_TOKENS = 64;
+
+function outputTokenBudget(effort?: ReasoningEffort) {
+  return effort ? OUTPUT_TOKEN_BUDGET[effort] : BASE_OUTPUT_TOKENS;
+}
 
 export interface EvaluateRequest {
   provider: Provider;
   model: string;
   systemPrompt: string;
   caseJson: unknown;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface EvaluateResponse {
@@ -91,7 +116,8 @@ async function callChatCompletions(input: EvaluateRequest, model: string, casePa
         { role: 'user', content: casePayload },
       ],
       temperature: 0,
-      max_tokens: 64,
+      max_tokens: outputTokenBudget(input.reasoningEffort),
+      ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
     }),
   });
 
@@ -105,18 +131,23 @@ async function callChatCompletions(input: EvaluateRequest, model: string, casePa
 }
 
 async function callResponses(input: EvaluateRequest, model: string, casePayload: string) {
+  const body: Record<string, unknown> = {
+    model,
+    instructions: input.systemPrompt,
+    input: casePayload,
+    max_output_tokens: outputTokenBudget(input.reasoningEffort),
+  };
+  if (input.reasoningEffort) {
+    body.reasoning = { effort: input.reasoningEffort };
+  }
+
   const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/responses`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${getApiKey()}`,
     },
-    body: JSON.stringify({
-      model,
-      instructions: input.systemPrompt,
-      input: casePayload,
-      max_output_tokens: 64,
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {

@@ -70,6 +70,16 @@ const MODEL_OPTIONS: Record<Provider, string[]> = {
   claude: MODEL_CATALOG.claude.map((item) => item.id),
 };
 
+type ReasoningEffort = 'default' | 'minimal' | 'low' | 'medium' | 'high';
+
+const REASONING_EFFORT_OPTIONS: Array<{ id: ReasoningEffort; label: string; note: string }> = [
+  { id: 'default', label: '默认（不指定）', note: '沿用模型网关默认思考程度' },
+  { id: 'minimal', label: 'Minimal', note: '几乎不思考，最快最省' },
+  { id: 'low', label: 'Low', note: '轻量思考' },
+  { id: 'medium', label: 'Medium', note: '平衡（推荐）' },
+  { id: 'high', label: 'High', note: '深度思考，最慢最贵' },
+];
+
 const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v1';
 
 type WorkbenchPrefs = {
@@ -84,6 +94,7 @@ type WorkbenchPrefs = {
   labelFilter?: string;
   concurrency?: number;
   retryCount?: number;
+  reasoningEffort?: ReasoningEffort;
   systemPrompt?: string;
 };
 
@@ -224,6 +235,7 @@ export default function WorkbenchPage() {
   const [labelFilter, setLabelFilter] = useState('');
   const [concurrency, setConcurrency] = useState(3);
   const [retryCount, setRetryCount] = useState(1);
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('default');
   const [running, setRunning] = useState(false);
   const [savingPrompt, setSavingPrompt] = useState(false);
   const [message, setMessage] = useState('');
@@ -337,6 +349,7 @@ export default function WorkbenchPage() {
     if (prefs.labelFilter !== undefined) setLabelFilter(prefs.labelFilter);
     if (prefs.concurrency) setConcurrency(prefs.concurrency);
     if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
+    if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
     if (prefs.systemPrompt) setSystemPrompt(prefs.systemPrompt);
 
     // 恢复上一次未结束的运行进度（切换页面返回后继续轮询）
@@ -377,9 +390,10 @@ export default function WorkbenchPage() {
       labelFilter,
       concurrency,
       retryCount,
+      reasoningEffort,
       systemPrompt,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, provider, modelByProvider, selectedPromptIds, selectedModels, search, statusFilter, labelFilter, concurrency, retryCount, systemPrompt]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, provider, modelByProvider, selectedPromptIds, selectedModels, search, statusFilter, labelFilter, concurrency, retryCount, reasoningEffort, systemPrompt]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -714,6 +728,7 @@ export default function WorkbenchPage() {
           filters: { status: statusFilter, label: labelFilter, search },
           concurrency,
           retryCount,
+          reasoningEffort: reasoningEffort === 'default' ? null : reasoningEffort,
         }),
       });
       const data = await response.json();
@@ -817,7 +832,7 @@ export default function WorkbenchPage() {
                   ))}
                 </div>
               )}
-              <div className="mt-2 text-xs text-slate-500">Prompt {selectedPromptIds.length || 0} 个 × 模型 {selectedModelLabels.length} 个 / 并发 {concurrency} × / 重试 {retryCount} 次</div>
+              <div className="mt-2 text-xs text-slate-500">Prompt {selectedPromptIds.length || 0} 个 × 模型 {selectedModelLabels.length} 个 / 并发 {concurrency} × / 重试 {retryCount} 次 / 思考 {REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}</div>
             </div>
           </section>
 
@@ -1149,6 +1164,25 @@ export default function WorkbenchPage() {
                       </select>
                     </label>
                   </div>
+
+                  <label className="mt-3 block text-xs font-bold text-slate-500">
+                    思考程度
+                    <select
+                      value={reasoningEffort}
+                      onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-medium text-slate-700"
+                    >
+                      {REASONING_EFFORT_OPTIONS.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="mt-1 block text-[11px] font-medium leading-4 text-slate-400">
+                      {REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.note}
+                      {reasoningEffort !== 'default' ? '；已自动放宽输出 token 上限，避免思考挤占最终答案' : ''}
+                    </span>
+                  </label>
                 </div>
               </div>
 

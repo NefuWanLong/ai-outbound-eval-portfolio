@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
 import { startEvaluationRun, toRunRecord } from '@/lib/run-utils';
-import type { Provider } from '@/lib/model-gateway';
+import { isReasoningEffort, type Provider } from '@/lib/model-gateway';
 
 type MatrixModelInput = {
   provider: Provider;
@@ -44,6 +44,7 @@ export async function POST(request: Request) {
 
   const concurrency = Math.max(1, Math.min(10, Number(body.concurrency || 3)));
   const retryCount = Math.max(0, Math.min(2, Number(body.retryCount ?? 1)));
+  const reasoningEffort = isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : null;
   const runScope = body.runScope || 'all';
   const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined;
   const filters = body.filters || undefined;
@@ -76,6 +77,7 @@ export async function POST(request: Request) {
         filters,
         concurrency,
         retryCount,
+        reasoningEffort,
       });
       runs.push(run);
     }

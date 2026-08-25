@@ -1,4 +1,4 @@
-import type { CaseLabel, Provider } from './model-gateway';
+import type { CaseLabel, Provider, ReasoningEffort } from './model-gateway';
 
 export type PromptVersionType = 'manual' | 'run_snapshot';
 export type CaseStatus = 'ready' | 'missing_json' | 'missing_label' | 'invalid_json' | 'invalid_label' | 'duplicate_pending';
@@ -73,6 +73,7 @@ export interface EvaluationRunRecord {
   runScope: RunScope;
   concurrency: number;
   retryCount: number;
+  reasoningEffort: ReasoningEffort | null;
   status: RunStatus;
   totalCases: number;
   testableCases: number;

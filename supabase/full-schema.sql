@@ -86,6 +86,7 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   run_scope text not null default 'single' check (run_scope in ('single', 'all', 'filtered', 'selected')),
   concurrency integer not null default 3,
   retry_count integer not null default 1,
+  reasoning_effort text check (reasoning_effort is null or reasoning_effort in ('minimal', 'low', 'medium', 'high')),
   status text not null default 'pending' check (status in ('pending', 'running', 'completed', 'failed', 'cancelled')),
   total_cases integer not null default 0,
   testable_cases integer not null default 0,

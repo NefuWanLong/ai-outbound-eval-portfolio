@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { executeEvaluationRun, toRunRecord } from '@/lib/run-utils';
-import type { Provider } from '@/lib/model-gateway';
+import { isReasoningEffort, type Provider } from '@/lib/model-gateway';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -59,6 +59,7 @@ export async function POST(request: Request) {
     filters: body.filters || undefined,
     concurrency: Math.max(1, Math.min(10, Number(body.concurrency || 3))),
     retryCount: Math.max(0, Math.min(2, Number(body.retryCount ?? 1))),
+    reasoningEffort: isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : null,
   });
   return NextResponse.json({ run }, { status: 201 });
 }
