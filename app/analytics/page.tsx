@@ -175,11 +175,10 @@ export default function AnalyticsPage() {
   }, [load]);
 
   const allBatches = data?.batches ?? [];
-  // 有效的批次视图：batchView 为 null 或指向已不存在的批次时，回退到最新批次
+  // 有效的批次视图：batchView 为 null（默认）或指向已不存在的批次时，展示全部批次
   const effectiveView = useMemo(() => {
-    if (batchView === ALL_BATCHES) return ALL_BATCHES;
-    if (batchView && allBatches.some((b) => b.batchKey === batchView)) return batchView;
-    return allBatches[0]?.batchKey ?? ALL_BATCHES; // 默认展示最新批次（后端已按最近时间倒序）
+    if (batchView && batchView !== ALL_BATCHES && allBatches.some((b) => b.batchKey === batchView)) return batchView;
+    return ALL_BATCHES; // 默认展示全部运行结果（后端已按最近时间倒序，最新的在最上面）
   }, [batchView, allBatches]);
 
   // 实际渲染的批次：默认只展示最新一个，可切换到某批次或「全部」
@@ -227,7 +226,7 @@ export default function AnalyticsPage() {
             <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
               <BarChart3 className="h-5 w-5 text-blue-600" /> 结果汇总
             </h1>
-            <p className="mt-1 text-sm text-slate-500">默认展示最新一次运行的结果，可通过「运行批次」切换查看其它批次或全部。</p>
+            <p className="mt-1 text-sm text-slate-500">默认展示全部运行结果（最新的在最上面），可通过「运行批次」切换只看某个批次。</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -309,8 +308,8 @@ export default function AnalyticsPage() {
 
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
-            {visibleBatches.map((b) => (
-              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} />
+            {visibleBatches.map((b, idx) => (
+              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} expandFirst={idx === 0} />
             ))}
           </div>
         ) : null}
