@@ -285,10 +285,10 @@ export default function DebugPage() {
         <div className="px-5 py-5 md:px-8">
           {error && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
 
-          <div className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-bold">模型配置</h2>
-              <div className="flex flex-wrap items-center gap-3">
+          <div className="mb-5 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-0">
+                <span className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500">Provider</span>
                 <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
                   {(['codex', 'claude'] as Provider[]).map((item) => (
                     <button
@@ -301,49 +301,35 @@ export default function DebugPage() {
                     </button>
                   ))}
                 </div>
-                <label className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                  思考程度
-                  <select
-                    value={reasoningEffort}
-                    onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700"
-                  >
-                    {REASONING_EFFORT_OPTIONS.map((item) => (
-                      <option key={item.id} value={item.id}>{item.label}</option>
-                    ))}
-                  </select>
-                </label>
               </div>
-            </div>
 
-            <div className="mt-3 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">选择模型（单选）</span>
-              <span className="rounded-md bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 ring-1 ring-blue-100">
-                {selectedModelMeta?.name || '未选择'}
-              </span>
-            </div>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {MODEL_CATALOG[provider].map((item) => {
-                const checked = item.id === model;
-                return (
-                  <label
-                    key={item.id}
-                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition ${checked ? 'border-blue-300 bg-blue-50/60 ring-1 ring-blue-100' : 'border-slate-200 bg-slate-50 hover:bg-white'}`}
-                  >
-                    <input
-                      type="radio"
-                      name="debug-model"
-                      className="h-3.5 w-3.5 shrink-0"
-                      checked={checked}
-                      onChange={() => setModel(item.id)}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-slate-700">{item.name}</span>
-                      <span className="block truncate text-[10px] font-semibold text-slate-400">{item.vendor}</span>
-                    </span>
-                  </label>
-                );
-              })}
+              <label className="min-w-[220px] flex-1">
+                <span className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500">选择模型</span>
+                <select
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none focus:border-blue-500"
+                >
+                  {MODEL_CATALOG[provider].map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · {item.vendor}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="min-w-[150px]">
+                <span className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500">思考程度</span>
+                <select
+                  value={reasoningEffort}
+                  onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none focus:border-blue-500"
+                >
+                  {REASONING_EFFORT_OPTIONS.map((item) => (
+                    <option key={item.id} value={item.id}>{item.label}</option>
+                  ))}
+                </select>
+              </label>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
               {selectedModelMeta?.note && <span>模型：{selectedModelMeta.note}</span>}
