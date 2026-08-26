@@ -628,61 +628,61 @@ export default function DatasetsPage() {
                   </button>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[920px] text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                      <tr>
-                        <th className="px-3 py-3">case_id</th>
-                        <th className="px-3 py-3">数据完整性</th>
-                        <th className="px-3 py-3">正确答案标签</th>
-                        <th className="px-3 py-3">描述</th>
-                        <th className="px-3 py-3">状态</th>
-                        <th className="px-3 py-3">期望回复 / Trace</th>
-                        <th className="sticky right-0 z-10 bg-slate-50 px-3 py-3 text-right shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.1)]">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pagedCases.map((item) => {
-                        const meta = statusMeta[item.status];
-                        return (
-                          <tr key={item.id} className={`border-t border-slate-200 ${meta?.row || 'bg-white'}`}>
-                            <td className="px-3 py-4 align-top">
-                              <div className="font-mono font-semibold text-slate-950">{item.caseId}</div>
-                              <div className="mt-1 text-xs text-slate-400">version {item.versionNo}</div>
-                            </td>
-                            <td className="px-3 py-4 align-top">
-                              <div className="flex flex-wrap gap-1.5">
-                                <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${item.caseJson ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-400'}`}>JSON {item.caseJson ? '已导入' : '缺失'}</span>
-                                <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${item.csvLabel ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>答案 {item.csvLabel ? '已匹配' : '缺失'}</span>
+                <div className="p-5">
+                  <div className="overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full min-w-[820px] text-left text-sm">
+                      <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                        <tr>
+                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">case_id</th>
+                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">标签</th>
+                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">状态</th>
+                          <th className="px-4 py-2.5 font-semibold">描述</th>
+                          <th className="px-4 py-2.5 font-semibold">期望回复 / Trace</th>
+                          <th className="sticky right-0 z-10 bg-slate-50 px-4 py-2.5 text-right font-semibold shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)]">操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pagedCases.map((item) => (
+                          <tr key={item.id} className="border-t border-slate-100 bg-white transition hover:bg-slate-50">
+                            <td className="whitespace-nowrap px-4 py-3 align-middle">
+                              <div className="font-mono text-sm font-semibold text-slate-900">{item.caseId}</div>
+                              <div className="mt-1 flex items-center gap-2.5 text-[11px]">
+                                <span className="text-slate-400">v{item.versionNo}</span>
+                                <span className={`inline-flex items-center gap-1 ${item.caseJson ? 'text-emerald-600' : 'text-slate-400'}`}>
+                                  <span className={`h-1.5 w-1.5 rounded-full ${item.caseJson ? 'bg-emerald-500' : 'bg-slate-300'}`} />JSON
+                                </span>
+                                <span className={`inline-flex items-center gap-1 ${item.csvLabel ? 'text-blue-600' : 'text-amber-600'}`}>
+                                  <span className={`h-1.5 w-1.5 rounded-full ${item.csvLabel ? 'bg-blue-500' : 'bg-amber-500'}`} />答案
+                                </span>
                               </div>
                             </td>
-                            <td className="px-3 py-4 align-top"><LabelBadge label={item.csvLabel} /></td>
-                            <td className="w-[260px] min-w-[180px] px-3 py-4 align-top text-slate-700">
-                              <div className="line-clamp-3 leading-6">{item.csvDescription || '-'}</div>
+                            <td className="whitespace-nowrap px-4 py-3 align-middle"><LabelBadge label={item.csvLabel} /></td>
+                            <td className="whitespace-nowrap px-4 py-3 align-middle"><StatusBadge status={item.status} /></td>
+                            <td className="max-w-[300px] px-4 py-3 align-middle text-slate-600">
+                              <div className="line-clamp-2 leading-5">{item.csvDescription || '-'}</div>
                             </td>
-                            <td className="px-3 py-4 align-top"><StatusBadge status={item.status} /></td>
-                            <td className="w-[240px] min-w-[180px] px-3 py-4 align-top text-slate-500">
+                            <td className="max-w-[260px] px-4 py-3 align-middle text-slate-500">
                               <div className="flex items-start gap-2">
-                                <span className="line-clamp-3 leading-6">{item.csvGroundTruth || '-'}</span>
-                                {item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer" className="mt-1 shrink-0"><Link2 className="h-3.5 w-3.5 text-slate-400" /></a>}
+                                <span className="line-clamp-2 leading-5">{item.csvGroundTruth || '-'}</span>
+                                {item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer" className="shrink-0 pt-0.5"><Link2 className="h-3.5 w-3.5 text-slate-400 hover:text-blue-600" /></a>}
                               </div>
                             </td>
-                            <td className="sticky right-0 z-10 bg-inherit px-3 py-4 align-top shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)]">
+                            <td className="sticky right-0 z-10 bg-inherit px-4 py-3 align-middle shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.06)]">
                               <div className="flex items-center justify-end gap-1.5">
-                                <button onClick={() => openEditCase(item)} title="编辑 case" className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
+                                <button onClick={() => openEditCase(item)} title="编辑 case" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
                                   <Pencil className="h-3.5 w-3.5" />
                                 </button>
-                                <button onClick={() => deleteCase(item)} title="删除 case" className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700">
+                                <button onClick={() => deleteCase(item)} title="删除 case" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700">
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
                               </div>
                             </td>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                  {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 Case，请导入 JSON 或 CSV。</div>}
+                        ))}
+                      </tbody>
+                    </table>
+                    {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 Case，请导入 JSON 或 CSV。</div>}
+                  </div>
                 </div>
 
                 {cases.length > 0 && (
