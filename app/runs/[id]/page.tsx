@@ -252,7 +252,7 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
   const [error, setError] = useState('');
   const [phase, setPhase] = useState<'idle' | 'running' | 'done'>('idle');
   const [result, setResult] = useState<RunItem | null>(null);
-  const [resultMeta, setResultMeta] = useState<{ runId: string; model: string } | null>(null);
+  const [resultModel, setResultModel] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -269,28 +269,12 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
   }, [run.promptId]);
 
   // reset inline result when switching to a different case
-  useEffect(() => { setPhase('idle'); setResult(null); setResultMeta(null); setError(''); }, [caseId]);
+  useEffect(() => { setPhase('idle'); setResult(null); setResultModel(''); setError(''); }, [caseId]);
 
   function switchProvider(next: Provider) {
     setProvider(next);
     setUseCustomModel(false);
     setModel(MODEL_CATALOG[next][0].id);
-  }
-
-  async function pollResult(newRunId: string): Promise<RunItem | null> {
-    for (let attempt = 0; attempt < 120; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 800 : 1500));
-      try {
-        const res = await fetch(`/api/runs/${newRunId}`);
-        if (!res.ok) continue;
-        const data = await res.json();
-        const item: RunItem | undefined = (data.items || []).find((it: RunItem) => it.caseId === caseId) || (data.items || [])[0];
-        if (item && TERMINAL_STATUSES.has(item.status)) return item;
-      } catch {
-        // keep polling on transient errors
-      }
-    }
-    return null;
   }
 
   async function submit() {
@@ -302,29 +286,38 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
     setSubmitting(true);
     setPhase('running');
     setResult(null);
-    setResultMeta(null);
+    setResultModel('');
     try {
-      const response = await fetch('/api/runs/matrix', {
+      const response = await fetch('/api/runs/single-case-eval', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           datasetId: run.datasetId,
-          prompts: [{ promptId }],
-          models: [{ provider, model: finalModel }],
-          runScope: 'single',
-          caseIds: [caseId],
-          concurrency: 1,
+          promptId,
+          caseId,
+          provider,
+          model: finalModel,
           retryCount: run.retryCount ?? 1,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '重测失败');
-      const newRunId = data.runs?.[0]?.id;
-      if (!newRunId) throw new Error('重测未返回运行 ID');
-      const item = await pollResult(newRunId);
-      if (!item) throw new Error('重测超时，请稍后到运行详情查看结果');
+      const r = data.result;
+      if (!r) throw new Error('重测未返回结果');
+      const item: RunItem = {
+        id: `single-${Date.now()}`,
+        caseId,
+        expectedLabel: r.expectedLabel ?? null,
+        predictedLabel: r.predictedLabel ?? null,
+        rawModelOutput: r.rawModelOutput ?? null,
+        matched: r.matched ?? null,
+        status: r.status,
+        latencyMs: r.latencyMs ?? null,
+        errorMessage: r.errorMessage ?? null,
+        retryAttempts: r.retryAttempts ?? 0,
+      };
       setResult(item);
-      setResultMeta({ runId: newRunId, model: finalModel });
+      setResultModel(finalModel);
       setPhase('done');
     } catch (err) {
       setError(err instanceof Error ? err.message : '重测失败');
@@ -380,7 +373,7 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
       <span className="text-xs text-slate-400">仅对 case {caseId} 单独发起一次评测。</span>
     </div>
     {phase === 'running' && <RetestRunning />}
-    {phase === 'done' && result && <RetestResult item={result} meta={resultMeta} baseline={run} />}
+    {phase === 'done' && result && <RetestResult item={result} model={resultModel} baseline={run} />}
   </section>;
 }
 
@@ -390,18 +383,18 @@ function RetestRunning() {
   </div>;
 }
 
-function RetestResult({ item, meta, baseline }: { item: RunItem; meta: { runId: string; model: string } | null; baseline: Run }) {
+function RetestResult({ item, model, baseline }: { item: RunItem; model: string; baseline: Run }) {
   const matched = item.matched === true;
   return <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
       {matched ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />命中</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />未命中</Badge>}
-      {meta && <span className="ml-auto"><Link href={`/runs/${meta.runId}`} prefetch className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline">查看完整运行 <ExternalLink className="h-3 w-3" /></Link></span>}
+      <span className="ml-auto text-xs font-medium text-slate-400">临时测试，不保存</span>
     </div>
     <div className="grid gap-3 sm:grid-cols-4">
       <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">期望</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.expectedLabel || '-'}</div></div>
       <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">预测</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.predictedLabel || '-'}</div></div>
-      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">模型</div><div className="mt-1 truncate font-mono text-xs font-semibold text-slate-800" title={meta?.model || baseline.model}>{meta?.model || baseline.model}</div></div>
+      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">模型</div><div className="mt-1 truncate font-mono text-xs font-semibold text-slate-800" title={model || baseline.model}>{model || baseline.model}</div></div>
       <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">耗时 / 重试</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.latencyMs ? `${item.latencyMs}ms` : '-'} / {item.retryAttempts}</div></div>
     </div>
     <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3">

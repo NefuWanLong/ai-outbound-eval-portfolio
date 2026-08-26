@@ -286,6 +286,53 @@ export async function executeEvaluationRun(input: RunInput) {
   return updated || created.run;
 }
 
+export interface SingleCaseEvaluationInput {
+  provider: Provider;
+  model: string;
+  systemPrompt: string;
+  caseJson: unknown;
+  expectedLabel: CaseLabel | null;
+  reasoningEffort?: ReasoningEffort | null;
+  retryCount?: number;
+}
+
+export interface SingleCaseEvaluationResult {
+  status: 'completed' | 'parse_failed' | 'failed';
+  predictedLabel: CaseLabel | null;
+  matched: boolean | null;
+  rawModelOutput: string | null;
+  errorMessage: string | null;
+  latencyMs: number | null;
+  retryAttempts: number;
+}
+
+// 临时单 case 评测：只跑模型、算是否命中，不写任何数据库记录。
+export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput): Promise<SingleCaseEvaluationResult> {
+  const retryCount = Math.max(0, Math.min(2, input.retryCount ?? 1));
+  const retryResult = await runWithRetry(
+    () => runEvaluation({ provider: input.provider, model: input.model, systemPrompt: input.systemPrompt, caseJson: input.caseJson, reasoningEffort: input.reasoningEffort || undefined }),
+    retryCount
+  );
+
+  if (!retryResult.ok) {
+    const message = retryResult.error instanceof Error ? retryResult.error.message : 'Model API failed';
+    return { status: 'failed', predictedLabel: null, matched: null, rawModelOutput: null, errorMessage: message, latencyMs: null, retryAttempts: retryResult.attempts };
+  }
+
+  const result = retryResult.value;
+  const isParseFailed = result.predictedLabel === 'unknown';
+  const matched = isParseFailed || input.expectedLabel === null ? null : result.predictedLabel === input.expectedLabel;
+  return {
+    status: isParseFailed ? 'parse_failed' : 'completed',
+    predictedLabel: result.predictedLabel,
+    matched,
+    rawModelOutput: result.rawModelOutput,
+    errorMessage: null,
+    latencyMs: result.latencyMs,
+    retryAttempts: retryResult.attempts,
+  };
+}
+
 export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
   return {
     id: String(row.id),
