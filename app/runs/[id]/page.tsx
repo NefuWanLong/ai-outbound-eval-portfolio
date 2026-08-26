@@ -239,8 +239,6 @@ function CaseConversation({ item }: { item: RunItem }) {
   </div>;
 }
 
-const TERMINAL_STATUSES = new Set(['completed', 'parse_failed', 'failed']);
-
 function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
   const [prompts, setPrompts] = useState<PromptOption[]>([]);
   const [promptId, setPromptId] = useState(run.promptId || '');
