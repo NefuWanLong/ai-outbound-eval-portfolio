@@ -135,33 +135,19 @@ async function countMembers(): Promise<number> {
 }
 
 /**
- * 开放访问模式下的兜底成员。
- *
- * ⚠️ 当前项目已关闭登录/权限验证：所有人都可以浏览和编辑（应用户明确要求）。
- * 当无法从 cookie 解析出真实身份、或该用户尚未登记为成员时，一律回退为该
- * 匿名管理员，从而让前端渲染出全部编辑入口、后端各守卫全部放行。
- * 若后续要恢复「按身份鉴权」，删除此兜底并还原下方 getCurrentMember 的
- * `return null` 分支即可。
- */
-const OPEN_ACCESS_MEMBER: Member = {
-  userId: 'anonymous',
-  displayName: '访客',
-  role: 'admin',
-  addedBy: null,
-};
-
-/**
  * 获取当前登录用户对应的成员记录（含角色）。
  *
- * ⚠️ 开放访问模式：验证已关闭，所有人都可浏览和编辑。
+ * 🔒 严格鉴权模式（应用户要求）：身份以「登录名 + 姓名」双重校验为准。
  * 逻辑：
- * 1. 尽力解析真实身份并返回其成员记录（便于正确记录 added_by / 展示名）。
- * 2. 解析不到身份、或该用户未登记 → 回退为匿名管理员（OPEN_ACCESS_MEMBER），
- *    保证所有人都有 admin 权限，可浏览可编辑。
+ * 1. 解析不到 cookie 身份（未登录 / 接口失败）→ 返回 null（上层抛 401）。
+ * 2. 登录名匹配成员表、且姓名一致 → 返回该成员（admin / visitor）。
+ * 3. 登录名匹配但姓名对不上 → 判定身份不一致，返回 null（上层 403）。
+ * 4. 成员表为空时，第一个合法登录用户 bootstrap 为管理员。
+ * 5. 已登录但登录名不在成员表 → 返回 null（上层 403，需管理员开通）。
  */
 export async function getCurrentMember(request: Request): Promise<Member | null> {
   const user = await getCurrentUser(request);
-  if (!user) return OPEN_ACCESS_MEMBER;
+  if (!user) return null;
 
   const existing = await queryOne<Record<string, unknown>>(
     'select * from jotl97ayswo1_members where user_id = $1',
@@ -202,9 +188,8 @@ export async function getCurrentMember(request: Request): Promise<Member | null>
     return mapMemberRow(created);
   }
 
-  // 开放访问模式：未登记的登录用户也放行为匿名管理员（原为 return null）。
-  // ⚠️ 若要恢复「未登记即拒绝」，把这一行改回 `return null`。
-  return { ...OPEN_ACCESS_MEMBER, userId: user.userId, displayName: user.displayName };
+  // 🔒 严格鉴权：已登录但登录名不在成员表 → 拒绝（上层 403，需管理员开通）。
+  return null;
 }
 
 export class ForbiddenError extends Error {
