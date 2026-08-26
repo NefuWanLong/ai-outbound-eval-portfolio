@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Bug, Loader2, Play, Timer } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
@@ -68,6 +68,35 @@ type DebugResult = {
   latencyMs: number;
 };
 
+const DEBUG_PREFS_KEY = 'prompteval.debug.prefs.v1';
+
+type DebugPrefs = {
+  provider?: Provider;
+  modelByProvider?: Record<Provider, string>;
+  systemPrompt?: string;
+  caseJsonText?: string;
+  reasoningEffort?: ReasoningEffort;
+};
+
+function readDebugPrefs(): DebugPrefs {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(DEBUG_PREFS_KEY);
+    return raw ? (JSON.parse(raw) as DebugPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDebugPrefs(prefs: DebugPrefs) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DEBUG_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function labelTone(label: string) {
   if (label === 'goodcase') return 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200';
   if (label === 'badcase') return 'bg-rose-50 text-rose-700 ring-1 ring-rose-200';
@@ -87,6 +116,33 @@ export default function DebugPage() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<DebugResult | null>(null);
+  const [restored, setRestored] = useState(false);
+
+  // 首次挂载时恢复上次输入，避免切换页面后内容丢失
+  useEffect(() => {
+    const prefs = readDebugPrefs();
+    if (prefs.provider === 'codex' || prefs.provider === 'claude') setProvider(prefs.provider);
+    if (prefs.modelByProvider) {
+      setModelByProvider((current) => ({
+        codex: MODEL_CATALOG.codex.some((m) => m.id === prefs.modelByProvider?.codex)
+          ? (prefs.modelByProvider!.codex as string)
+          : current.codex,
+        claude: MODEL_CATALOG.claude.some((m) => m.id === prefs.modelByProvider?.claude)
+          ? (prefs.modelByProvider!.claude as string)
+          : current.claude,
+      }));
+    }
+    if (typeof prefs.systemPrompt === 'string') setSystemPrompt(prefs.systemPrompt);
+    if (typeof prefs.caseJsonText === 'string') setCaseJsonText(prefs.caseJsonText);
+    if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
+    setRestored(true);
+  }, []);
+
+  // 输入变化时自动持久化到本地
+  useEffect(() => {
+    if (!restored) return;
+    saveDebugPrefs({ provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort });
+  }, [restored, provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort]);
 
   const selectedModelMeta = useMemo(
     () => MODEL_CATALOG[provider].find((item) => item.id === model),
