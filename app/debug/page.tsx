@@ -78,6 +78,8 @@ type DebugPrefs = {
   systemPrompt?: string;
   caseJsonText?: string;
   reasoningEffort?: ReasoningEffort;
+  result?: DebugResult | null;
+  followUps?: ChatTurn[];
 };
 
 function readDebugPrefs(): DebugPrefs {
@@ -143,14 +145,16 @@ export default function DebugPage() {
     if (typeof prefs.systemPrompt === 'string') setSystemPrompt(prefs.systemPrompt);
     if (typeof prefs.caseJsonText === 'string') setCaseJsonText(prefs.caseJsonText);
     if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
+    if (prefs.result && typeof prefs.result === 'object') setResult(prefs.result);
+    if (Array.isArray(prefs.followUps)) setFollowUps(prefs.followUps);
     setRestored(true);
   }, []);
 
-  // 输入变化时自动持久化到本地
+  // 输入及结果变化时自动持久化到本地
   useEffect(() => {
     if (!restored) return;
-    saveDebugPrefs({ provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort });
-  }, [restored, provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort]);
+    saveDebugPrefs({ provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort, result, followUps });
+  }, [restored, provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort, result, followUps]);
 
   const selectedModelMeta = useMemo(
     () => MODEL_CATALOG[provider].find((item) => item.id === model),
