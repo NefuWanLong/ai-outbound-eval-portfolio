@@ -317,18 +317,35 @@ export default function DebugPage() {
                   ))}
                 </div>
 
-                <label className="mt-3 block text-xs font-bold text-slate-500">
-                  模型
-                  <select
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"
-                  >
-                    {MODEL_CATALOG[provider].map((item) => (
-                      <option key={item.id} value={item.id}>{item.vendor} · {item.name}</option>
-                    ))}
-                  </select>
-                </label>
+                <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">选择模型（单选）</span>
+                    <span className="rounded-md bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 ring-1 ring-blue-100">
+                      {selectedModelMeta?.name || '未选择'}
+                    </span>
+                  </div>
+                  <div className="max-h-52 overflow-auto p-2">
+                    {MODEL_CATALOG[provider].map((item) => {
+                      const checked = item.id === model;
+                      return (
+                        <label
+                          key={item.id}
+                          className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}
+                        >
+                          <input
+                            type="radio"
+                            name="debug-model"
+                            className="h-3.5 w-3.5"
+                            checked={checked}
+                            onChange={() => setModel(item.id)}
+                          />
+                          <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{item.name}</span>
+                          <span className="shrink-0 text-[10px] font-semibold text-slate-400">{item.vendor}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
                 {selectedModelMeta?.note && (
                   <div className="mt-1.5 text-[11px] text-slate-400">{selectedModelMeta.note}</div>
                 )}
