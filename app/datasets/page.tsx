@@ -477,43 +477,38 @@ export default function DatasetsPage() {
                 <input value={datasetSearch} onChange={(e) => setDatasetSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Dataset" />
               </form>
 
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {filteredDatasets.map((dataset) => {
                   const isSelected = dataset.id === selectedId;
                   return (
                     <button
                       key={dataset.id}
                       onClick={() => setSelectedId(dataset.id)}
-                      className={`w-full rounded-2xl border p-4 text-left transition ${isSelected ? 'border-blue-300 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50'}`}
+                      className={`w-full rounded-xl border p-3 text-left transition ${isSelected ? 'border-blue-300 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50'}`}
                     >
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <h2 className="truncate font-bold text-slate-950">{dataset.name}</h2>
-                          <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">{dataset.description || '暂无描述'}</p>
+                          <h2 className="truncate text-sm font-bold text-slate-950">{dataset.name}</h2>
+                          <p className="mt-0.5 truncate text-[11px] leading-4 text-slate-400">{dataset.description || '暂无描述'}</p>
                         </div>
-                        {isSelected ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" /> : <Database className="h-5 w-5 shrink-0 text-slate-300" />}
+                        {isSelected ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" /> : <Database className="h-4 w-4 shrink-0 text-slate-300" />}
                       </div>
-                      {dataset.tags?.length ? (
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {dataset.tags.slice(0, 3).map((tag) => <span key={tag} className="rounded-md bg-white px-2 py-1 text-[11px] font-semibold text-slate-500 ring-1 ring-slate-200">{tag}</span>)}
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <div className="flex items-baseline gap-1">
+                          <span className="text-sm font-bold leading-none text-slate-950">{dataset.totalCases || 0}</span>
+                          <span className="text-[11px] text-slate-400">Case</span>
                         </div>
-                      ) : null}
-                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="text-lg font-bold leading-none text-slate-950">{dataset.totalCases || 0}</span>
-                          <span className="text-[11px] text-slate-400">个 Case</span>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />可测 {dataset.readyCases || 0}
                           </span>
                           {dataset.missingJsonCases ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-700">
                               <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />缺 JSON {dataset.missingJsonCases}
                             </span>
                           ) : null}
                           {dataset.missingLabelCases ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700">
                               <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />缺答案 {dataset.missingLabelCases}
                             </span>
                           ) : null}
@@ -552,19 +547,21 @@ export default function DatasetsPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-3 md:grid-cols-4">
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                   {[
                     { Icon: FileJson, title: '上传 JSON', desc: '一个文件 = 一个 case', onClick: () => jsonInputRef.current?.click() },
                     { Icon: FolderUp, title: '上传 JSON 文件夹', desc: '批量扫描 .json', onClick: () => folderInputRef.current?.click() },
                     { Icon: Table2, title: '上传 CSV 答案', desc: 'description / case_category', onClick: () => csvInputRef.current?.click() },
                     { Icon: ClipboardPaste, title: '手动粘贴 JSON', desc: '快速添加单 case', onClick: () => setManualOpen(true) },
                   ].map(({ Icon, title, desc, onClick }) => (
-                    <button key={title} disabled={!selectedId} onClick={onClick} className="group flex flex-col rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 hover:shadow-sm disabled:opacity-40">
-                      <span className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-100 text-blue-700 transition group-hover:bg-blue-600 group-hover:text-white">
-                        <Icon className="h-5 w-5" />
+                    <button key={title} disabled={!selectedId} onClick={onClick} title={desc} className="group flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
+                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-100 text-blue-700 transition group-hover:bg-blue-600 group-hover:text-white">
+                        <Icon className="h-4 w-4" />
                       </span>
-                      <div className="font-bold">{title}</div>
-                      <p className="mt-1 text-xs leading-5 text-slate-500">{desc}</p>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-slate-900">{title}</div>
+                        <p className="truncate text-[11px] leading-4 text-slate-400">{desc}</p>
+                      </div>
                     </button>
                   ))}
                 </div>
