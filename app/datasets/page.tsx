@@ -603,7 +603,7 @@ export default function DatasetsPage() {
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1080px] text-left text-sm">
+                  <table className="w-full min-w-[920px] text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                       <tr>
                         <th className="px-3 py-3">case_id</th>
@@ -612,14 +612,14 @@ export default function DatasetsPage() {
                         <th className="px-3 py-3">描述</th>
                         <th className="px-3 py-3">状态</th>
                         <th className="px-3 py-3">期望回复 / Trace</th>
-                        <th className="px-3 py-3 text-right">操作</th>
+                        <th className="sticky right-0 z-10 bg-slate-50 px-3 py-3 text-right shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.1)]">操作</th>
                       </tr>
                     </thead>
                     <tbody>
                       {pagedCases.map((item) => {
                         const meta = statusMeta[item.status];
                         return (
-                          <tr key={item.id} className={`border-t border-slate-200 ${meta?.row || ''}`}>
+                          <tr key={item.id} className={`border-t border-slate-200 ${meta?.row || 'bg-white'}`}>
                             <td className="px-3 py-4 align-top">
                               <div className="font-mono font-semibold text-slate-950">{item.caseId}</div>
                               <div className="mt-1 text-xs text-slate-400">version {item.versionNo}</div>
@@ -631,17 +631,17 @@ export default function DatasetsPage() {
                               </div>
                             </td>
                             <td className="px-3 py-4 align-top"><LabelBadge label={item.csvLabel} /></td>
-                            <td className="w-[320px] min-w-[240px] px-3 py-4 align-top text-slate-700">
+                            <td className="w-[260px] min-w-[180px] px-3 py-4 align-top text-slate-700">
                               <div className="line-clamp-3 leading-6">{item.csvDescription || '-'}</div>
                             </td>
                             <td className="px-3 py-4 align-top"><StatusBadge status={item.status} /></td>
-                            <td className="w-[280px] min-w-[200px] px-3 py-4 align-top text-slate-500">
+                            <td className="w-[240px] min-w-[180px] px-3 py-4 align-top text-slate-500">
                               <div className="flex items-start gap-2">
                                 <span className="line-clamp-3 leading-6">{item.csvGroundTruth || '-'}</span>
                                 {item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer" className="mt-1 shrink-0"><Link2 className="h-3.5 w-3.5 text-slate-400" /></a>}
                               </div>
                             </td>
-                            <td className="px-3 py-4 align-top">
+                            <td className="sticky right-0 z-10 bg-inherit px-3 py-4 align-top shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)]">
                               <div className="flex items-center justify-end gap-1.5">
                                 <button onClick={() => openEditCase(item)} title="编辑 case" className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
                                   <Pencil className="h-3.5 w-3.5" />
