@@ -24,42 +24,50 @@ export interface Member {
 }
 
 export interface CurrentUser {
+  /** 身份主键：登录名（如 wanlongbj）。成员表 user_id 即以此为准。 */
   userId: string;
+  /** 登录名（与 userId 相同，语义化别名，便于阅读） */
+  loginName: string;
+  /** 姓名（真名，如 万龙），用于「登录名 + 姓名」双重校验 */
+  realName: string | null;
+  /** 展示名：优先取姓名，回退登录名 */
   displayName: string | null;
 }
 
-/** 从用户信息接口的返回体里尽力解析出 userid（字段名做防御处理） */
-function extractUserId(data: unknown): string | null {
-  if (!data || typeof data !== 'object') return null;
-  const root = data as Record<string, unknown>;
-  const candidates: unknown[] = [
-    root.id,
-    root.userId,
-    root.user_id,
-    root.uid,
-  ];
-  const nested = root.data;
-  if (nested && typeof nested === 'object') {
-    const n = nested as Record<string, unknown>;
-    candidates.push(n.id, n.userId, n.user_id, n.uid);
-  }
-  for (const c of candidates) {
-    if (typeof c === 'number' && Number.isFinite(c)) return String(c);
-    if (typeof c === 'string' && c.trim()) return c.trim();
-  }
-  return null;
-}
-
-/** 从用户信息接口尽力解析出展示名 */
-function extractDisplayName(data: unknown): string | null {
-  if (!data || typeof data !== 'object') return null;
+/**
+ * 从用户信息接口收集可能承载字段的对象层级（根 + data）。
+ */
+function collectSources(data: unknown): Array<Record<string, unknown>> {
+  if (!data || typeof data !== 'object') return [];
   const root = data as Record<string, unknown>;
   const sources: Array<Record<string, unknown>> = [root];
   if (root.data && typeof root.data === 'object') {
     sources.push(root.data as Record<string, unknown>);
   }
-  for (const src of sources) {
-    for (const key of ['name', 'nickname', 'realName', 'real_name', 'username']) {
+  return sources;
+}
+
+/**
+ * 解析登录名（身份主键）。
+ * 公司用户信息接口以 `name` 字段返回登录名（如 wanlongbj），做字段名防御。
+ */
+function extractLoginName(data: unknown): string | null {
+  for (const src of collectSources(data)) {
+    for (const key of ['name', 'loginName', 'login_name', 'username', 'account']) {
+      const v = src[key];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * 解析姓名（真名），用于与登录名一起做双重校验。
+ * 接口以 `realName` 返回（如 万龙）。
+ */
+function extractRealName(data: unknown): string | null {
+  for (const src of collectSources(data)) {
+    for (const key of ['realName', 'real_name', 'realname']) {
       const v = src[key];
       if (typeof v === 'string' && v.trim()) return v.trim();
     }
@@ -91,18 +99,16 @@ export async function getCurrentUser(request: Request): Promise<CurrentUser | nu
     }
 
     const data = await response.json();
-    // 临时诊断：把原始用户信息落到临时文件，用于确认「集团身份」字段。使用后删除。
-    try {
-      const { writeFile } = await import('node:fs/promises');
-      const { tmpdir } = await import('node:os');
-      const { join } = await import('node:path');
-      await writeFile(join(tmpdir(), 'whoami-dump.json'), JSON.stringify(data, null, 2), 'utf8');
-    } catch {
-      // ignore
-    }
-    const userId = extractUserId(data);
-    if (!userId) return null;
-    return { userId, displayName: extractDisplayName(data) };
+    const loginName = extractLoginName(data);
+    // 身份主键 = 登录名。解析不到登录名视为无法确认身份。
+    if (!loginName) return null;
+    const realName = extractRealName(data);
+    return {
+      userId: loginName,
+      loginName,
+      realName,
+      displayName: realName ?? loginName,
+    };
   } catch (error) {
     console.error('[current-user] 解析用户身份失败:', error);
     return null;
@@ -163,13 +169,22 @@ export async function getCurrentMember(request: Request): Promise<Member | null>
   );
 
   if (existing) {
-    // 展示名有变化时顺带更新，便于成员列表展示
-    if (user.displayName && user.displayName !== existing.display_name) {
+    // 「登录名 + 姓名」双重校验：登录名已通过 user_id 匹配，这里再校验姓名。
+    const storedName = (existing.display_name as string | null)?.trim() || null;
+    if (storedName && user.realName && storedName !== user.realName) {
+      // 登录名对得上但姓名对不上 → 视为身份不一致，拒绝授予该成员身份。
+      console.warn(
+        `[current-user] 身份校验失败：登录名 ${user.userId} 的姓名不匹配（记录=${storedName}，本次=${user.realName}）`
+      );
+      return null;
+    }
+    // 姓名缺失时用本次解析到的姓名回填（登录名一致即认为是同一人）。
+    if (!storedName && user.realName) {
       await query(
         'update jotl97ayswo1_members set display_name = $2, updated_at = now() where user_id = $1',
-        [user.userId, user.displayName]
+        [user.userId, user.realName]
       );
-      existing.display_name = user.displayName;
+      existing.display_name = user.realName;
     }
     return mapMemberRow(existing);
   }
@@ -188,6 +203,7 @@ export async function getCurrentMember(request: Request): Promise<Member | null>
   }
 
   // 开放访问模式：未登记的登录用户也放行为匿名管理员（原为 return null）。
+  // ⚠️ 若要恢复「未登记即拒绝」，把这一行改回 `return null`。
   return { ...OPEN_ACCESS_MEMBER, userId: user.userId, displayName: user.displayName };
 }
 
