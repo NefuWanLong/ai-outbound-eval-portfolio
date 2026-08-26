@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, BarChart3, CheckCircle2, Clock, ExternalLink, Play, RefreshCcw, Sparkles, XCircle } from 'lucide-react';
+import { ArrowLeft, BarChart3, Check, CheckCircle2, Clock, Copy, ExternalLink, Play, RefreshCcw, Sparkles, XCircle } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Run = {
@@ -165,6 +165,38 @@ function snippet(value: string | null | undefined, max = 120) {
   return normalized.length > max ? `${normalized.slice(0, max)}...` : normalized;
 }
 
+function CopyButton({ text, label = '复制', className = '' }: { text: string; label?: string; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return <button
+    type="button"
+    onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleCopy(); }}
+    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition ${copied ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'} ${className}`}
+  >
+    {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+    {copied ? '已复制' : label}
+  </button>;
+}
+
 function CaseConversation({ item }: { item: RunItem }) {
   const { input, output } = getMessages(item.caseJson);
   const caseRecord = asRecord(item.caseJson);
@@ -234,7 +266,13 @@ function CaseConversation({ item }: { item: RunItem }) {
           </div>
         </div>
       </div>
-      <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs" open={false}><summary className="cursor-pointer font-bold text-slate-700">查看完整 case JSON</summary><pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-700">{prettyJson(caseRecord || item.caseJson)}</pre></details>
+      <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs" open={false}>
+        <summary className="flex cursor-pointer items-center justify-between gap-3 font-bold text-slate-700">
+          <span>查看完整 case JSON</span>
+          <CopyButton text={prettyJson(caseRecord || item.caseJson)} label="复制 JSON" />
+        </summary>
+        <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-700">{prettyJson(caseRecord || item.caseJson)}</pre>
+      </details>
     </section>
   </div>;
 }
