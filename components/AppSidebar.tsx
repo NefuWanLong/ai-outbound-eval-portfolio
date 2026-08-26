@@ -31,29 +31,27 @@ export function AppSidebar() {
   const items = isAdmin ? [...navItems, ...adminNavItems] : navItems;
 
   return (
-    <aside className="hidden min-h-screen w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-950 px-4 py-5 text-slate-300 lg:flex">
+    <aside className="hidden min-h-screen w-64 shrink-0 flex-col border-r border-zinc-200 bg-white px-4 py-5 text-zinc-600 lg:flex">
       {member ? (
-        <div className="mb-5 flex items-center gap-2.5 border-b border-slate-800/70 px-2 pb-5">
+        <div className="mb-5 flex items-center gap-3 border-b border-zinc-100 px-1 pb-5">
           <div
-            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-              member.role === 'admin' ? 'bg-amber-500/20 text-amber-300' : 'bg-sky-500/20 text-sky-300'
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${
+              member.role === 'admin' ? 'bg-indigo-600' : 'bg-zinc-400'
             }`}
           >
             {(member.displayName || member.userId || '?').slice(0, 1)}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium text-slate-200">
+            <div className="truncate text-sm font-semibold text-zinc-900">
               {member.displayName || member.userId}
             </div>
-            <div
-              className={`text-xs ${member.role === 'admin' ? 'text-amber-400/80' : 'text-sky-400/80'}`}
-            >
+            <div className="text-xs text-zinc-400">
               {member.role === 'admin' ? '管理员' : '访客'}
             </div>
           </div>
         </div>
       ) : null}
-      <nav className="space-y-1">
+      <nav className="space-y-0.5">
         {items.map((item) => {
           const Icon = item.icon;
           const active = isActive(pathname, item.href);
@@ -61,13 +59,13 @@ export function AppSidebar() {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
+              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 active
-                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-950/30'
-                  : 'text-slate-400 hover:bg-slate-900 hover:text-white'
+                  ? 'bg-indigo-50 text-indigo-700'
+                  : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className={`h-4 w-4 ${active ? 'text-indigo-600' : 'text-zinc-400'}`} />
               <span>{item.label}</span>
             </Link>
           );
