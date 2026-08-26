@@ -407,11 +407,9 @@ export default function DatasetsPage() {
         <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div>
-              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700">
-                <Database className="h-4 w-4" />Dataset Center
-              </div>
-              <h1 className="text-2xl font-bold tracking-tight">Dataset 管理</h1>
-              <p className="mt-1 text-sm text-slate-500">管理 JSON case 与 CSV 正确答案，生成可测试 Case List。</p>
+              <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
+                <Database className="h-5 w-5 text-blue-600" /> Dataset 管理
+              </h1>
             </div>
             <div className="flex flex-wrap gap-2">
               <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">返回工作台</a>
