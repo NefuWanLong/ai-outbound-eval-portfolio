@@ -2,8 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { ArrowLeft, BarChart3, CheckCircle2, Clock, ExternalLink, Play, RefreshCcw, XCircle } from 'lucide-react';
+import { ArrowLeft, BarChart3, CheckCircle2, Clock, ExternalLink, Play, RefreshCcw, Sparkles, XCircle } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Run = {
@@ -240,8 +239,9 @@ function CaseConversation({ item }: { item: RunItem }) {
   </div>;
 }
 
+const TERMINAL_STATUSES = new Set(['completed', 'parse_failed', 'failed']);
+
 function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
-  const router = useRouter();
   const [prompts, setPrompts] = useState<PromptOption[]>([]);
   const [promptId, setPromptId] = useState(run.promptId || '');
   const [provider, setProvider] = useState<Provider>(run.provider);
@@ -250,6 +250,9 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
   const [useCustomModel, setUseCustomModel] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [phase, setPhase] = useState<'idle' | 'running' | 'done'>('idle');
+  const [result, setResult] = useState<RunItem | null>(null);
+  const [resultMeta, setResultMeta] = useState<{ runId: string; model: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -265,10 +268,29 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
     return () => { active = false; };
   }, [run.promptId]);
 
+  // reset inline result when switching to a different case
+  useEffect(() => { setPhase('idle'); setResult(null); setResultMeta(null); setError(''); }, [caseId]);
+
   function switchProvider(next: Provider) {
     setProvider(next);
     setUseCustomModel(false);
     setModel(MODEL_CATALOG[next][0].id);
+  }
+
+  async function pollResult(newRunId: string): Promise<RunItem | null> {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 800 : 1500));
+      try {
+        const res = await fetch(`/api/runs/${newRunId}`);
+        if (!res.ok) continue;
+        const data = await res.json();
+        const item: RunItem | undefined = (data.items || []).find((it: RunItem) => it.caseId === caseId) || (data.items || [])[0];
+        if (item && TERMINAL_STATUSES.has(item.status)) return item;
+      } catch {
+        // keep polling on transient errors
+      }
+    }
+    return null;
   }
 
   async function submit() {
@@ -278,6 +300,9 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
     if (!promptId) { setError('请选择 Prompt'); return; }
     if (!finalModel) { setError('请选择或输入模型名'); return; }
     setSubmitting(true);
+    setPhase('running');
+    setResult(null);
+    setResultMeta(null);
     try {
       const response = await fetch('/api/runs/matrix', {
         method: 'POST',
@@ -295,48 +320,95 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '重测失败');
       const newRunId = data.runs?.[0]?.id;
-      if (newRunId) router.push(`/runs/${newRunId}`);
+      if (!newRunId) throw new Error('重测未返回运行 ID');
+      const item = await pollResult(newRunId);
+      if (!item) throw new Error('重测超时，请稍后到运行详情查看结果');
+      setResult(item);
+      setResultMeta({ runId: newRunId, model: finalModel });
+      setPhase('done');
     } catch (err) {
       setError(err instanceof Error ? err.message : '重测失败');
+      setPhase('idle');
     } finally {
       setSubmitting(false);
     }
   }
 
-  return <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4">
-    <div className="mb-3 flex items-center gap-2"><Play className="h-4 w-4 text-blue-700" /><h3 className="font-bold text-blue-900">用新 Prompt / 模型重测此 case</h3></div>
-    <div className="grid gap-3 md:grid-cols-3">
+  const selectCls = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 focus:border-blue-400 focus:outline-none';
+
+  return <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3.5">
+      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Sparkles className="h-4 w-4" /></span>
       <div>
-        <label className="mb-1 block text-xs font-bold text-slate-500">Prompt</label>
-        <select value={promptId} onChange={(e) => setPromptId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold">
+        <h3 className="text-sm font-semibold text-slate-900">重新测试此 case</h3>
+        <p className="text-xs text-slate-400">选择 Prompt 与模型，结果直接展示在下方。</p>
+      </div>
+    </div>
+    <div className="grid gap-3 px-5 py-4 sm:grid-cols-3">
+      <div>
+        <label className="mb-1.5 block text-xs font-medium text-slate-400">Prompt</label>
+        <select value={promptId} onChange={(e) => setPromptId(e.target.value)} className={selectCls}>
           {prompts.length === 0 && <option value="">加载中...</option>}
           {prompts.map((p) => <option key={p.id} value={p.id}>{p.groupName ? `${p.groupName} / ` : ''}{p.name}</option>)}
         </select>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-bold text-slate-500">Provider</label>
-        <select value={provider} onChange={(e) => switchProvider(e.target.value as Provider)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold">
+        <label className="mb-1.5 block text-xs font-medium text-slate-400">Provider</label>
+        <select value={provider} onChange={(e) => switchProvider(e.target.value as Provider)} className={selectCls}>
           <option value="claude">claude</option>
           <option value="codex">codex</option>
         </select>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-bold text-slate-500">模型</label>
+        <div className="mb-1.5 flex items-center justify-between">
+          <label className="block text-xs font-medium text-slate-400">模型</label>
+          <button type="button" onClick={() => setUseCustomModel((v) => !v)} className="text-xs font-medium text-blue-600 hover:underline">{useCustomModel ? '选内置' : '自定义'}</button>
+        </div>
         {useCustomModel
-          ? <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder="输入自定义模型名" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-mono" />
-          : <select value={model} onChange={(e) => setModel(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold">
+          ? <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder="输入自定义模型名" className={`${selectCls} font-mono`} />
+          : <select value={model} onChange={(e) => setModel(e.target.value)} className={selectCls}>
               {MODEL_CATALOG[provider].map((m) => <option key={m.id} value={m.id}>{m.name}（{m.vendor}）</option>)}
               {!MODEL_CATALOG[provider].some((m) => m.id === model) && <option value={model}>{model}</option>}
             </select>}
-        <button type="button" onClick={() => setUseCustomModel((v) => !v)} className="mt-1 text-xs font-bold text-blue-700 hover:underline">{useCustomModel ? '选择内置模型' : '使用自定义模型名'}</button>
       </div>
     </div>
-    {error && <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</div>}
-    <div className="mt-3 flex items-center gap-3">
-      <button onClick={submit} disabled={submitting} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />{submitting ? '正在创建重测...' : '重新测试此 case'}</button>
-      <span className="text-xs text-slate-500">仅对 case {caseId} 单独发起一次评测，完成后跳转到新的运行详情。</span>
+    {error && <div className="mx-5 mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</div>}
+    <div className="flex items-center gap-3 border-t border-slate-100 px-5 py-3.5">
+      <button onClick={submit} disabled={submitting} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">
+        {submitting ? <><RefreshCcw className="h-4 w-4 animate-spin" />正在测试...</> : <><Play className="h-4 w-4" />开始测试</>}
+      </button>
+      <span className="text-xs text-slate-400">仅对 case {caseId} 单独发起一次评测。</span>
     </div>
+    {phase === 'running' && <RetestRunning />}
+    {phase === 'done' && result && <RetestResult item={result} meta={resultMeta} baseline={run} />}
   </section>;
+}
+
+function RetestRunning() {
+  return <div className="border-t border-slate-100 px-5 py-6 text-center">
+    <div className="inline-flex items-center gap-2 text-sm font-medium text-slate-500"><RefreshCcw className="h-4 w-4 animate-spin text-blue-500" />模型正在生成结果，请稍候...</div>
+  </div>;
+}
+
+function RetestResult({ item, meta, baseline }: { item: RunItem; meta: { runId: string; model: string } | null; baseline: Run }) {
+  const matched = item.matched === true;
+  return <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4">
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
+      {matched ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />命中</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />未命中</Badge>}
+      {meta && <span className="ml-auto"><Link href={`/runs/${meta.runId}`} prefetch className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline">查看完整运行 <ExternalLink className="h-3 w-3" /></Link></span>}
+    </div>
+    <div className="grid gap-3 sm:grid-cols-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">期望</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.expectedLabel || '-'}</div></div>
+      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">预测</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.predictedLabel || '-'}</div></div>
+      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">模型</div><div className="mt-1 truncate font-mono text-xs font-semibold text-slate-800" title={meta?.model || baseline.model}>{meta?.model || baseline.model}</div></div>
+      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">耗时 / 重试</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.latencyMs ? `${item.latencyMs}ms` : '-'} / {item.retryAttempts}</div></div>
+    </div>
+    <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3">
+      <div className="mb-1.5 text-xs font-medium text-slate-400">模型输出</div>
+      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-800">{item.rawModelOutput || item.errorMessage || '-'}</pre>
+    </div>
+  </div>;
 }
 
 export default function RunDetailPage({ params }: { params: Promise<{ id: string }> }) {
