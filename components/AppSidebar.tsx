@@ -40,29 +40,23 @@ export function AppSidebar() {
         </div>
       </div>
       {member ? (
-        <div className="mb-6 flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2.5">
+        <div className="mb-5 flex items-center gap-2.5 border-b border-slate-800/70 px-2 pb-5">
           <div
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
-              member.role === 'admin'
-                ? 'bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-500/30'
-                : 'bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-500/30'
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+              member.role === 'admin' ? 'bg-amber-500/20 text-amber-300' : 'bg-sky-500/20 text-sky-300'
             }`}
           >
             {(member.displayName || member.userId || '?').slice(0, 1)}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold text-slate-100">
+            <div className="truncate text-sm font-medium text-slate-200">
               {member.displayName || member.userId}
             </div>
-            <span
-              className={`mt-0.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${
-                member.role === 'admin'
-                  ? 'bg-amber-500/15 text-amber-400 ring-1 ring-inset ring-amber-500/30'
-                  : 'bg-sky-500/15 text-sky-400 ring-1 ring-inset ring-sky-500/30'
-              }`}
+            <div
+              className={`text-xs ${member.role === 'admin' ? 'text-amber-400/80' : 'text-sky-400/80'}`}
             >
               {member.role === 'admin' ? '管理员' : '访客'}
-            </span>
+            </div>
           </div>
         </div>
       ) : null}
