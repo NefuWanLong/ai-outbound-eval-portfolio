@@ -31,9 +31,9 @@ export function AppSidebar() {
   const items = isAdmin ? [...navItems, ...adminNavItems] : navItems;
 
   return (
-    <aside className="hidden min-h-screen w-64 shrink-0 flex-col border-r border-zinc-200 bg-white px-4 py-5 text-zinc-600 lg:flex">
+    <aside className="hidden min-h-screen w-64 shrink-0 flex-col border-r border-zinc-200/70 bg-zinc-50 px-4 py-5 text-zinc-600 lg:flex">
       {member ? (
-        <div className="mb-5 flex items-center gap-3 border-b border-zinc-100 px-1 pb-5">
+        <div className="mb-5 flex items-center gap-3 border-b border-zinc-200/70 px-1 pb-5">
           <div
             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${
               member.role === 'admin' ? 'bg-indigo-600' : 'bg-zinc-400'
@@ -62,7 +62,7 @@ export function AppSidebar() {
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 active
                   ? 'bg-indigo-50 text-indigo-700'
-                  : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'
+                  : 'text-zinc-500 hover:bg-white hover:text-zinc-900'
               }`}
             >
               <Icon className={`h-4 w-4 ${active ? 'text-indigo-600' : 'text-zinc-400'}`} />
