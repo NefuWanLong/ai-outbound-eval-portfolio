@@ -2,11 +2,14 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, BarChart3, CheckCircle2, Clock, ExternalLink, RefreshCcw, XCircle } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft, BarChart3, CheckCircle2, Clock, ExternalLink, Play, RefreshCcw, XCircle } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Run = {
   id: string;
+  promptId?: string;
+  datasetId?: string;
   promptName?: string;
   promptGroupName?: string | null;
   promptVersionId: string | null;
@@ -54,6 +57,43 @@ type RunItem = {
   note?: string | null;
   sourceTraceUrl?: string | null;
   caseStatus?: string | null;
+};
+
+type Provider = 'claude' | 'codex';
+type PromptOption = { id: string; groupName?: string | null; name: string };
+type ModelOption = { id: string; name: string; vendor: string };
+
+const MODEL_CATALOG: Record<Provider, ModelOption[]> = {
+  codex: [
+    { id: 'openai-gpt-5.6-luna', name: 'GPT 5.6 Luna', vendor: 'OpenAI' },
+    { id: 'openai-gpt-5.6-sol', name: 'GPT 5.6 Sol', vendor: 'OpenAI' },
+    { id: 'openai-gpt-5.6-terra', name: 'GPT 5.6 Terra', vendor: 'OpenAI' },
+    { id: 'openai-gpt-5.5', name: 'GPT 5.5', vendor: 'OpenAI' },
+    { id: 'openai-gpt-5.4', name: 'GPT 5.4', vendor: 'OpenAI' },
+    { id: 'openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'OpenAI' },
+    { id: 'openai-gpt-5.3-codex-spark', name: 'Codex Spark', vendor: 'OpenAI' },
+    { id: 'azure-openai-gpt-5.5', name: 'GPT 5.5', vendor: 'Azure OpenAI' },
+    { id: 'azure-openai-gpt-5.4', name: 'GPT 5.4', vendor: 'Azure OpenAI' },
+    { id: 'azure-openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'Azure OpenAI' },
+    { id: 'azure-openai-gpt-5.3-codex', name: 'Codex', vendor: 'Azure OpenAI' },
+    { id: 'azure-openai-gpt-5.2', name: 'GPT 5.2', vendor: 'Azure OpenAI' },
+  ],
+  claude: [
+    { id: 'anthropic-claude-opus-5', name: 'Claude Opus 5', vendor: 'Anthropic' },
+    { id: 'anthropic-claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'Anthropic' },
+    { id: 'anthropic-claude-sonnet-4.6', name: 'Claude Sonnet 4.6', vendor: 'Anthropic' },
+    { id: 'anthropic-claude-opus-4.8', name: 'Claude Opus 4.8', vendor: 'Anthropic' },
+    { id: 'anthropic-claude-opus-4.7', name: 'Claude Opus 4.7', vendor: 'Anthropic' },
+    { id: 'anthropic-claude-opus-4.6', name: 'Claude Opus 4.6', vendor: 'Anthropic' },
+    { id: 'anthropic-claude-haiku-4.5', name: 'Claude Haiku 4.5', vendor: 'Anthropic' },
+    { id: 'anthropic-claude-sonnet-4.6-ark', name: 'Sonnet 4.6 Ark', vendor: 'Volc Ark' },
+    { id: 'anthropic-claude-haiku-4.5-ark', name: 'Haiku 4.5 Ark', vendor: 'Volc Ark' },
+    { id: 'bedrock-anthropic-claude-sonnet-4-6', name: 'Sonnet 4.6', vendor: 'AWS Bedrock' },
+    { id: 'bedrock-anthropic-claude-opus-4-8', name: 'Opus 4.8', vendor: 'AWS Bedrock' },
+    { id: 'bedrock-anthropic-claude-opus-4-7', name: 'Opus 4.7', vendor: 'AWS Bedrock' },
+    { id: 'bedrock-anthropic-claude-opus-4-6', name: 'Opus 4.6', vendor: 'AWS Bedrock' },
+    { id: 'bedrock-anthropic-claude-haiku-4-5', name: 'Haiku 4.5', vendor: 'AWS Bedrock' },
+  ],
 };
 
 function Sidebar() {
@@ -200,6 +240,105 @@ function CaseConversation({ item }: { item: RunItem }) {
   </div>;
 }
 
+function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
+  const router = useRouter();
+  const [prompts, setPrompts] = useState<PromptOption[]>([]);
+  const [promptId, setPromptId] = useState(run.promptId || '');
+  const [provider, setProvider] = useState<Provider>(run.provider);
+  const [model, setModel] = useState(run.model);
+  const [customModel, setCustomModel] = useState('');
+  const [useCustomModel, setUseCustomModel] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/prompts')
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        const list: PromptOption[] = (data.prompts || []).map((p: Record<string, unknown>) => ({ id: String(p.id), groupName: p.groupName as string | null, name: String(p.name) }));
+        setPrompts(list);
+        if (!run.promptId && list.length > 0) setPromptId(list[0].id);
+      })
+      .catch(() => { if (active) setError('加载 Prompt 列表失败'); });
+    return () => { active = false; };
+  }, [run.promptId]);
+
+  function switchProvider(next: Provider) {
+    setProvider(next);
+    setUseCustomModel(false);
+    setModel(MODEL_CATALOG[next][0].id);
+  }
+
+  async function submit() {
+    setError('');
+    const finalModel = useCustomModel ? customModel.trim() : model;
+    if (!run.datasetId) { setError('缺少 dataset 信息，无法重测'); return; }
+    if (!promptId) { setError('请选择 Prompt'); return; }
+    if (!finalModel) { setError('请选择或输入模型名'); return; }
+    setSubmitting(true);
+    try {
+      const response = await fetch('/api/runs/matrix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          datasetId: run.datasetId,
+          prompts: [{ promptId }],
+          models: [{ provider, model: finalModel }],
+          runScope: 'single',
+          caseIds: [caseId],
+          concurrency: 1,
+          retryCount: run.retryCount ?? 1,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '重测失败');
+      const newRunId = data.runs?.[0]?.id;
+      if (newRunId) router.push(`/runs/${newRunId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重测失败');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4">
+    <div className="mb-3 flex items-center gap-2"><Play className="h-4 w-4 text-blue-700" /><h3 className="font-bold text-blue-900">用新 Prompt / 模型重测此 case</h3></div>
+    <div className="grid gap-3 md:grid-cols-3">
+      <div>
+        <label className="mb-1 block text-xs font-bold text-slate-500">Prompt</label>
+        <select value={promptId} onChange={(e) => setPromptId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold">
+          {prompts.length === 0 && <option value="">加载中...</option>}
+          {prompts.map((p) => <option key={p.id} value={p.id}>{p.groupName ? `${p.groupName} / ` : ''}{p.name}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-bold text-slate-500">Provider</label>
+        <select value={provider} onChange={(e) => switchProvider(e.target.value as Provider)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold">
+          <option value="claude">claude</option>
+          <option value="codex">codex</option>
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-bold text-slate-500">模型</label>
+        {useCustomModel
+          ? <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder="输入自定义模型名" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-mono" />
+          : <select value={model} onChange={(e) => setModel(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold">
+              {MODEL_CATALOG[provider].map((m) => <option key={m.id} value={m.id}>{m.name}（{m.vendor}）</option>)}
+              {!MODEL_CATALOG[provider].some((m) => m.id === model) && <option value={model}>{model}</option>}
+            </select>}
+        <button type="button" onClick={() => setUseCustomModel((v) => !v)} className="mt-1 text-xs font-bold text-blue-700 hover:underline">{useCustomModel ? '选择内置模型' : '使用自定义模型名'}</button>
+      </div>
+    </div>
+    {error && <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</div>}
+    <div className="mt-3 flex items-center gap-3">
+      <button onClick={submit} disabled={submitting} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />{submitting ? '正在创建重测...' : '重新测试此 case'}</button>
+      <span className="text-xs text-slate-500">仅对 case {caseId} 单独发起一次评测，完成后跳转到新的运行详情。</span>
+    </div>
+  </section>;
+}
+
 export default function RunDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const [runId, setRunId] = useState('');
   const [run, setRun] = useState<Run | null>(null);
@@ -241,5 +380,5 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
 
   const ms = durationMs(run);
 
-  return <main className="flex min-h-screen bg-slate-100 text-slate-950"><Sidebar /><section className="min-w-0 flex-1"><header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8"><div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between"><div><Link href="/analytics" prefetch className="mb-3 inline-flex items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-900"><ArrowLeft className="h-4 w-4" />返回结果汇总</Link><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><BarChart3 className="h-4 w-4" />Run Detail</div><h1 className="text-2xl font-bold tracking-tight">运行详情</h1><p className="mt-1 text-sm text-slate-500">列表展示关键 case 结果；点击任意 case 查看老师/学生对话格式化详情。</p></div><div className="flex flex-wrap gap-2"><button onClick={() => loadDetail()} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white"><RefreshCcw className="h-4 w-4" />刷新</button></div></div></header><div className="px-5 py-5 md:px-8">{message && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{message}</div>}{loading && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">加载中...</div>}{run && <><section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-5"><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">准确率</div><div className="mt-2 text-3xl font-bold">{formatAccuracy(run.accuracy)}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">命中 / 实跑</div><div className="mt-2 text-3xl font-bold">{run.matchedCases}/{run.actualRunCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">失败</div><div className="mt-2 text-3xl font-bold">{run.mismatchedCases + run.parseFailedCases + run.apiFailedCases}</div><div className="text-xs text-slate-500">不命中 {run.mismatchedCases} / 解析 {run.parseFailedCases} / API {run.apiFailedCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{run.skippedCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">耗时</div><div className="mt-2 text-3xl font-bold">{ms === null ? '-' : `${Math.round(ms / 100) / 10}s`}</div></div></section><section className="mb-5 grid gap-5 xl:grid-cols-[1fr_1fr]"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-4 font-bold">运行模型与配置</h2><div className="grid gap-3 text-sm sm:grid-cols-2"><div><div className="text-xs font-bold text-slate-500">Provider</div><Badge tone={run.provider === 'claude' ? 'blue' : 'amber'}>{run.provider}</Badge></div><div><div className="text-xs font-bold text-slate-500">Model</div><div className="mt-1 font-mono font-semibold">{run.model}</div></div><div><div className="text-xs font-bold text-slate-500">范围</div><div className="mt-1 font-semibold">{run.runScope}</div></div><div><div className="text-xs font-bold text-slate-500">并发 / 重试</div><div className="mt-1 font-semibold">{run.concurrency} / {run.retryCount}</div></div><div><div className="text-xs font-bold text-slate-500">开始时间</div><div className="mt-1 font-semibold">{formatDate(run.startedAt)}</div></div><div><div className="text-xs font-bold text-slate-500">结束时间</div><div className="mt-1 font-semibold">{formatDate(run.finishedAt)}</div></div></div></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-4 font-bold">Prompt / Dataset</h2><div className="space-y-3 text-sm"><div><div className="text-xs font-bold text-slate-500">Prompt 分组</div><div className="mt-1"><Badge tone="blue">{run.promptGroupName || '未分组'}</Badge></div></div><div><div className="text-xs font-bold text-slate-500">Prompt</div><div className="font-semibold">{run.promptName || '-'}</div><div className="mt-1 text-xs text-slate-500">每个 Prompt 本体就是一个可对比版本。</div>{run.promptDescription && <div className="text-slate-500">{run.promptDescription}</div>}</div>{run.versionName && <div><div className="text-xs font-bold text-slate-500">历史 Prompt Version</div><div className="font-semibold">{run.versionName} <Badge>{run.versionType || 'legacy'}</Badge></div>{run.versionNote && <div className="text-slate-500">{run.versionNote}</div>}</div>}<div><div className="text-xs font-bold text-slate-500">Dataset</div><div className="font-semibold">{run.datasetName || '-'}</div>{run.datasetDescription && <div className="text-slate-500">{run.datasetDescription}</div>}</div></div></div></section><section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between"><div><h2 className="font-bold">Case 结果列表</h2><p className="text-sm text-slate-500">列表只展示关键结果信息，点击一行查看完整 case 对话、参考输出和原始 JSON。</p></div><div className="flex flex-wrap gap-2"><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部结果</option><option value="matched">命中</option><option value="mismatched">不命中</option><option value="parse_failed">解析失败</option><option value="failed">API 失败</option></select><select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select></div></div><div className="overflow-hidden rounded-xl border border-slate-200"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-3 py-3">case_id</th><th className="px-3 py-3">结果</th><th className="px-3 py-3">期望 / 预测</th><th className="px-3 py-3">正确答案摘要</th><th className="px-3 py-3">模型输出摘要</th><th className="px-3 py-3">耗时</th><th className="px-3 py-3">操作</th></tr></thead><tbody>{filteredItems.map((item) => <tr key={item.id} className="cursor-pointer border-t border-slate-200 hover:bg-slate-50" onClick={() => setSelectedItem(item)}><td className="px-3 py-3 font-mono font-bold">{item.caseId}</td><td className="px-3 py-3">{item.matched === true ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />命中</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />未命中</Badge>}<div className="mt-1 text-xs text-slate-500">{item.status}</div></td><td className="px-3 py-3"><div><span className="text-xs text-slate-400">expected</span> <b>{item.expectedLabel || '-'}</b></div><div><span className="text-xs text-slate-400">predicted</span> <b>{item.predictedLabel || '-'}</b></div></td><td className="max-w-sm px-3 py-3 text-slate-600">{snippet(item.correctAnswer, 160)}</td><td className="max-w-sm px-3 py-3 text-slate-600">{snippet(item.rawModelOutput || item.errorMessage, 160)}</td><td className="px-3 py-3 whitespace-nowrap">{item.latencyMs ? `${item.latencyMs}ms` : '-'}<div className="text-xs text-slate-500">重试 {item.retryAttempts}</div></td><td className="px-3 py-3"><button onClick={(event) => { event.stopPropagation(); setSelectedItem(item); }} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white">查看详情</button></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-10 text-center text-sm text-slate-500">没有符合筛选条件的 case 明细。</div>}</div></section><section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-2xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] overflow-auto p-5"><CaseConversation item={selectedItem} /></div></div></div>}</main>;
+  return <main className="flex min-h-screen bg-slate-100 text-slate-950"><Sidebar /><section className="min-w-0 flex-1"><header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8"><div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between"><div><Link href="/analytics" prefetch className="mb-3 inline-flex items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-900"><ArrowLeft className="h-4 w-4" />返回结果汇总</Link><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><BarChart3 className="h-4 w-4" />Run Detail</div><h1 className="text-2xl font-bold tracking-tight">运行详情</h1><p className="mt-1 text-sm text-slate-500">列表展示关键 case 结果；点击任意 case 查看老师/学生对话格式化详情。</p></div><div className="flex flex-wrap gap-2"><button onClick={() => loadDetail()} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white"><RefreshCcw className="h-4 w-4" />刷新</button></div></div></header><div className="px-5 py-5 md:px-8">{message && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{message}</div>}{loading && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">加载中...</div>}{run && <><section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-5"><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">准确率</div><div className="mt-2 text-3xl font-bold">{formatAccuracy(run.accuracy)}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">命中 / 实跑</div><div className="mt-2 text-3xl font-bold">{run.matchedCases}/{run.actualRunCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">失败</div><div className="mt-2 text-3xl font-bold">{run.mismatchedCases + run.parseFailedCases + run.apiFailedCases}</div><div className="text-xs text-slate-500">不命中 {run.mismatchedCases} / 解析 {run.parseFailedCases} / API {run.apiFailedCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{run.skippedCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">耗时</div><div className="mt-2 text-3xl font-bold">{ms === null ? '-' : `${Math.round(ms / 100) / 10}s`}</div></div></section><section className="mb-5 grid gap-5 xl:grid-cols-[1fr_1fr]"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-4 font-bold">运行模型与配置</h2><div className="grid gap-3 text-sm sm:grid-cols-2"><div><div className="text-xs font-bold text-slate-500">Provider</div><Badge tone={run.provider === 'claude' ? 'blue' : 'amber'}>{run.provider}</Badge></div><div><div className="text-xs font-bold text-slate-500">Model</div><div className="mt-1 font-mono font-semibold">{run.model}</div></div><div><div className="text-xs font-bold text-slate-500">范围</div><div className="mt-1 font-semibold">{run.runScope}</div></div><div><div className="text-xs font-bold text-slate-500">并发 / 重试</div><div className="mt-1 font-semibold">{run.concurrency} / {run.retryCount}</div></div><div><div className="text-xs font-bold text-slate-500">开始时间</div><div className="mt-1 font-semibold">{formatDate(run.startedAt)}</div></div><div><div className="text-xs font-bold text-slate-500">结束时间</div><div className="mt-1 font-semibold">{formatDate(run.finishedAt)}</div></div></div></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-4 font-bold">Prompt / Dataset</h2><div className="space-y-3 text-sm"><div><div className="text-xs font-bold text-slate-500">Prompt 分组</div><div className="mt-1"><Badge tone="blue">{run.promptGroupName || '未分组'}</Badge></div></div><div><div className="text-xs font-bold text-slate-500">Prompt</div><div className="font-semibold">{run.promptName || '-'}</div><div className="mt-1 text-xs text-slate-500">每个 Prompt 本体就是一个可对比版本。</div>{run.promptDescription && <div className="text-slate-500">{run.promptDescription}</div>}</div>{run.versionName && <div><div className="text-xs font-bold text-slate-500">历史 Prompt Version</div><div className="font-semibold">{run.versionName} <Badge>{run.versionType || 'legacy'}</Badge></div>{run.versionNote && <div className="text-slate-500">{run.versionNote}</div>}</div>}<div><div className="text-xs font-bold text-slate-500">Dataset</div><div className="font-semibold">{run.datasetName || '-'}</div>{run.datasetDescription && <div className="text-slate-500">{run.datasetDescription}</div>}</div></div></div></section><section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between"><div><h2 className="font-bold">Case 结果列表</h2><p className="text-sm text-slate-500">列表只展示关键结果信息，点击一行查看完整 case 对话、参考输出和原始 JSON。</p></div><div className="flex flex-wrap gap-2"><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部结果</option><option value="matched">命中</option><option value="mismatched">不命中</option><option value="parse_failed">解析失败</option><option value="failed">API 失败</option></select><select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select></div></div><div className="overflow-hidden rounded-xl border border-slate-200"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-3 py-3">case_id</th><th className="px-3 py-3">结果</th><th className="px-3 py-3">期望 / 预测</th><th className="px-3 py-3">正确答案摘要</th><th className="px-3 py-3">模型输出摘要</th><th className="px-3 py-3">耗时</th><th className="px-3 py-3">操作</th></tr></thead><tbody>{filteredItems.map((item) => <tr key={item.id} className="cursor-pointer border-t border-slate-200 hover:bg-slate-50" onClick={() => setSelectedItem(item)}><td className="px-3 py-3 font-mono font-bold">{item.caseId}</td><td className="px-3 py-3">{item.matched === true ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />命中</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />未命中</Badge>}<div className="mt-1 text-xs text-slate-500">{item.status}</div></td><td className="px-3 py-3"><div><span className="text-xs text-slate-400">expected</span> <b>{item.expectedLabel || '-'}</b></div><div><span className="text-xs text-slate-400">predicted</span> <b>{item.predictedLabel || '-'}</b></div></td><td className="max-w-sm px-3 py-3 text-slate-600">{snippet(item.correctAnswer, 160)}</td><td className="max-w-sm px-3 py-3 text-slate-600">{snippet(item.rawModelOutput || item.errorMessage, 160)}</td><td className="px-3 py-3 whitespace-nowrap">{item.latencyMs ? `${item.latencyMs}ms` : '-'}<div className="text-xs text-slate-500">重试 {item.retryAttempts}</div></td><td className="px-3 py-3"><button onClick={(event) => { event.stopPropagation(); setSelectedItem(item); }} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white">查看详情</button></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-10 text-center text-sm text-slate-500">没有符合筛选条件的 case 明细。</div>}</div></section><section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-2xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] space-y-5 overflow-auto p-5">{run && <RetestPanel caseId={selectedItem.caseId} run={run} />}<CaseConversation item={selectedItem} /></div></div></div>}</main>;
 }
