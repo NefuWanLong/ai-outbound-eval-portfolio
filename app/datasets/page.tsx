@@ -10,6 +10,8 @@ import {
   FileJson,
   FolderUp,
   Link2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   RefreshCw,
@@ -151,6 +153,7 @@ export default function DatasetsPage() {
   const [labelFilter, setLabelFilter] = useState('');
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
+  const [datasetPanelOpen, setDatasetPanelOpen] = useState(true);
   const [message, setMessage] = useState('');
   const [report, setReport] = useState<ImportReport>(null);
   const [duplicateStrategy, setDuplicateStrategy] = useState<'overwrite' | 'skip' | 'version'>('overwrite');
@@ -442,8 +445,33 @@ export default function DatasetsPage() {
             </div>
           )}
 
-          <section className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
+          <section className={`grid gap-5 ${datasetPanelOpen ? 'xl:grid-cols-[280px_minmax(0,1fr)]' : 'xl:grid-cols-[52px_minmax(0,1fr)]'}`}>
+            {!datasetPanelOpen ? (
+              <aside className="hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-sm xl:flex xl:flex-col xl:items-center">
+                <button
+                  onClick={() => setDatasetPanelOpen(true)}
+                  title="展开 Dataset 列表"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <PanelLeftOpen className="h-5 w-5" />
+                </button>
+                <div className="mt-2 flex flex-col items-center gap-1 [writing-mode:vertical-rl]">
+                  <span className="text-xs font-semibold tracking-wide text-slate-500">Dataset 列表</span>
+                  <span className="rounded-full bg-slate-100 px-1.5 py-1 text-[11px] font-semibold text-slate-500">{datasets.length}</span>
+                </div>
+              </aside>
+            ) : (
             <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="text-sm font-bold text-slate-900">Dataset 列表</span>
+                <button
+                  onClick={() => setDatasetPanelOpen(false)}
+                  title="收起 Dataset 列表"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <PanelLeftClose className="h-4 w-4" />
+                </button>
+              </div>
               <form onSubmit={handleSearchSubmit} className="mb-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
                 <Search className="h-4 w-4" />
                 <input value={datasetSearch} onChange={(e) => setDatasetSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Dataset" />
@@ -497,6 +525,7 @@ export default function DatasetsPage() {
               </div>
               {datasets.length === 0 && <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">暂无 Dataset，请先新建。</div>}
             </aside>
+            )}
 
             <section className="min-w-0 space-y-5">
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
