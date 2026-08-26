@@ -23,8 +23,10 @@ export async function GET(request: Request) {
   const batchKey = searchParams.get('batchKey'); // 某一次运行/批次：matrix_batch_id 或单次 run id
 
   // 统一构建过滤条件
+  // 注意：run_scope = 'single' 是「case 结果列表」里针对单个 case 的即时重测，
+  // 结果只在 case 详情内联展示，不计入结果汇总。这里显式排除。
   const params: string[] = [];
-  const conditions: string[] = ["r.status = 'completed'"];
+  const conditions: string[] = ["r.status = 'completed'", "r.run_scope <> 'single'"];
   const add = (build: (i: number) => string, value: string) => {
     params.push(value);
     conditions.push(build(params.length));
