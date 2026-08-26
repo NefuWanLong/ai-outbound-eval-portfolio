@@ -227,7 +227,6 @@ export default function AnalyticsPage() {
             <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
               <BarChart3 className="h-5 w-5 text-blue-600" /> 结果汇总
             </h1>
-            <p className="mt-1 text-sm text-slate-500">默认展示全部运行结果（最新的在最上面）。</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
