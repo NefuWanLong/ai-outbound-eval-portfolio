@@ -149,6 +149,8 @@ export default function DatasetsPage() {
   const [caseSearch, setCaseSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [labelFilter, setLabelFilter] = useState('');
+  const [pageSize, setPageSize] = useState(20);
+  const [page, setPage] = useState(1);
   const [message, setMessage] = useState('');
   const [report, setReport] = useState<ImportReport>(null);
   const [duplicateStrategy, setDuplicateStrategy] = useState<'overwrite' | 'skip' | 'version'>('overwrite');
@@ -400,6 +402,16 @@ export default function DatasetsPage() {
     { label: '缺 JSON', value: selected?.missingJsonCases || 0, Icon: XCircle, tone: 'sky' },
   ];
 
+  const totalPages = Math.max(1, Math.ceil(cases.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pagedCases = useMemo(
+    () => cases.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [cases, currentPage, pageSize]
+  );
+
+  // 数据集切换、筛选、每页条数变化时回到第 1 页
+  useEffect(() => { setPage(1); }, [selectedId, statusFilter, labelFilter, caseSearch, pageSize, cases.length]);
+
   return (
     <main className="flex min-h-screen bg-slate-100 text-slate-950">
       <Sidebar />
@@ -604,7 +616,7 @@ export default function DatasetsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {cases.map((item) => {
+                      {pagedCases.map((item) => {
                         const meta = statusMeta[item.status];
                         return (
                           <tr key={item.id} className={`border-t border-slate-200 ${meta?.row || ''}`}>
@@ -646,6 +658,41 @@ export default function DatasetsPage() {
                   </table>
                   {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 Case，请导入 JSON 或 CSV。</div>}
                 </div>
+
+                {cases.length > 0 && (
+                  <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-500">每页</span>
+                      <select
+                        value={pageSize}
+                        onChange={(e) => setPageSize(Number(e.target.value))}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-bold text-slate-700"
+                      >
+                        <option value={20}>20</option>
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                      </select>
+                      <span className="text-slate-500">条 · 共 {cases.length} 条</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        disabled={currentPage <= 1}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        上一页
+                      </button>
+                      <span className="min-w-[72px] text-center font-bold text-slate-700">{currentPage} / {totalPages}</span>
+                      <button
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                        disabled={currentPage >= totalPages}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        下一页
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           </section>
