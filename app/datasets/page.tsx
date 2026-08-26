@@ -603,7 +603,7 @@ export default function DatasetsPage() {
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-left text-sm">
+                  <table className="w-full min-w-[1080px] text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                       <tr>
                         <th className="px-3 py-3">case_id</th>
@@ -631,11 +631,11 @@ export default function DatasetsPage() {
                               </div>
                             </td>
                             <td className="px-3 py-4 align-top"><LabelBadge label={item.csvLabel} /></td>
-                            <td className="max-w-[280px] px-3 py-4 align-top text-slate-700">
+                            <td className="w-[320px] min-w-[240px] px-3 py-4 align-top text-slate-700">
                               <div className="line-clamp-3 leading-6">{item.csvDescription || '-'}</div>
                             </td>
                             <td className="px-3 py-4 align-top"><StatusBadge status={item.status} /></td>
-                            <td className="max-w-[220px] px-3 py-4 align-top text-slate-500">
+                            <td className="w-[280px] min-w-[200px] px-3 py-4 align-top text-slate-500">
                               <div className="flex items-start gap-2">
                                 <span className="line-clamp-3 leading-6">{item.csvGroundTruth || '-'}</span>
                                 {item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer" className="mt-1 shrink-0"><Link2 className="h-3.5 w-3.5 text-slate-400" /></a>}
