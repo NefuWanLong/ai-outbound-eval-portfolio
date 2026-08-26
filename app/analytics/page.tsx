@@ -227,7 +227,7 @@ export default function AnalyticsPage() {
             <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
               <BarChart3 className="h-5 w-5 text-blue-600" /> 结果汇总
             </h1>
-            <p className="mt-1 text-sm text-slate-500">默认展示全部运行结果（最新的在最上面），可通过「运行批次」切换只看某个批次。</p>
+            <p className="mt-1 text-sm text-slate-500">默认展示全部运行结果（最新的在最上面）。</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -259,24 +259,6 @@ export default function AnalyticsPage() {
               {modelSelectOptions.map((m) => (
                 <option key={m.key} value={m.key}>{m.model}（{providerLabel(m.provider)}）</option>
               ))}
-            </select>
-            <select
-              value={effectiveView}
-              onChange={(e) => setBatchView(e.target.value)}
-              className="max-w-[320px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
-            >
-              <option value={ALL_BATCHES}>全部运行批次</option>
-              {allBatches.map((b, idx) => {
-                const isMatrix = b.runCount > 1;
-                const summary = isMatrix
-                  ? `矩阵 ${b.promptCount}P×${b.modelCount}M`
-                  : `${b.runs[0]?.promptName || '-'} / ${b.runs[0]?.model || '-'}`;
-                return (
-                  <option key={b.batchKey} value={b.batchKey}>
-                    {idx === 0 ? '最新 · ' : ''}{formatDate(b.startedAt)} · {summary}
-                  </option>
-                );
-              })}
             </select>
             {hasFilter && (
               <button
