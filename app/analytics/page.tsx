@@ -118,6 +118,8 @@ export default function AnalyticsPage() {
   const [error, setError] = useState<string | null>(null);
   const [pendingBatch, setPendingBatch] = useState<Batch | null>(null);
   const [deletingKey, setDeletingKey] = useState('');
+  const [pageSize, setPageSize] = useState(20);
+  const [page, setPage] = useState(1);
 
   // 初始若带 ?datasetId= 则限定 Dataset 范围（沿用运行结果页的跳转能力）
   useEffect(() => {
@@ -187,6 +189,16 @@ export default function AnalyticsPage() {
     if (effectiveView === ALL_BATCHES) return allBatches;
     return allBatches.filter((b) => b.batchKey === effectiveView);
   }, [allBatches, effectiveView]);
+
+  const totalPages = Math.max(1, Math.ceil(visibleBatches.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pagedBatches = useMemo(
+    () => visibleBatches.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [visibleBatches, currentPage, pageSize]
+  );
+
+  // 筛选、每页条数或批次总数变化时回到第 1 页
+  useEffect(() => { setPage(1); }, [effectiveView, pageSize, visibleBatches.length]);
 
   const hasFilter = Boolean(datasetId || promptId || model || (batchView && batchView !== ALL_BATCHES));
   function clearFilters() {
@@ -290,9 +302,41 @@ export default function AnalyticsPage() {
 
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
-            {visibleBatches.map((b, idx) => (
+            {pagedBatches.map((b, idx) => (
               <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} expandFirst={idx === 0} />
             ))}
+            <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-slate-500">每页</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-bold text-slate-700"
+                >
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
+                <span className="text-slate-500">个批次 · 共 {visibleBatches.length} 个</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage <= 1}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  上一页
+                </button>
+                <span className="text-xs font-semibold text-slate-500">{currentPage} / {totalPages}</span>
+                <button
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={currentPage >= totalPages}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  下一页
+                </button>
+              </div>
+            </div>
           </div>
         ) : null}
       </main>

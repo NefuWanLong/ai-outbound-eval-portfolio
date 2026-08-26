@@ -233,6 +233,8 @@ export default function WorkbenchPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [labelFilter, setLabelFilter] = useState('');
+  const [casePageSize, setCasePageSize] = useState(20);
+  const [casePage, setCasePage] = useState(1);
   const [concurrency, setConcurrency] = useState(3);
   const [retryCount, setRetryCount] = useState(1);
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('default');
@@ -760,6 +762,16 @@ export default function WorkbenchPage() {
   const testableCaseIds = cases.filter((item) => item.testable).map((item) => item.id);
   const allTestableSelected = testableCaseIds.length > 0 && testableCaseIds.every((id) => selectedCaseIds.includes(id));
 
+  const caseTotalPages = Math.max(1, Math.ceil(cases.length / casePageSize));
+  const caseCurrentPage = Math.min(casePage, caseTotalPages);
+  const pagedCases = useMemo(
+    () => cases.slice((caseCurrentPage - 1) * casePageSize, caseCurrentPage * casePageSize),
+    [cases, caseCurrentPage, casePageSize]
+  );
+
+  // 数据集切换、筛选、每页条数变化时回到第 1 页
+  useEffect(() => { setCasePage(1); }, [selectedDatasetId, statusFilter, labelFilter, search, casePageSize, cases.length]);
+
   function toggleSelectAll() {
     setSelectedCaseIds(allTestableSelected ? [] : testableCaseIds);
   }
@@ -1249,7 +1261,7 @@ export default function WorkbenchPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {cases.map((item) => {
+                      {pagedCases.map((item) => {
                         const statusMeta = getCaseStatusMeta(item.status);
                         return (
                           <tr key={item.id} className="border-t border-slate-200">
@@ -1266,6 +1278,40 @@ export default function WorkbenchPage() {
                   </table>
                   {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 JSON 和 CSV。</div>}
                 </div>
+                {cases.length > 0 && (
+                  <div className="mt-3 flex flex-col gap-3 border-t border-slate-100 pt-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-500">每页</span>
+                      <select
+                        value={casePageSize}
+                        onChange={(e) => setCasePageSize(Number(e.target.value))}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-bold text-slate-700"
+                      >
+                        <option value={20}>20</option>
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                      </select>
+                      <span className="text-slate-500">条 · 共 {cases.length} 条</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setCasePage((p) => Math.max(1, p - 1))}
+                        disabled={caseCurrentPage <= 1}
+                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        上一页
+                      </button>
+                      <span className="text-xs font-semibold text-slate-500">{caseCurrentPage} / {caseTotalPages}</span>
+                      <button
+                        onClick={() => setCasePage((p) => Math.min(caseTotalPages, p + 1))}
+                        disabled={caseCurrentPage >= caseTotalPages}
+                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        下一页
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           </section>
