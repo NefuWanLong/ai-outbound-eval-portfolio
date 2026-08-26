@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Database, PieChart, TerminalSquare, Users } from 'lucide-react';
+import { Activity, Bug, Database, PieChart, TerminalSquare, Users } from 'lucide-react';
 import { useCurrentUser } from '@/lib/use-current-user';
 
 const navItems = [
   { href: '/workbench', label: '评测工作台', icon: Activity },
+  { href: '/debug', label: '单次调试', icon: Bug },
   { href: '/prompts', label: 'Prompt 管理', icon: TerminalSquare },
   { href: '/datasets', label: 'Dataset 管理', icon: Database },
   { href: '/analytics', label: '结果汇总', icon: PieChart },

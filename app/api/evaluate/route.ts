@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { parseCaseLabel, runEvaluation, type Provider } from '@/lib/model-gateway';
+import { isReasoningEffort, parseCaseLabel, runEvaluation, type Provider } from '@/lib/model-gateway';
 import { guardAdmin } from '@/lib/current-user';
 
 const VALID_PROVIDERS = new Set<Provider>(['codex', 'claude']);
@@ -34,11 +34,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'expectedLabel must be goodcase or badcase' }, { status: 400 });
     }
 
+    const reasoningEffort = isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : undefined;
+
     const result = await runEvaluation({
       provider,
       model: String(body.model || ''),
       systemPrompt: body.systemPrompt,
       caseJson: body.caseJson,
+      reasoningEffort,
     });
 
     return NextResponse.json({
