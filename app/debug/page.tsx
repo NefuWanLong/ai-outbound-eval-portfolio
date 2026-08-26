@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Bug, Loader2, Play, Timer } from 'lucide-react';
+import { Bug, Loader2, MessageCircleQuestion, Play, Send, Timer } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 
 type Provider = 'claude' | 'codex';
@@ -68,6 +68,8 @@ type DebugResult = {
   latencyMs: number;
 };
 
+type ChatTurn = { role: 'user' | 'assistant'; content: string };
+
 const DEBUG_PREFS_KEY = 'prompteval.debug.prefs.v1';
 
 type DebugPrefs = {
@@ -118,6 +120,12 @@ export default function DebugPage() {
   const [result, setResult] = useState<DebugResult | null>(null);
   const [restored, setRestored] = useState(false);
 
+  // 追问对话：基于刚才的 case 上下文继续提问
+  const [followUps, setFollowUps] = useState<ChatTurn[]>([]);
+  const [followUpInput, setFollowUpInput] = useState('');
+  const [followUpRunning, setFollowUpRunning] = useState(false);
+  const [followUpError, setFollowUpError] = useState('');
+
   // 首次挂载时恢复上次输入，避免切换页面后内容丢失
   useEffect(() => {
     const prefs = readDebugPrefs();
@@ -156,6 +164,8 @@ export default function DebugPage() {
   async function runDebug() {
     setError('');
     setResult(null);
+    setFollowUps([]);
+    setFollowUpError('');
 
     if (!systemPrompt.trim()) {
       setError('请先填写 System Prompt');
@@ -204,6 +214,49 @@ export default function DebugPage() {
       setError(err instanceof Error ? err.message : '调试运行失败');
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function askFollowUp() {
+    if (!result) return;
+    const question = followUpInput.trim();
+    if (!question) {
+      setFollowUpError('请先输入追问内容');
+      return;
+    }
+    setFollowUpError('');
+
+    // 拼出完整对话历史：首轮的 case JSON + 模型输出，接着历次追问，再加本次问题
+    const history: ChatTurn[] = [
+      { role: 'user', content: caseJsonText },
+      { role: 'assistant', content: result.rawModelOutput },
+      ...followUps,
+      { role: 'user', content: question },
+    ];
+
+    // 先把用户问题上屏，输入框清空
+    setFollowUps((prev) => [...prev, { role: 'user', content: question }]);
+    setFollowUpInput('');
+    setFollowUpRunning(true);
+    try {
+      const response = await fetch('/api/debug/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: result.provider,
+          model: result.model,
+          systemPrompt,
+          messages: history,
+          reasoningEffort: reasoningEffort === 'default' ? undefined : reasoningEffort,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '追问失败');
+      setFollowUps((prev) => [...prev, { role: 'assistant', content: data.reply ?? '（空回复）' }]);
+    } catch (err) {
+      setFollowUpError(err instanceof Error ? err.message : '追问失败');
+    } finally {
+      setFollowUpRunning(false);
     }
   }
 
@@ -294,7 +347,7 @@ export default function DebugPage() {
                     </div>
                     <div>
                       <div className="mb-1 text-xs font-bold text-slate-500">模型原始输出</div>
-                      <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-100">{result.rawModelOutput || '（空输出）'}</pre>
+                      <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 text-slate-800">{result.rawModelOutput || '（空输出）'}</pre>
                     </div>
                   </div>
                 )}
@@ -365,6 +418,83 @@ export default function DebugPage() {
                     {REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.note}
                   </span>
                 </label>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="mb-1 flex items-center gap-2">
+                  <MessageCircleQuestion className="h-4 w-4 text-blue-600" />
+                  <h2 className="font-bold">追问</h2>
+                </div>
+                <p className="mb-3 text-[11px] leading-4 text-slate-400">
+                  基于上方运行的 case 继续提问，模型会带着刚才的 Prompt、JSON 和输出上下文回答。
+                </p>
+
+                {!result ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-400">
+                    先运行一次调试，之后就能在这里接着追问。
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {followUps.length > 0 && (
+                      <div className="max-h-80 space-y-2 overflow-auto pr-1">
+                        {followUps.map((turn, index) => (
+                          <div
+                            key={index}
+                            className={turn.role === 'user' ? 'flex justify-end' : 'flex justify-start'}
+                          >
+                            <div
+                              className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-xs leading-5 ${
+                                turn.role === 'user'
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-100 text-slate-800 ring-1 ring-slate-200'
+                              }`}
+                            >
+                              {turn.content}
+                            </div>
+                          </div>
+                        ))}
+                        {followUpRunning && (
+                          <div className="flex justify-start">
+                            <div className="inline-flex items-center gap-1.5 rounded-2xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 ring-1 ring-slate-200">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />思考中…
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {followUpError && (
+                      <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-700">
+                        {followUpError}
+                      </div>
+                    )}
+
+                    <div className="flex items-end gap-2">
+                      <textarea
+                        value={followUpInput}
+                        onChange={(e) => setFollowUpInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault();
+                            if (!followUpRunning) askFollowUp();
+                          }
+                        }}
+                        rows={2}
+                        className="min-h-[2.5rem] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs leading-5 outline-none focus:border-blue-500"
+                        placeholder="手动输入追问内容，比如“为什么判成 badcase？”（⌘/Ctrl + Enter 发送）"
+                      />
+                      <button
+                        type="button"
+                        onClick={askFollowUp}
+                        disabled={followUpRunning || !followUpInput.trim()}
+                        className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        {followUpRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                        发送
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </aside>
           </section>

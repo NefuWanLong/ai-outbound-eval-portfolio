@@ -167,6 +167,119 @@ async function callResponses(input: EvaluateRequest, model: string, casePayload:
   return textParts.join('').trim();
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatRequest {
+  provider: Provider;
+  model: string;
+  systemPrompt: string;
+  messages: ChatMessage[];
+  reasoningEffort?: ReasoningEffort;
+}
+
+export interface ChatResponse {
+  provider: Provider;
+  model: string;
+  reply: string;
+  latencyMs: number;
+}
+
+// 追问对话的输出预算：回答可能较长，给足空间。
+const CHAT_OUTPUT_TOKENS: Record<ReasoningEffort, number> = {
+  minimal: 1024,
+  low: 2048,
+  medium: 4096,
+  high: 8192,
+};
+
+function chatOutputBudget(effort?: ReasoningEffort) {
+  return effort ? CHAT_OUTPUT_TOKENS[effort] : 2048;
+}
+
+async function chatViaCompletions(input: ChatRequest, model: string) {
+  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getApiKey()}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: input.systemPrompt },
+        ...input.messages.map((m) => ({ role: m.role, content: m.content })),
+      ],
+      temperature: 0,
+      max_tokens: chatOutputBudget(input.reasoningEffort),
+      ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await readError(response);
+    throw new Error(`Model API ${response.status}: ${errorText.slice(0, 800)}`);
+  }
+
+  const data = await response.json();
+  return String(data?.choices?.[0]?.message?.content ?? '').trim();
+}
+
+async function chatViaResponses(input: ChatRequest, model: string) {
+  const body: Record<string, unknown> = {
+    model,
+    instructions: input.systemPrompt,
+    input: input.messages.map((m) => ({ role: m.role, content: m.content })),
+    max_output_tokens: chatOutputBudget(input.reasoningEffort),
+  };
+  if (input.reasoningEffort) {
+    body.reasoning = { effort: input.reasoningEffort };
+  }
+
+  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/responses`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getApiKey()}`,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const errorText = await readError(response);
+    throw new Error(`Model API ${response.status}: ${errorText.slice(0, 800)}`);
+  }
+
+  const data = await response.json();
+  const outputText = String(data?.output_text ?? '').trim();
+  if (outputText) return outputText;
+
+  const textParts = Array.isArray(data?.output)
+    ? data.output.flatMap((item: { content?: Array<{ text?: string; type?: string }> }) =>
+        Array.isArray(item?.content) ? item.content.map((part) => part.text || '').filter(Boolean) : []
+      )
+    : [];
+  return textParts.join('').trim();
+}
+
+export async function runChat(input: ChatRequest): Promise<ChatResponse> {
+  const startedAt = Date.now();
+  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
+
+  const reply = input.provider === 'codex'
+    ? await chatViaResponses(input, model)
+    : await chatViaCompletions(input, model);
+
+  return {
+    provider: input.provider,
+    model,
+    reply,
+    latencyMs: Date.now() - startedAt,
+  };
+}
+
 export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateResponse> {
   const startedAt = Date.now();
   const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
