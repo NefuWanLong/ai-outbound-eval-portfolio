@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
@@ -938,7 +939,7 @@ export default function WorkbenchPage() {
                     <span className="truncate text-slate-500">整体准确率 {overallAcc === null ? '—' : `${overallAcc}%`}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <a href={resultHref} className="text-sm font-bold text-blue-600 transition hover:text-blue-700">查看结果</a>
+                    <Link href={resultHref} prefetch className="text-sm font-bold text-blue-600 transition hover:text-blue-700">查看结果</Link>
                     <button type="button" onClick={() => setFinishedCollapsed(false)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-bold text-slate-500 transition hover:text-slate-900">
                       展开
                     </button>
@@ -962,9 +963,9 @@ export default function WorkbenchPage() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <a href={resultHref} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700">
+                    <Link href={resultHref} prefetch className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700">
                       <BarChart3 className="h-4 w-4" />查看运行结果
-                    </a>
+                    </Link>
                     <button type="button" onClick={() => setFinishedCollapsed(true)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-bold text-slate-500 transition hover:text-slate-900">
                       收起
                     </button>
