@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet } from '@/lib/client-cache';
@@ -468,12 +469,13 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
                     <td className="px-5 py-3 text-right text-slate-400 tabular-nums">{r.parseFailed + r.apiFailed}</td>
                     <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
                     <td className="px-5 py-3 text-right">
-                      <a
+                      <Link
                         href={`/runs/${r.runId}`}
+                        prefetch
                         className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
                       >
                         查看详情<ExternalLink className="h-3 w-3" />
-                      </a>
+                      </Link>
                     </td>
                   </tr>
                   {isOpen ? (

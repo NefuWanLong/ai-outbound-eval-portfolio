@@ -76,12 +76,52 @@ function extractRealName(data: unknown): string | null {
 }
 
 /**
+ * 身份解析短时缓存。
+ *
+ * 背景：严格鉴权下，每个数据请求都会走 getCurrentUser，实时 fetch 一次公司用户信息
+ * 接口来核对登录名+姓名。这带来两个问题：① 每次跳转/刷新都要等一次外部往返，页面卡；
+ * ② 外部接口偶尔抖动就直接判未登录（“有时候不显示”）。
+ *
+ * 这里按 cookie 缓存解析结果一小段时间（TTL），同一用户在窗口内的后续请求直接命中缓存，
+ * 不再打外部接口。严格鉴权规则完全不变——缓存的只是「这份 cookie 解析出的身份」，
+ * 命中与否都仍要过成员表校验（getCurrentMember 不缓存）。
+ */
+const USER_CACHE_TTL_MS = 60_000;
+type UserCacheEntry = { value: CurrentUser | null; expiresAt: number };
+const userCache = new Map<string, UserCacheEntry>();
+
+/** 简单哈希 cookie 作为缓存键，避免把整段 cookie（含 token）当 key 留在内存。 */
+function cookieCacheKey(cookies: string): string {
+  let h = 0;
+  for (let i = 0; i < cookies.length; i++) {
+    h = (Math.imul(31, h) + cookies.charCodeAt(i)) | 0;
+  }
+  return String(h);
+}
+
+/** 清理过期缓存条目，避免 Map 无限增长。 */
+function pruneUserCache(now: number) {
+  userCache.forEach((entry, key) => {
+    if (entry.expiresAt <= now) userCache.delete(key);
+  });
+}
+
+/**
  * 基于请求 cookie 解析当前登录用户（userid + 展示名）。
  * 未登录 / 解析失败返回 null。
+ *
+ * 带 60s 短时缓存：同一 cookie 在窗口内复用上次解析结果，避免每个请求都打外部接口。
  */
 export async function getCurrentUser(request: Request): Promise<CurrentUser | null> {
   const cookies = request.headers.get('cookie') || '';
   if (!cookies) return null;
+
+  const now = Date.now();
+  const cacheKey = cookieCacheKey(cookies);
+  const cached = userCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
 
   try {
     const response = await fetch(USER_INFO_URL, {
@@ -95,6 +135,7 @@ export async function getCurrentUser(request: Request): Promise<CurrentUser | nu
     });
 
     if (!response.ok) {
+      // 解析失败不写缓存：下次请求立即重试，避免把一次抖动固化 60s。
       return null;
     }
 
@@ -103,12 +144,15 @@ export async function getCurrentUser(request: Request): Promise<CurrentUser | nu
     // 身份主键 = 登录名。解析不到登录名视为无法确认身份。
     if (!loginName) return null;
     const realName = extractRealName(data);
-    return {
+    const user: CurrentUser = {
       userId: loginName,
       loginName,
       realName,
       displayName: realName ?? loginName,
     };
+    pruneUserCache(now);
+    userCache.set(cacheKey, { value: user, expiresAt: now + USER_CACHE_TTL_MS });
+    return user;
   } catch (error) {
     console.error('[current-user] 解析用户身份失败:', error);
     return null;
