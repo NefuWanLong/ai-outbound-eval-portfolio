@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
-import { isReasoningEffort, runChat, type ChatMessage, type Provider } from '@/lib/model-gateway';
+import { isReasoningEffort, runChat, type ChatMessage } from '@/lib/model-gateway';
 import { guardAdmin } from '@/lib/current-user';
-
-const VALID_PROVIDERS = new Set<Provider>(['codex', 'claude']);
 
 function normalizeMessages(value: unknown): ChatMessage[] | null {
   if (!Array.isArray(value)) return null;
@@ -23,11 +21,8 @@ export async function POST(request: Request) {
   if (denied) return denied;
   try {
     const body = await request.json();
-    const provider = body.provider as Provider;
-
-    if (!VALID_PROVIDERS.has(provider)) {
-      return NextResponse.json({ error: 'provider must be codex or claude' }, { status: 400 });
-    }
+    const model = String(body.model || '').trim();
+    if (!model) return NextResponse.json({ error: 'model is required' }, { status: 400 });
 
     if (!body.systemPrompt || typeof body.systemPrompt !== 'string') {
       return NextResponse.json({ error: 'systemPrompt is required' }, { status: 400 });
@@ -41,8 +36,7 @@ export async function POST(request: Request) {
     const reasoningEffort = isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : undefined;
 
     const result = await runChat({
-      provider,
-      model: String(body.model || ''),
+      model,
       systemPrompt: body.systemPrompt,
       messages,
       reasoningEffort,

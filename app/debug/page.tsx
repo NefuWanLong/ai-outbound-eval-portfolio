@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bug, Loader2, MessageCircleQuestion, Play, Send, Timer } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
-import { isProviderValue, providerLabel, readModelCatalog, type ModelCatalog, type Provider } from '@/lib/model-catalog';
 
 type ReasoningEffort = 'default' | 'minimal' | 'low' | 'medium' | 'high';
 
@@ -26,8 +25,9 @@ const sampleJson = `{
   ]
 }`;
 
+type AvailableModel = { id: string; name: string };
+
 type DebugResult = {
-  provider: Provider;
   model: string;
   rawModelOutput: string;
   predictedLabel: 'goodcase' | 'badcase' | 'unknown';
@@ -36,11 +36,10 @@ type DebugResult = {
 
 type ChatTurn = { role: 'user' | 'assistant'; content: string };
 
-const DEBUG_PREFS_KEY = 'prompteval.debug.prefs.v2';
+const DEBUG_PREFS_KEY = 'prompteval.debug.prefs.v3';
 
 type DebugPrefs = {
-  provider?: Provider;
-  modelByProvider?: Record<Provider, string>;
+  model?: string;
   systemPrompt?: string;
   caseJsonText?: string;
   reasoningEffort?: ReasoningEffort;
@@ -74,13 +73,9 @@ function labelTone(label: string) {
 }
 
 export default function DebugPage() {
-  const [provider, setProvider] = useState<Provider>('claude');
-  const [modelByProvider, setModelByProvider] = useState<Record<Provider, string>>({
-    codex: '',
-    claude: '',
-  });
-  const model = modelByProvider[provider];
-  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>({ codex: [], claude: [] });
+  const [model, setModel] = useState('');
+  const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
+  const [modelsError, setModelsError] = useState('');
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [caseJsonText, setCaseJsonText] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('default');
@@ -99,19 +94,12 @@ export default function DebugPage() {
   useEffect(() => {
     try {
       window.localStorage.removeItem('prompteval.debug.prefs.v1');
+      window.localStorage.removeItem('prompteval.debug.prefs.v2');
     } catch {
       // ignore storage errors
     }
     const prefs = readDebugPrefs();
-    const catalog = readModelCatalog();
-    setModelCatalog(catalog);
-    if (isProviderValue(prefs.provider)) setProvider(prefs.provider);
-    if (prefs.modelByProvider) {
-      setModelByProvider({
-        codex: catalog.codex.some((m) => m.id === prefs.modelByProvider?.codex) ? String(prefs.modelByProvider?.codex) : '',
-        claude: catalog.claude.some((m) => m.id === prefs.modelByProvider?.claude) ? String(prefs.modelByProvider?.claude) : '',
-      });
-    }
+    if (typeof prefs.model === 'string') setModel(prefs.model);
     if (typeof prefs.systemPrompt === 'string') setSystemPrompt(prefs.systemPrompt);
     if (typeof prefs.caseJsonText === 'string') setCaseJsonText(prefs.caseJsonText);
     if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
@@ -120,20 +108,32 @@ export default function DebugPage() {
     setRestored(true);
   }, []);
 
+  // 模型列表来自模型平台 /models
+  useEffect(() => {
+    let active = true;
+    fetch('/api/models')
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        if (data.error) { setModelsError(String(data.error)); return; }
+        const list: AvailableModel[] = Array.isArray(data.models) ? data.models : [];
+        setAvailableModels(list);
+        setModel((current) => current || list[0]?.id || '');
+      })
+      .catch((error) => { if (active) setModelsError(error instanceof Error ? error.message : '加载模型列表失败'); });
+    return () => { active = false; };
+  }, []);
+
   // 输入及结果变化时自动持久化到本地
   useEffect(() => {
     if (!restored) return;
-    saveDebugPrefs({ provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort, result, followUps });
-  }, [restored, provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort, result, followUps]);
+    saveDebugPrefs({ model, systemPrompt, caseJsonText, reasoningEffort, result, followUps });
+  }, [restored, model, systemPrompt, caseJsonText, reasoningEffort, result, followUps]);
 
   const selectedModelMeta = useMemo(
-    () => modelCatalog[provider].find((item) => item.id === model),
-    [modelCatalog, provider, model]
+    () => availableModels.find((item) => item.id === model),
+    [availableModels, model]
   );
-
-  function setModel(value: string) {
-    setModelByProvider((current) => ({ ...current, [provider]: value }));
-  }
 
   async function runDebug() {
     setError('');
@@ -172,7 +172,6 @@ export default function DebugPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider,
           model,
           systemPrompt,
           caseJson,
@@ -182,7 +181,6 @@ export default function DebugPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '调试运行失败');
       setResult({
-        provider: data.provider,
         model: data.model,
         rawModelOutput: data.rawModelOutput ?? '',
         predictedLabel: data.predictedLabel ?? 'unknown',
@@ -221,7 +219,6 @@ export default function DebugPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider: result.provider,
           model: result.model,
           systemPrompt,
           messages: history,
@@ -265,47 +262,18 @@ export default function DebugPage() {
 
           <div className="mb-5 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-500">Provider</span>
-                <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
-                  {(['codex', 'claude'] as Provider[]).map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      onClick={() => setProvider(item)}
-                      className={`rounded-md px-3 py-1 text-xs font-bold transition ${provider === item ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
-                    >
-                      {providerLabel(item)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="hidden h-6 w-px bg-slate-200 sm:block" />
-
               <label className="flex min-w-[240px] flex-1 items-center gap-2">
                 <span className="shrink-0 text-xs font-semibold text-slate-500">模型</span>
-                {modelCatalog[provider].length === 0 ? (
-                  <input
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder="输入模型 ID，或先在评测工作台添加模型"
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                  />
-                ) : (
-                  <select
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                  >
-                    <option value="" disabled>请选择模型</option>
-                    {modelCatalog[provider].map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.id}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                <select
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                >
+                  {availableModels.length === 0 && <option value="">{modelsError || '加载中…'}</option>}
+                  {availableModels.map((item) => (
+                    <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>
+                  ))}
+                </select>
               </label>
 
               <div className="hidden h-6 w-px bg-slate-200 sm:block" />

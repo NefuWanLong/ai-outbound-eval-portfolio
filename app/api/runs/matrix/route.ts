@@ -2,21 +2,16 @@ import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
 import { startEvaluationRun, toRunRecord } from '@/lib/run-utils';
-import { isReasoningEffort, type Provider } from '@/lib/model-gateway';
+import { isReasoningEffort } from '@/lib/model-gateway';
 import { guardAdmin } from '@/lib/current-user';
 
 type MatrixModelInput = {
-  provider: Provider;
   model: string;
 };
 
 type PromptInput = {
   promptId: string;
 };
-
-function isProvider(value: unknown): value is Provider {
-  return value === 'claude' || value === 'codex';
-}
 
 export async function POST(request: Request) {
   const denied = await guardAdmin(request);
@@ -33,9 +28,10 @@ export async function POST(request: Request) {
   const normalizedPrompts = prompts
     .map((item) => ({ promptId: String(item.promptId || '') }))
     .filter((item) => item.promptId);
-  const normalizedModels = models
-    .map((item) => ({ provider: item.provider, model: String(item.model || '') }))
-    .filter((item): item is MatrixModelInput => isProvider(item.provider) && Boolean(item.model));
+  // 兼容两种入参：["model-a"] 或 [{ model: "model-a" }]
+  const normalizedModels: MatrixModelInput[] = models
+    .map((item) => ({ model: String((item as unknown as { model?: unknown })?.model ?? item ?? '').trim() }))
+    .filter((item) => Boolean(item.model));
 
   if (normalizedPrompts.length === 0) return NextResponse.json({ error: 'No valid prompts selected' }, { status: 400 });
   if (normalizedModels.length === 0) return NextResponse.json({ error: 'No valid models selected' }, { status: 400 });
@@ -72,7 +68,6 @@ export async function POST(request: Request) {
         promptVersionId: null,
         matrixBatchId,
         datasetId,
-        provider: modelInput.provider,
         model: modelInput.model,
         systemPrompt: String(prompt.draft_system_prompt || ''),
         runScope,

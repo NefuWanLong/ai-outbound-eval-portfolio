@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
-import { runEvaluation, type Provider, type CaseLabel, type ReasoningEffort } from './model-gateway';
+import { runEvaluation, type CaseLabel, type ReasoningEffort } from './model-gateway';
 import type { EvaluationRunRecord, EvaluationRunItemRecord, RunScope } from './prompt-eval-types';
 
 export function hashPrompt(systemPrompt: string) {
@@ -89,7 +89,6 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     promptVersionId: row.prompt_version_id ? String(row.prompt_version_id) : null,
     matrixBatchId: row.matrix_batch_id ? String(row.matrix_batch_id) : null,
     datasetId: String(row.dataset_id),
-    provider: row.provider as Provider,
     model: String(row.model),
     runScope: row.run_scope as RunScope,
     concurrency: Number(row.concurrency),
@@ -116,7 +115,6 @@ type RunInput = {
   promptVersionId?: string | null;
   matrixBatchId?: string | null;
   datasetId: string;
-  provider: Provider;
   model: string;
   systemPrompt: string;
   runScope: RunScope;
@@ -189,10 +187,10 @@ export async function createEvaluationRun(input: RunInput) {
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, provider, model, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,$15::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'running',$10,$11,$12,$13,$14::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.provider, input.model, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 
@@ -221,7 +219,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       );
 
       const retryResult = await runWithRetry(
-        () => runEvaluation({ provider: input.provider, model: input.model, systemPrompt: input.systemPrompt, caseJson: item.case_json, reasoningEffort: input.reasoningEffort || undefined }),
+        () => runEvaluation({ model: input.model, systemPrompt: input.systemPrompt, caseJson: item.case_json, reasoningEffort: input.reasoningEffort || undefined }),
         input.retryCount,
         async (attempt) => {
           await query(
@@ -287,7 +285,6 @@ export async function executeEvaluationRun(input: RunInput) {
 }
 
 export interface SingleCaseEvaluationInput {
-  provider: Provider;
   model: string;
   systemPrompt: string;
   caseJson: unknown;
@@ -310,7 +307,7 @@ export interface SingleCaseEvaluationResult {
 export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput): Promise<SingleCaseEvaluationResult> {
   const retryCount = Math.max(0, Math.min(2, input.retryCount ?? 1));
   const retryResult = await runWithRetry(
-    () => runEvaluation({ provider: input.provider, model: input.model, systemPrompt: input.systemPrompt, caseJson: input.caseJson, reasoningEffort: input.reasoningEffort || undefined }),
+    () => runEvaluation({ model: input.model, systemPrompt: input.systemPrompt, caseJson: input.caseJson, reasoningEffort: input.reasoningEffort || undefined }),
     retryCount
   );
 

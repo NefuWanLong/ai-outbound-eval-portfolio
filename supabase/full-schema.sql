@@ -81,7 +81,8 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   prompt_version_id uuid references jotl97ayswo1_prompt_versions(id) on delete set null,
   matrix_batch_id uuid,
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
-  provider text not null check (provider in ('claude', 'codex')),
+  -- provider 仅作历史兼容，不再区分 Codex / Claude；所有模型统一走 OpenAI 兼容接口。
+  provider text not null default 'model',
   model text not null,
   run_scope text not null default 'single' check (run_scope in ('single', 'all', 'filtered', 'selected')),
   concurrency integer not null default 3,
@@ -121,7 +122,7 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
 create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
 create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);
 create index if not exists jotl97ayswo1_cases_dataset_idx on jotl97ayswo1_cases(dataset_id, status, case_id);
-create index if not exists jotl97ayswo1_runs_lookup_idx on jotl97ayswo1_evaluation_runs(prompt_id, dataset_id, provider, started_at desc);
+create index if not exists jotl97ayswo1_runs_lookup_idx on jotl97ayswo1_evaluation_runs(prompt_id, dataset_id, model, started_at desc);
 create index if not exists jotl97ayswo1_runs_matrix_batch_idx on jotl97ayswo1_evaluation_runs(matrix_batch_id, started_at desc, id desc);
 create index if not exists jotl97ayswo1_run_items_run_idx on jotl97ayswo1_evaluation_run_items(run_id, case_id);
 

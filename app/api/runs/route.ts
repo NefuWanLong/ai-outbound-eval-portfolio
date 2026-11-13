@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { executeEvaluationRun, toRunRecord } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
-import { isReasoningEffort, type Provider } from '@/lib/model-gateway';
+import { isReasoningEffort } from '@/lib/model-gateway';
 
 export async function GET(request: Request) {
   const denied = await guardMember(request);
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
        select batch_key,
               count(*)::int as batch_run_count,
               count(distinct prompt_id)::int as batch_prompt_count,
-              count(distinct (provider || ':' || model))::int as batch_model_count,
+              count(distinct model)::int as batch_model_count,
               sum(actual_run_cases)::int as batch_actual_cases,
               sum(matched_cases)::int as batch_matched_cases,
               min(started_at) as batch_started_at,
@@ -50,15 +50,12 @@ export async function POST(request: Request) {
   const denied = await guardAdmin(request);
   if (denied) return denied;
   const body = await request.json();
-  const provider = body.provider as Provider;
-  if (provider !== 'claude' && provider !== 'codex') return NextResponse.json({ error: 'provider must be claude or codex' }, { status: 400 });
   if (!body.promptId || !body.datasetId || !body.systemPrompt) return NextResponse.json({ error: 'promptId, datasetId and systemPrompt are required' }, { status: 400 });
   if (!String(body.model || '').trim()) return NextResponse.json({ error: 'model is required：请先选择模型' }, { status: 400 });
 
   const run = await executeEvaluationRun({
     promptId: String(body.promptId),
     datasetId: String(body.datasetId),
-    provider,
     model: String(body.model || ''),
     systemPrompt: String(body.systemPrompt),
     runScope: body.runScope || 'single',

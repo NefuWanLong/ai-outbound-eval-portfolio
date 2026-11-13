@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const datasetId = searchParams.get('datasetId');
   const promptId = searchParams.get('promptId');
-  const model = searchParams.get('model'); // 形如 "claude:xxx" 的 provider:model 组合
+  const model = searchParams.get('model'); // 模型 ID
   const batchKey = searchParams.get('batchKey'); // 某一次运行/批次：matrix_batch_id 或单次 run id
 
   // 统一构建过滤条件
@@ -33,7 +33,7 @@ export async function GET(request: Request) {
   };
   if (datasetId) add((i) => `r.dataset_id = $${i}`, datasetId);
   if (promptId) add((i) => `r.prompt_id = $${i}`, promptId);
-  if (model) add((i) => `(r.provider || ':' || r.model) = $${i}`, model);
+  if (model) add((i) => `r.model = $${i}`, model);
   if (batchKey) add((i) => `coalesce(r.matrix_batch_id, r.id) = $${i}`, batchKey);
 
   try {
@@ -44,7 +44,6 @@ export async function GET(request: Request) {
               r.prompt_id,
               p.name as prompt_name,
               g.name as group_name,
-              r.provider,
               r.model,
               r.dataset_id,
               d.name as dataset_name,
@@ -106,7 +105,6 @@ export async function GET(request: Request) {
       promptId: string;
       promptName: string;
       groupName: string | null;
-      provider: string;
       model: string;
       matched: number;
       mismatched: number;
@@ -160,7 +158,6 @@ export async function GET(request: Request) {
         promptId: String(row.prompt_id),
         promptName: (row.prompt_name as string) || '未命名 Prompt',
         groupName: (row.group_name as string) || null,
-        provider: row.provider as string,
         model: row.model as string,
         matched: Number(row.matched_cases),
         mismatched: Number(row.mismatched_cases),
@@ -177,7 +174,7 @@ export async function GET(request: Request) {
     // 计算每个批次的元信息，批次内 run 按 Prompt 名 + 模型排序
     const batches = Array.from(map.values()).map((b) => {
       const promptIds = new Set(b.runs.map((r) => r.promptId));
-      const modelKeys = new Set(b.runs.map((r) => `${r.provider}:${r.model}`));
+      const modelKeys = new Set(b.runs.map((r) => r.model));
       b.promptCount = promptIds.size;
       b.modelCount = modelKeys.size;
       b.runCount = b.runs.length;

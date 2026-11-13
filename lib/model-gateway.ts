@@ -1,4 +1,3 @@
-export type Provider = 'codex' | 'claude';
 export type CaseLabel = 'goodcase' | 'badcase' | 'unknown';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
 
@@ -12,21 +11,22 @@ export function isReasoningEffort(value: unknown): value is ReasoningEffort {
 // 开启推理后，思考 token 会占用输出预算，64 太小会导致最终答案被吃光 → 空输出 → parse_failed。
 // 最终答案只是 goodcase/badcase，很短，但需要给思考留足空间。
 const OUTPUT_TOKEN_BUDGET: Record<ReasoningEffort, number> = {
-  minimal: 512,
+  minimal: 1024,
   low: 2048,
   medium: 4096,
   high: 8192,
 };
 
-// 未开启推理（未选择思考程度）时保持精简预算。
-const BASE_OUTPUT_TOKENS = 64;
+// 未开启推理（未选择思考程度）时：当前模型即使不传 reasoning_effort 也会先产出
+// reasoning_content，预算太小会把 content 吃空（表现为空输出 / 解析失败），
+// 因此这里也保留足够预算。
+const BASE_OUTPUT_TOKENS = 2048;
 
 function outputTokenBudget(effort?: ReasoningEffort) {
   return effort ? OUTPUT_TOKEN_BUDGET[effort] : BASE_OUTPUT_TOKENS;
 }
 
 export interface EvaluateRequest {
-  provider: Provider;
   model: string;
   systemPrompt: string;
   caseJson: unknown;
@@ -34,7 +34,6 @@ export interface EvaluateRequest {
 }
 
 export interface EvaluateResponse {
-  provider: Provider;
   model: string;
   rawModelOutput: string;
   predictedLabel: CaseLabel;
@@ -106,6 +105,90 @@ async function readError(response: Response) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 可用模型列表：调用模型平台 /models，服务端带 key，短内存缓存。
+// ---------------------------------------------------------------------------
+
+export type AvailableModel = {
+  id: string;
+  name: string;
+  ownedBy: string;
+  contextWindow: number | null;
+  maxOutputTokens: number | null;
+};
+
+const MODELS_CACHE_TTL_MS = 60_000;
+let modelsCache: { at: number; models: AvailableModel[] } | null = null;
+
+type RawModel = {
+  id?: string;
+  owned_by?: string;
+  context_window?: number;
+  max_input_tokens?: number;
+  max_output_tokens?: number;
+};
+
+// 常见厂商缩写，用于把模型 ID 变成更好读的展示名
+const BRAND_NAMES: Record<string, string> = {
+  glm: 'GLM',
+  qwen: 'Qwen',
+  deepseek: 'DeepSeek',
+  doubao: 'Doubao',
+  kimi: 'Kimi',
+  llama: 'Llama',
+  gpt: 'GPT',
+  claude: 'Claude',
+};
+
+/** model-glm-5.3 → GLM-5.3；model-qwen3.8-flash → Qwen3.8-Flash；model-deepseek-v4.1-flash → DeepSeek-V4.1-Flash */
+export function displayModelName(id: string): string {
+  return id
+    .replace(/^model-/i, '')
+    .split('-')
+    .map((part) => {
+      const key = part.toLowerCase();
+      const hit = Object.keys(BRAND_NAMES).find((brand) => key === brand || key.startsWith(brand));
+      if (hit) return BRAND_NAMES[hit] + part.slice(hit.length);
+      return /^[a-z]/i.test(part) ? part.charAt(0).toUpperCase() + part.slice(1) : part;
+    })
+    .join('-');
+}
+
+export async function listAvailableModels(force = false): Promise<AvailableModel[]> {
+  if (!force && modelsCache && Date.now() - modelsCache.at < MODELS_CACHE_TTL_MS) {
+    return modelsCache.models;
+  }
+
+  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/models`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${getApiKey()}` },
+  });
+
+  if (!response.ok) {
+    const errorText = await readError(response);
+    throw new Error(`模型列表接口 ${response.status}: ${errorText.slice(0, 400)}`);
+  }
+
+  const payload = (await response.json()) as { data?: RawModel[] };
+  const models: AvailableModel[] = (Array.isArray(payload.data) ? payload.data : [])
+    .filter((item): item is RawModel & { id: string } => Boolean(item?.id))
+    .map((item) => ({
+      id: String(item.id),
+      name: displayModelName(String(item.id)),
+      ownedBy: String(item.owned_by || ''),
+      contextWindow: Number(item.context_window || item.max_input_tokens || 0) || null,
+      maxOutputTokens: Number(item.max_output_tokens || 0) || null,
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  modelsCache = { at: Date.now(), models };
+  return models;
+}
+
+// ---------------------------------------------------------------------------
+// 调用：所有模型统一走 OpenAI 兼容的 /chat/completions
+// ---------------------------------------------------------------------------
+
 async function callChatCompletions(input: EvaluateRequest, model: string, casePayload: string) {
   const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/chat/completions`, {
     method: 'POST',
@@ -134,50 +217,12 @@ async function callChatCompletions(input: EvaluateRequest, model: string, casePa
   return String(data?.choices?.[0]?.message?.content ?? '').trim();
 }
 
-async function callResponses(input: EvaluateRequest, model: string, casePayload: string) {
-  const body: Record<string, unknown> = {
-    model,
-    instructions: input.systemPrompt,
-    input: casePayload,
-    max_output_tokens: outputTokenBudget(input.reasoningEffort),
-  };
-  if (input.reasoningEffort) {
-    body.reasoning = { effort: input.reasoningEffort };
-  }
-
-  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/responses`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${getApiKey()}`,
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const errorText = await readError(response);
-    throw new Error(`Model API ${response.status}: ${errorText.slice(0, 800)}`);
-  }
-
-  const data = await response.json();
-  const outputText = String(data?.output_text ?? '').trim();
-  if (outputText) return outputText;
-
-  const textParts = Array.isArray(data?.output)
-    ? data.output.flatMap((item: { content?: Array<{ text?: string; type?: string }> }) =>
-        Array.isArray(item?.content) ? item.content.map((part) => part.text || '').filter(Boolean) : []
-      )
-    : [];
-  return textParts.join('').trim();
-}
-
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
 }
 
 export interface ChatRequest {
-  provider: Provider;
   model: string;
   systemPrompt: string;
   messages: ChatMessage[];
@@ -185,7 +230,6 @@ export interface ChatRequest {
 }
 
 export interface ChatResponse {
-  provider: Provider;
   model: string;
   reply: string;
   latencyMs: number;
@@ -231,53 +275,12 @@ async function chatViaCompletions(input: ChatRequest, model: string) {
   return String(data?.choices?.[0]?.message?.content ?? '').trim();
 }
 
-async function chatViaResponses(input: ChatRequest, model: string) {
-  const body: Record<string, unknown> = {
-    model,
-    instructions: input.systemPrompt,
-    input: input.messages.map((m) => ({ role: m.role, content: m.content })),
-    max_output_tokens: chatOutputBudget(input.reasoningEffort),
-  };
-  if (input.reasoningEffort) {
-    body.reasoning = { effort: input.reasoningEffort };
-  }
-
-  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/responses`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${getApiKey()}`,
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const errorText = await readError(response);
-    throw new Error(`Model API ${response.status}: ${errorText.slice(0, 800)}`);
-  }
-
-  const data = await response.json();
-  const outputText = String(data?.output_text ?? '').trim();
-  if (outputText) return outputText;
-
-  const textParts = Array.isArray(data?.output)
-    ? data.output.flatMap((item: { content?: Array<{ text?: string; type?: string }> }) =>
-        Array.isArray(item?.content) ? item.content.map((part) => part.text || '').filter(Boolean) : []
-      )
-    : [];
-  return textParts.join('').trim();
-}
-
 export async function runChat(input: ChatRequest): Promise<ChatResponse> {
   const startedAt = Date.now();
   const model = resolveModel(input.model);
-
-  const reply = input.provider === 'codex'
-    ? await chatViaResponses(input, model)
-    : await chatViaCompletions(input, model);
+  const reply = await chatViaCompletions(input, model);
 
   return {
-    provider: input.provider,
     model,
     reply,
     latencyMs: Date.now() - startedAt,
@@ -288,14 +291,9 @@ export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateRes
   const startedAt = Date.now();
   const model = resolveModel(input.model);
   const casePayload = JSON.stringify(input.caseJson, null, 2);
-
-  // Codex / reasoning models优先使用 Responses API；Claude 等普通模型走 Chat Completions。
-  const rawModelOutput = input.provider === 'codex'
-    ? await callResponses(input, model, casePayload)
-    : await callChatCompletions(input, model, casePayload);
+  const rawModelOutput = await callChatCompletions(input, model, casePayload);
 
   return {
-    provider: input.provider,
     model,
     rawModelOutput,
     predictedLabel: parseCaseLabel(rawModelOutput),

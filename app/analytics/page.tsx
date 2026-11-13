@@ -15,7 +15,6 @@ type RunRow = {
   promptId: string;
   promptName: string;
   groupName: string | null;
-  provider: string;
   model: string;
   matched: number;
   mismatched: number;
@@ -102,16 +101,12 @@ function AccuracyBar({ value }: { value: number | null | undefined }) {
   );
 }
 
-function providerLabel(provider: string) {
-  return provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
-}
-
 export default function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [datasetId, setDatasetId] = useState<string>('');
   const [promptId, setPromptId] = useState<string>('');
-  const [model, setModel] = useState<string>(''); // provider:model
+  const [model, setModel] = useState<string>(''); // 模型 ID
   // 当前查看的批次：null=默认（最新批次），ALL_BATCHES=全部，其余为具体 batchKey
   const [batchView, setBatchView] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -145,9 +140,9 @@ export default function AnalyticsPage() {
 
   const modelSelectOptions = useMemo(() => {
     if (!data?.batches) return [];
-    const map = new Map<string, { key: string; provider: string; model: string }>();
-    for (const b of data.batches) for (const r of b.runs) map.set(`${r.provider}:${r.model}`, { key: `${r.provider}:${r.model}`, provider: r.provider, model: r.model });
-    return Array.from(map.values());
+    const set = new Set<string>();
+    for (const b of data.batches) for (const r of b.runs) set.add(r.model);
+    return Array.from(set).sort((a, b) => a.localeCompare(b)).map((id) => ({ key: id, model: id }));
   }, [data]);
 
   const load = useMemo(
@@ -268,7 +263,7 @@ export default function AnalyticsPage() {
             >
               <option value="">全部模型</option>
               {modelSelectOptions.map((m) => (
-                <option key={m.key} value={m.key}>{m.model}（{providerLabel(m.provider)}）</option>
+                <option key={m.key} value={m.key}>{m.model}</option>
               ))}
             </select>
             {hasFilter && (
@@ -417,7 +412,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
     return [...batch.runs].sort((a, b) => {
       const p = comparePromptName(a.promptName, b.promptName);
       if (p !== 0) return p;
-      return `${a.provider}:${a.model}`.localeCompare(`${b.provider}:${b.model}`);
+      return a.model.localeCompare(b.model);
     });
   }, [batch.runs]);
   // 第一个批次默认展开首行的混淆矩阵
@@ -486,7 +481,6 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
                     </td>
                     <td className="px-5 py-3">
                       <span className="font-medium text-slate-800">{r.model}</span>
-                      <span className="ml-2 text-xs text-slate-400">{providerLabel(r.provider)}</span>
                     </td>
                     <td className="px-5 py-3"><AccuracyBar value={r.accuracy} /></td>
                     <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">{r.matched}</td>

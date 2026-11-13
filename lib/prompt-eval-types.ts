@@ -1,4 +1,4 @@
-import type { CaseLabel, Provider, ReasoningEffort } from './model-gateway';
+import type { CaseLabel, ReasoningEffort } from './model-gateway';
 
 export type PromptVersionType = 'manual' | 'run_snapshot';
 export type CaseStatus = 'ready' | 'missing_json' | 'missing_label' | 'invalid_json' | 'invalid_label' | 'duplicate_pending';
@@ -68,7 +68,6 @@ export interface EvaluationRunRecord {
   promptVersionId: string | null;
   matrixBatchId: string | null;
   datasetId: string;
-  provider: Provider;
   model: string;
   runScope: RunScope;
   concurrency: number;

@@ -5,15 +5,6 @@ import Link from 'next/link';
 import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
-import {
-  findModelMeta,
-  isProviderValue,
-  providerLabel,
-  readModelCatalog,
-  saveModelCatalog,
-  type ModelCatalog,
-  type Provider,
-} from '@/lib/model-catalog';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
@@ -21,8 +12,8 @@ type Dataset = { id: string; name: string; totalCases: number; readyCases: numbe
 type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
 type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; correctAnswer?: string | null };
 type Run = { id: string; matrixBatchId?: string | null; batchKey?: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
-type RunMeta = { id: string; promptId?: string; promptName?: string; provider?: string; model?: string };
-type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; provider: Provider; model: string; totalRuns?: number; runIds?: string[]; runs?: RunMeta[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; parseFailedCases?: number; completedRuns?: number };
+type RunMeta = { id: string; promptId?: string; promptName?: string; model?: string };
+type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; model: string; totalRuns?: number; runIds?: string[]; runs?: RunMeta[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; parseFailedCases?: number; completedRuns?: number };
 type PromptProgress = { key: string; promptName: string; model?: string; matched: number; mismatched: number; parseFailed: number; failed: number; completed: number; total: number };
 type FinishedResult = {
   finishedAt: number;
@@ -40,8 +31,13 @@ type FinishedResult = {
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
 
-// 内置模型配置已清空：模型列表由用户在「模型配置」里自行添加（localStorage 持久化）。
-const EMPTY_MODEL_CATALOG: ModelCatalog = { codex: [], claude: [] };
+type AvailableModel = {
+  id: string;
+  name: string;
+  ownedBy?: string;
+  contextWindow?: number | null;
+  maxOutputTokens?: number | null;
+};
 
 type ReasoningEffort = 'default' | 'minimal' | 'low' | 'medium' | 'high';
 
@@ -53,15 +49,13 @@ const REASONING_EFFORT_OPTIONS: Array<{ id: ReasoningEffort; label: string; note
   { id: 'high', label: 'High', note: '深度思考，最慢最贵' },
 ];
 
-const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v2';
+const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
 
 type WorkbenchPrefs = {
   promptId?: string;
   datasetId?: string;
-  provider?: Provider;
-  modelByProvider?: Record<Provider, string>;
   selectedPromptIds?: string[];
-  selectedModels?: Array<{ provider: Provider; model: string }>;
+  selectedModels?: string[];
   search?: string;
   statusFilter?: string;
   labelFilter?: string;
@@ -189,16 +183,10 @@ export default function WorkbenchPage() {
   const [selectedGroupId, setSelectedGroupId] = useState('');
   const [selectedDatasetId, setSelectedDatasetId] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
-  const [provider, setProvider] = useState<Provider>('codex');
-  const [modelByProvider, setModelByProvider] = useState<Record<Provider, string>>({
-    codex: '',
-    claude: '',
-  });
-  const [selectedModels, setSelectedModels] = useState<Array<{ provider: Provider; model: string }>>([]);
-  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>(EMPTY_MODEL_CATALOG);
-  const [newModelName, setNewModelName] = useState('');
-  const [showAddModel, setShowAddModel] = useState(false);
-  const model = modelByProvider[provider] || '';
+  const [selectedModels, setSelectedModels] = useState<string[]>([]);
+  const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(true);
+  const [modelsError, setModelsError] = useState('');
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -300,31 +288,19 @@ export default function WorkbenchPage() {
   }
 
   useEffect(() => {
-    // 旧的模型配置缓存已废弃，进入工作台时清理掉
+    // 旧版 prefs / 模型配置缓存已废弃，进入工作台时清理掉
     try {
       window.localStorage.removeItem('prompteval.workbench.prefs.v1');
+      window.localStorage.removeItem('prompteval.workbench.prefs.v2');
+      window.localStorage.removeItem('prompteval.models.v1');
     } catch {
       // ignore storage errors
     }
     const prefs = readWorkbenchPrefs();
-    const catalog = readModelCatalog();
-    setModelCatalog(catalog);
     if (prefs.promptId) setSelectedPromptId(prefs.promptId);
     if (prefs.datasetId) setSelectedDatasetId(prefs.datasetId);
-    if (isProviderValue(prefs.provider)) setProvider(prefs.provider);
-    const savedModels = prefs.modelByProvider;
-    if (savedModels) {
-      setModelByProvider({
-        codex: catalog.codex.some((item) => item.id === savedModels.codex) ? String(savedModels.codex) : '',
-        claude: catalog.claude.some((item) => item.id === savedModels.claude) ? String(savedModels.claude) : '',
-      });
-    }
     if (Array.isArray(prefs.selectedModels)) {
-      setSelectedModels(
-        prefs.selectedModels.filter(
-          (item) => isProviderValue(item.provider) && catalog[item.provider].some((option) => option.id === item.model)
-        )
-      );
+      setSelectedModels(prefs.selectedModels.filter((item): item is string => typeof item === 'string' && Boolean(item)));
     }
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
@@ -359,13 +335,33 @@ export default function WorkbenchPage() {
     loadBase();
   }, []);
 
+  // 模型列表来自模型平台 /models（服务端带 key 查询）
+  async function loadModels(force = false) {
+    setModelsLoading(true);
+    setModelsError('');
+    try {
+      const response = await fetch(`/api/models${force ? '?refresh=1' : ''}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '加载模型列表失败');
+      const list: AvailableModel[] = Array.isArray(data.models) ? data.models : [];
+      setAvailableModels(list);
+      setSelectedModels((current) => current.filter((id) => list.some((item) => item.id === id)));
+    } catch (error) {
+      setModelsError(error instanceof Error ? error.message : '加载模型列表失败');
+    } finally {
+      setModelsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadModels();
+  }, []);
+
   useEffect(() => {
     if (!prefsReady) return;
     saveWorkbenchPrefs({
       promptId: selectedPromptId,
       datasetId: selectedDatasetId,
-      provider,
-      modelByProvider,
       selectedPromptIds,
       selectedModels,
       search,
@@ -376,7 +372,7 @@ export default function WorkbenchPage() {
       reasoningEffort,
       systemPrompt,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, provider, modelByProvider, selectedPromptIds, selectedModels, search, statusFilter, labelFilter, concurrency, retryCount, reasoningEffort, systemPrompt]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, search, statusFilter, labelFilter, concurrency, retryCount, reasoningEffort, systemPrompt]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -575,15 +571,11 @@ export default function WorkbenchPage() {
     [selectedPromptIds, prompts]
   );
   const selectedModelLabels = useMemo(
-    () => selectedModels.map((item) => {
-      const meta = findModelMeta(modelCatalog, item.provider, item.model);
-      return {
-        key: `${item.provider}:${item.model}`,
-        name: meta?.name || item.model,
-        vendor: meta?.vendor || providerLabel(item.provider),
-      };
+    () => selectedModels.map((id) => {
+      const meta = availableModels.find((item) => item.id === id);
+      return { key: id, name: meta?.name || id, vendor: meta?.ownedBy || '' };
     }),
-    [selectedModels, modelCatalog]
+    [selectedModels, availableModels]
   );
   const promptsByGroup = useMemo(() => {
     return groups.map((group) => ({
@@ -654,42 +646,16 @@ export default function WorkbenchPage() {
     });
   }
 
-  function toggleMatrixModel(providerValue: Provider, modelValue: string) {
-    setSelectedModels((current) => {
-      const exists = current.some((item) => item.provider === providerValue && item.model === modelValue);
-      if (exists) return current.filter((item) => !(item.provider === providerValue && item.model === modelValue));
-      return [...current, { provider: providerValue, model: modelValue }];
-    });
+  function toggleMatrixModel(modelValue: string) {
+    setSelectedModels((current) => current.includes(modelValue)
+      ? current.filter((item) => item !== modelValue)
+      : [...current, modelValue]);
   }
 
-  function updateCatalog(next: ModelCatalog) {
-    setModelCatalog(next);
-    saveModelCatalog(next);
-  }
-
-  function addModel() {
-    const modelId = newModelName.trim();
-    if (!modelId) return;
-    if (modelCatalog[provider].some((item) => item.id === modelId)) {
-      setMessage(`模型 ${modelId} 已存在`);
-      return;
-    }
-    updateCatalog({
-      ...modelCatalog,
-      [provider]: [...modelCatalog[provider], { id: modelId, name: modelId, vendor: providerLabel(provider) }],
-    });
-    setNewModelName('');
-    setShowAddModel(false);
-    setMessage(`已添加模型 ${modelId}`);
-  }
-
-  function removeModel(providerValue: Provider, modelId: string) {
-    updateCatalog({
-      ...modelCatalog,
-      [providerValue]: modelCatalog[providerValue].filter((item) => item.id !== modelId),
-    });
-    setSelectedModels((current) => current.filter((item) => !(item.provider === providerValue && item.model === modelId)));
-    setModelByProvider((current) => (current[providerValue] === modelId ? { ...current, [providerValue]: '' } : current));
+  function toggleAllModels() {
+    const allIds = availableModels.map((item) => item.id);
+    const allChecked = allIds.length > 0 && allIds.every((id) => selectedModels.includes(id));
+    setSelectedModels(allChecked ? [] : allIds);
   }
 
   async function run(scope: 'single' | 'selected' | 'filtered' | 'all', caseId?: string) {
@@ -709,7 +675,7 @@ export default function WorkbenchPage() {
       setMessage('请先选择可测试 case');
       return;
     }
-    const matrixModels = selectedModels.length > 0 ? selectedModels : model ? [{ provider, model }] : [];
+    const matrixModels = selectedModels;
     if (matrixModels.length === 0) {
       setMessage('请先在模型配置中选择至少一个模型');
       return;
@@ -726,7 +692,7 @@ export default function WorkbenchPage() {
     setFinishedResult(null);
     setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, parseFailed: 0, failed: 0 });
     setPromptProgress([]);
-    setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), provider: matrixModels[0]?.provider || provider, model: matrixModels[0]?.model || model });
+    setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), model: matrixModels[0] || '' });
     setMessage(`运行中：${matrixPrompts.length} 个 Prompt × ${matrixModels.length} 个模型，共 ${totalRuns} 组；每组预计 ${estimatedTotal} 个 case`);
     setCurrentRun(null);
     setCurrentBatchId(null);
@@ -738,7 +704,7 @@ export default function WorkbenchPage() {
         body: JSON.stringify({
           datasetId: selectedDatasetId,
           prompts: matrixPrompts.map((promptId) => ({ promptId })),
-          models: matrixModels,
+          models: matrixModels.map((id) => ({ model: id })),
           runScope: scope,
           caseIds: ids,
           filters: { status: statusFilter, label: labelFilter, search },
@@ -751,11 +717,10 @@ export default function WorkbenchPage() {
       if (!response.ok) throw new Error(data.error || '运行失败');
       const runMetas: RunMeta[] = (data.runs || [])
         .filter((run: Run & { promptName?: string; promptId?: string }) => run.id)
-        .map((run: Run & { promptName?: string; promptId?: string; provider?: string; model?: string }) => ({
+        .map((run: Run & { promptName?: string; promptId?: string; model?: string }) => ({
           id: run.id,
           promptId: run.promptId,
           promptName: run.promptName,
-          provider: run.provider,
           model: run.model,
         }));
       const runIds = runMetas.map((item) => item.id);
@@ -1120,95 +1085,62 @@ export default function WorkbenchPage() {
                       <div className="text-xs font-bold text-slate-500">模型配置</div>
                       <Badge tone="blue">{selectedModels.length} 已选</Badge>
                     </div>
-                    <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
-                      {(['codex', 'claude'] as Provider[]).map((item) => (
-                        <button
-                          key={item}
-                          type="button"
-                          onClick={() => {
-                            setProvider(item);
-                          }}
-                          className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${provider === item ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
-                        >
-                          {providerLabel(item)}
-                        </button>
-                      ))}
-                    </div>
 
-                    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
+                    <div className="rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">参与评测模型</span>
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                          可用模型 {availableModels.length > 0 ? `(${availableModels.length})` : ''}
+                        </span>
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => setShowAddModel((v) => !v)}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
+                            onClick={() => loadModels(true)}
+                            disabled={modelsLoading}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                           >
-                            {showAddModel ? '取消' : '+ 添加模型'}
+                            {modelsLoading ? '刷新中…' : '刷新'}
                           </button>
-                          {modelCatalog[provider].length > 0 && (
+                          {availableModels.length > 0 && (
                             <button
                               type="button"
-                              onClick={() => {
-                                const providerModels = modelCatalog[provider].map((item) => item.id);
-                                const allChecked = providerModels.every((id) => selectedModels.some((selected) => selected.provider === provider && selected.model === id));
-                                setSelectedModels((current) => allChecked
-                                  ? current.filter((selected) => selected.provider !== provider)
-                                  : [
-                                      ...current.filter((selected) => selected.provider !== provider),
-                                      ...providerModels.map((id) => ({ provider, model: id })),
-                                    ]);
-                              }}
+                              onClick={toggleAllModels}
                               className="rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
                             >
-                              切换全选
+                              {availableModels.every((item) => selectedModels.includes(item.id)) ? '取消全选' : '全选'}
                             </button>
                           )}
                         </div>
                       </div>
 
-                      {showAddModel && (
-                        <div className="flex items-center gap-1.5 border-b border-slate-200 bg-white px-2.5 py-2">
-                          <input
-                            value={newModelName}
-                            onChange={(e) => setNewModelName(e.target.value)}
-                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addModel(); } }}
-                            placeholder={`${providerLabel(provider)} 模型 ID，如 openai-gpt-5.5`}
-                            className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2 font-mono text-xs outline-none focus:border-blue-500"
-                          />
-                          <button type="button" onClick={addModel} disabled={!newModelName.trim()} className="h-8 shrink-0 rounded-md bg-slate-900 px-2.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">添加</button>
-                        </div>
-                      )}
-
-                      <div className="max-h-36 overflow-auto p-2">
-                        {modelCatalog[provider].length === 0 ? (
-                          <div className="rounded-md border border-dashed border-slate-200 bg-white px-3 py-4 text-center text-[11px] leading-5 text-slate-400">
-                            暂无模型配置
-                            <br />
-                            点击上方「+ 添加模型」填写模型 ID
+                      <div className="max-h-44 overflow-auto p-2">
+                        {modelsLoading && availableModels.length === 0 ? (
+                          <div className="px-3 py-4 text-center text-[11px] text-slate-400">正在从模型平台加载模型…</div>
+                        ) : modelsError ? (
+                          <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-5 text-rose-700">
+                            {modelsError}
                           </div>
-                        ) : modelCatalog[provider].map((item) => {
-                          const checked = selectedModels.some((selected) => selected.provider === provider && selected.model === item.id);
+                        ) : availableModels.length === 0 ? (
+                          <div className="rounded-md border border-dashed border-slate-200 bg-white px-3 py-4 text-center text-[11px] leading-5 text-slate-400">
+                            模型平台没有返回可用模型
+                          </div>
+                        ) : availableModels.map((item) => {
+                          const checked = selectedModels.includes(item.id);
                           return (
-                            <div key={item.id} className={`group flex min-h-8 items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
-                              <input type="checkbox" className="h-3.5 w-3.5" checked={checked} onChange={() => toggleMatrixModel(provider, item.id)} />
-                              <span className="min-w-0 flex-1 truncate font-mono font-medium text-slate-700" title={item.id}>{item.name}</span>
-                              <button
-                                type="button"
-                                onClick={() => removeModel(provider, item.id)}
-                                className="shrink-0 rounded px-1 text-[11px] font-bold text-slate-300 opacity-0 transition hover:text-rose-600 group-hover:opacity-100"
-                                title="删除该模型配置"
-                              >
-                                删除
-                              </button>
-                            </div>
+                            <label
+                              key={item.id}
+                              className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}
+                            >
+                              <input type="checkbox" className="h-3.5 w-3.5" checked={checked} onChange={() => toggleMatrixModel(item.id)} />
+                              <span className="min-w-0 flex-1 truncate font-medium text-slate-700" title={item.id}>{item.name}</span>
+                              <span className="shrink-0 truncate font-mono text-[10px] text-slate-400" title={item.id}>{item.id}</span>
+                            </label>
                           );
                         })}
                       </div>
                     </div>
                     <div className="mt-2 text-[11px] leading-4 text-slate-500">
                       {selectedModels.length === 0
-                        ? '尚未选择模型，请先添加并勾选要参与评测的模型。'
+                        ? '尚未选择模型，请勾选要参与评测的模型。'
                         : '将按 Prompt × 模型生成多次 Run。'}
                     </div>
                   </div>

@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
-import { isReasoningEffort, parseCaseLabel, runEvaluation, type Provider } from '@/lib/model-gateway';
+import { isReasoningEffort, parseCaseLabel, runEvaluation } from '@/lib/model-gateway';
 import { guardAdmin } from '@/lib/current-user';
 
-const VALID_PROVIDERS = new Set<Provider>(['codex', 'claude']);
 const VALID_LABELS = new Set(['goodcase', 'badcase']);
 
 function normalizeExpectedLabel(value: unknown) {
@@ -15,11 +14,8 @@ export async function POST(request: Request) {
   if (denied) return denied;
   try {
     const body = await request.json();
-    const provider = body.provider as Provider;
-
-    if (!VALID_PROVIDERS.has(provider)) {
-      return NextResponse.json({ error: 'provider must be codex or claude' }, { status: 400 });
-    }
+    const model = String(body.model || '').trim();
+    if (!model) return NextResponse.json({ error: 'model is required' }, { status: 400 });
 
     if (!body.systemPrompt || typeof body.systemPrompt !== 'string') {
       return NextResponse.json({ error: 'systemPrompt is required' }, { status: 400 });
@@ -37,8 +33,7 @@ export async function POST(request: Request) {
     const reasoningEffort = isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : undefined;
 
     const result = await runEvaluation({
-      provider,
-      model: String(body.model || ''),
+      model,
       systemPrompt: body.systemPrompt,
       caseJson: body.caseJson,
       reasoningEffort,

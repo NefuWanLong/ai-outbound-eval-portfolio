@@ -16,7 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
      join jotl97ayswo1_datasets d on d.id = r.dataset_id
      left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
      where coalesce(r.matrix_batch_id, r.id) = $1::uuid
-     order by p.name asc, r.provider asc, r.model asc, r.started_at desc`,
+     order by p.name asc, r.model asc, r.started_at desc`,
     [id]
   );
 
@@ -33,10 +33,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }));
 
   const promptNames = Array.from(new Set(runs.map((run) => String(run.promptName || '-'))));
-  const models = Array.from(new Set(runs.map((run) => `${run.provider}:${run.model}`))).map((key) => {
-    const [provider, ...rest] = key.split(':');
-    return { key, provider, model: rest.join(':') };
-  });
+  const models = Array.from(new Set(runs.map((run) => run.model))).map((model) => ({ key: model, model }));
   const totalActual = runs.reduce((sum, run) => sum + run.actualRunCases, 0);
   const totalMatched = runs.reduce((sum, run) => sum + run.matchedCases, 0);
   const accuracy = totalActual > 0 ? totalMatched / totalActual : null;
