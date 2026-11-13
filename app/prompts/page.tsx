@@ -291,6 +291,15 @@ export default function PromptsPage() {
                 <input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Prompt" />
               </div>
               <div className="space-y-4">
+                {groupedPrompts.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
+                    <p className="text-sm font-bold text-slate-700">还没有 Prompt 分组</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">先点击右上角「新建分组」，再在分组里新建 Prompt。</p>
+                    <button onClick={() => setShowGroupDialog(true)} className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">
+                      <Plus className="h-3.5 w-3.5" />新建分组
+                    </button>
+                  </div>
+                )}
                 {groupedPrompts.map((group) => {
                   const collapsed = !!collapsedGroups[group.id];
                   const isEditing = editingGroupId === group.id;
