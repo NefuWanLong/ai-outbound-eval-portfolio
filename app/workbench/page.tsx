@@ -9,8 +9,8 @@ import { cachedGet, invalidateCache } from '@/lib/client-cache';
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
-type CaseItem = { id: string; caseId: string; csvLabel: string | null; csvDescription: string | null; status: string; testable: boolean };
-type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; correctAnswer?: string | null };
+type CaseItem = { id: string; sampleId: string; severity: string | null; labelComment: string | null; status: string; testable: boolean };
+type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; originalText?: string | null };
 type Run = { id: string; matrixBatchId?: string | null; batchKey?: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
 type RunMeta = { id: string; promptId?: string; promptName?: string; model?: string };
 type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; model: string; totalRuns?: number; runIds?: string[]; runs?: RunMeta[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; parseFailedCases?: number; completedRuns?: number };
@@ -29,7 +29,7 @@ type FinishedResult = {
   promptProgress: PromptProgress[];
 };
 
-const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
+const defaultSystemPrompt = '你是一个对话助手。请根据对话上下文和用户消息，生成合适的回复。';
 
 type AvailableModel = {
   id: string;
@@ -58,7 +58,7 @@ type WorkbenchPrefs = {
   selectedModels?: string[];
   search?: string;
   statusFilter?: string;
-  labelFilter?: string;
+  severityFilter?: string;
   concurrency?: number;
   retryCount?: number;
   reasoningEffort?: ReasoningEffort;
@@ -190,7 +190,7 @@ export default function WorkbenchPage() {
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [labelFilter, setLabelFilter] = useState('');
+  const [severityFilter, setSeverityFilter] = useState('');
   const [casePageSize, setCasePageSize] = useState(20);
   const [casePage, setCasePage] = useState(1);
   const [concurrency, setConcurrency] = useState(3);
@@ -277,9 +277,9 @@ export default function WorkbenchPage() {
     }
     const params = new URLSearchParams();
     if (statusFilter) params.set('status', statusFilter);
-    if (labelFilter) params.set('label', labelFilter);
+    if (severityFilter) params.set('severity', severityFilter);
     if (search) params.set('search', search);
-    params.set('includeJson', '1');
+    params.set('includeDetail', '1');
     const response = await fetch(`/api/datasets/${datasetId}/cases?${params}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '加载 Case 失败');
@@ -305,7 +305,7 @@ export default function WorkbenchPage() {
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.statusFilter !== undefined) setStatusFilter(prefs.statusFilter);
-    if (prefs.labelFilter !== undefined) setLabelFilter(prefs.labelFilter);
+    if (prefs.severityFilter !== undefined) setSeverityFilter(prefs.severityFilter);
     if (prefs.concurrency) setConcurrency(prefs.concurrency);
     if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
     if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
@@ -366,13 +366,13 @@ export default function WorkbenchPage() {
       selectedModels,
       search,
       statusFilter,
-      labelFilter,
+      severityFilter,
       concurrency,
       retryCount,
       reasoningEffort,
       systemPrompt,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, search, statusFilter, labelFilter, concurrency, retryCount, reasoningEffort, systemPrompt]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, search, statusFilter, severityFilter, concurrency, retryCount, reasoningEffort, systemPrompt]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -560,7 +560,7 @@ export default function WorkbenchPage() {
 
   useEffect(() => {
     loadCases().catch((error) => setMessage(error.message));
-  }, [selectedDatasetId, statusFilter, labelFilter]);
+  }, [selectedDatasetId, statusFilter, severityFilter]);
 
   const selectedPrompt = prompts.find((item) => item.id === selectedPromptId);
   const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
@@ -707,7 +707,7 @@ export default function WorkbenchPage() {
           models: matrixModels.map((id) => ({ model: id })),
           runScope: scope,
           caseIds: ids,
-          filters: { status: statusFilter, label: labelFilter, search },
+          filters: { status: statusFilter, severity: severityFilter, search },
           concurrency,
           retryCount,
           reasoningEffort: reasoningEffort === 'default' ? null : reasoningEffort,
@@ -749,7 +749,7 @@ export default function WorkbenchPage() {
   );
 
   // 数据集切换、筛选、每页条数变化时回到第 1 页
-  useEffect(() => { setCasePage(1); }, [selectedDatasetId, statusFilter, labelFilter, search, casePageSize, cases.length]);
+  useEffect(() => { setCasePage(1); }, [selectedDatasetId, statusFilter, severityFilter, search, casePageSize, cases.length]);
 
   function toggleSelectAll() {
     setSelectedCaseIds(allTestableSelected ? [] : testableCaseIds);
@@ -1219,9 +1219,9 @@ export default function WorkbenchPage() {
                   <button onClick={() => loadCases().catch((err) => setMessage(err.message))} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white">应用筛选</button>
                 </div>
                 <div className="grid gap-3 lg:grid-cols-[1fr_180px_180px]">
-                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 case_id / 描述" className="w-full bg-transparent text-sm outline-none" /></div>
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 sample_id / 描述" className="w-full bg-transparent text-sm outline-none" /></div>
                   <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部状态</option><option value="ready">可测试</option><option value="missing_label">缺答案</option><option value="missing_json">缺 JSON</option><option value="invalid_json">JSON 异常</option><option value="invalid_label">标签异常</option></select>
-                  <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select>
+                  <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部严重度</option><option value="高">高</option><option value="中">中</option><option value="低">低</option></select>
                 </div>
               </div>
 
@@ -1241,8 +1241,8 @@ export default function WorkbenchPage() {
                     <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                       <tr>
                         <th className="whitespace-nowrap px-3 py-3">选择</th>
-                        <th className="whitespace-nowrap px-3 py-3">case_id</th>
-                        <th className="whitespace-nowrap px-3 py-3">标签</th>
+                        <th className="whitespace-nowrap px-3 py-3">sample_id</th>
+                        <th className="whitespace-nowrap px-3 py-3">严重度</th>
                         <th className="whitespace-nowrap px-3 py-3">状态</th>
                         <th className="px-3 py-3">说明</th>
                         <th className="whitespace-nowrap px-3 py-3">操作</th>
@@ -1254,17 +1254,17 @@ export default function WorkbenchPage() {
                         return (
                           <tr key={item.id} className="border-t border-slate-200">
                             <td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td>
-                            <td className="whitespace-nowrap px-3 py-3 font-mono font-semibold">{item.caseId}</td>
-                            <td className="whitespace-nowrap px-3 py-3">{item.csvLabel ? <Badge tone={item.csvLabel === 'goodcase' ? 'green' : 'red'}>{item.csvLabel}</Badge> : '-'}</td>
+                            <td className="whitespace-nowrap px-3 py-3 font-mono font-semibold">{item.sampleId}</td>
+                            <td className="whitespace-nowrap px-3 py-3">{item.severity ? <Badge tone={item.severity === '高' ? 'red' : item.severity === '中' ? 'amber' : 'green'}>{item.severity}</Badge> : '-'}</td>
                             <td className="whitespace-nowrap px-3 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
-                            <td className="max-w-xs truncate px-3 py-3 text-slate-500">{item.csvDescription || '-'}</td>
+                            <td className="max-w-xs truncate px-3 py-3 text-slate-500">{item.labelComment || '-'}</td>
                             <td className="whitespace-nowrap px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
-                  {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 JSON 和 CSV。</div>}
+                  {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 YAML 数据。</div>}
                 </div>
                 {cases.length > 0 && (
                   <div className="mt-3 flex flex-col gap-3 border-t border-slate-100 pt-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">

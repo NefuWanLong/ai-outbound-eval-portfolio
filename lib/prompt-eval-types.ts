@@ -1,4 +1,4 @@
-import type { CaseLabel, ReasoningEffort } from './model-gateway';
+import type { ReasoningEffort } from './model-gateway';
 
 export type PromptVersionType = 'manual' | 'run_snapshot';
 export type CaseStatus = 'ready' | 'missing_json' | 'missing_label' | 'invalid_json' | 'invalid_label' | 'duplicate_pending';
@@ -6,6 +6,48 @@ export type RunScope = 'single' | 'all' | 'filtered' | 'selected';
 export type RunStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 export type RunItemStatus = 'pending' | 'running' | 'retrying' | 'completed' | 'failed' | 'parse_failed' | 'skipped';
 export type DuplicateStrategy = 'overwrite' | 'skip' | 'version';
+export type Severity = '高' | '中' | '低';
+export type ReviewStatus = 'approved' | 'pending' | 'rejected' | string;
+
+// YAML 数据集：对话消息
+export interface DialogueMessage {
+  role: 'assistant' | 'user' | 'system';
+  content: string;
+}
+
+// YAML 数据集：目标轮次
+export interface TargetTurn {
+  turn: number;
+  role: string;
+  original_text: string;
+  user_prompt: string;
+  note: string;
+}
+
+// YAML 数据集：标注标签
+export interface CaseLabelInfo {
+  problem_types: string[];
+  severity: Severity | null;
+  comment: string;
+  expected_behavior: string;
+}
+
+// YAML 数据集：上下文范围
+export interface ContextRange {
+  mode: string;
+}
+
+// YAML 数据集：元数据
+export interface CaseMeta {
+  session_id?: string;
+  user_id?: string;
+  task?: string;
+  task_item_id?: number | string;
+  annotator?: string;
+  annotated_at?: string;
+  review?: ReviewStatus;
+  [key: string]: unknown;
+}
 
 export interface PromptRecord {
   id: string;
@@ -47,19 +89,33 @@ export interface DatasetRecord {
 export interface CaseRecord {
   id: string;
   datasetId: string;
-  caseId: string;
-  caseJson: unknown | null;
-  caseJsonFileName: string | null;
-  csvLabel: CaseLabel | null;
-  csvDescription: string | null;
-  csvGroundTruth: string | null;
-  csvSourceTraceUrl: string | null;
-  csvCaseCategoryRaw: string | null;
+  sampleId: string;
+  messages: DialogueMessage[];
+  targetTurn: TargetTurn;
+  problemTypes: string[];
+  severity: Severity | null;
+  labelComment: string | null;
+  expectedBehavior: string | null;
+  contextMode: string | null;
+  meta: CaseMeta;
+  sessionId: string | null;
+  annotator: string | null;
+  reviewStatus: string | null;
   status: CaseStatus;
   testable: boolean;
   versionNo: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ProblemTypeDictRecord {
+  id: string;
+  code: string;
+  name: string;
+  display: string;
+  sortOrder: number;
+  enabled: boolean;
+  createdAt: string;
 }
 
 export interface EvaluationRunRecord {
@@ -93,9 +149,9 @@ export interface EvaluationRunItemRecord {
   runId: string;
   caseDbId: string | null;
   caseId: string;
-  expectedLabel: CaseLabel | null;
+  expectedLabel: string | null;
   rawModelOutput: string | null;
-  predictedLabel: CaseLabel | null;
+  predictedLabel: string | null;
   matched: boolean | null;
   status: RunItemStatus;
   latencyMs: number | null;

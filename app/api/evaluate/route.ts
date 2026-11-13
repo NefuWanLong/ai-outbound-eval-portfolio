@@ -1,13 +1,6 @@
 import { NextResponse } from 'next/server';
-import { isReasoningEffort, parseCaseLabel, runEvaluation } from '@/lib/model-gateway';
+import { isReasoningEffort, runEvaluation, type ChatMessage } from '@/lib/model-gateway';
 import { guardAdmin } from '@/lib/current-user';
-
-const VALID_LABELS = new Set(['goodcase', 'badcase']);
-
-function normalizeExpectedLabel(value: unknown) {
-  const label = parseCaseLabel(String(value ?? ''));
-  return label === 'unknown' ? null : label;
-}
 
 export async function POST(request: Request) {
   const denied = await guardAdmin(request);
@@ -21,28 +14,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'systemPrompt is required' }, { status: 400 });
     }
 
-    if (!body.caseJson || typeof body.caseJson !== 'object') {
-      return NextResponse.json({ error: 'caseJson object is required' }, { status: 400 });
+    const rawMessages = Array.isArray(body.messages) ? body.messages : null;
+    if (!rawMessages || rawMessages.length === 0) {
+      return NextResponse.json({ error: 'messages array is required' }, { status: 400 });
     }
 
-    const expectedLabel = normalizeExpectedLabel(body.expectedLabel);
-    if (body.expectedLabel && !expectedLabel) {
-      return NextResponse.json({ error: 'expectedLabel must be goodcase or badcase' }, { status: 400 });
-    }
+    const messages: ChatMessage[] = rawMessages.map((m: Record<string, unknown>) => ({
+      role: (m.role as ChatMessage['role']) || 'user',
+      content: String(m.content ?? ''),
+    }));
 
     const reasoningEffort = isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : undefined;
 
     const result = await runEvaluation({
       model,
       systemPrompt: body.systemPrompt,
-      caseJson: body.caseJson,
+      messages,
       reasoningEffort,
     });
 
     return NextResponse.json({
       ...result,
-      expectedLabel,
-      matched: expectedLabel && VALID_LABELS.has(result.predictedLabel) ? result.predictedLabel === expectedLabel : null,
+      generatedText: result.rawModelOutput,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown evaluation error';

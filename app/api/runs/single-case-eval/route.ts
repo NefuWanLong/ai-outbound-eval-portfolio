@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
 import { runSingleCaseEvaluation } from '@/lib/run-utils';
-import { isReasoningEffort, type CaseLabel } from '@/lib/model-gateway';
+import { isReasoningEffort, type ChatMessage } from '@/lib/model-gateway';
+import type { DialogueMessage, TargetTurn } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
 
 // 单 case 临时重测：只跑模型返回结果，不落库（不产生 evaluation_runs / run_items 记录）。
@@ -28,10 +29,10 @@ export async function POST(request: Request) {
   );
   if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
 
-  const caseRow = await queryOne<{ case_json: unknown; csv_label: string | null; testable: boolean }>(
-    `select case_json, csv_label, testable
+  const caseRow = await queryOne<{ messages: unknown; target_turn: unknown; testable: boolean }>(
+    `select messages, target_turn, testable
      from jotl97ayswo1_cases
-     where dataset_id = $1 and case_id = $2
+     where dataset_id = $1 and sample_id = $2
      order by version_no desc
      limit 1`,
     [datasetId, caseId]
@@ -39,11 +40,15 @@ export async function POST(request: Request) {
   if (!caseRow) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
   if (caseRow.testable !== true) return NextResponse.json({ error: '该 case 数据不完整，无法测试' }, { status: 400 });
 
+  const messages = (caseRow.messages || []) as DialogueMessage[];
+  const targetTurn = (caseRow.target_turn || {}) as TargetTurn;
+  const chatMessages: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
+
   const result = await runSingleCaseEvaluation({
     model,
     systemPrompt: String(prompt.draft_system_prompt || ''),
-    caseJson: caseRow.case_json,
-    expectedLabel: (caseRow.csv_label as CaseLabel | null) ?? null,
+    messages: chatMessages,
+    originalText: targetTurn.original_text || '',
     reasoningEffort,
     retryCount,
   });
@@ -51,7 +56,7 @@ export async function POST(request: Request) {
   return NextResponse.json({
     result: {
       caseId,
-      expectedLabel: caseRow.csv_label ?? null,
+      originalText: targetTurn.original_text || null,
       ...result,
     },
   });

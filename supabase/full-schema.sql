@@ -47,26 +47,40 @@ create table if not exists jotl97ayswo1_datasets (
 create table if not exists jotl97ayswo1_cases (
   id uuid primary key default gen_random_uuid(),
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
-  case_id text not null,
-  case_json jsonb,
-  case_json_file_name text,
-  csv_label text,
-  csv_description text,
-  csv_ground_truth text,
-  csv_source_trace_url text,
-  csv_case_category_raw text,
-  status text not null default 'missing_label' check (status in ('ready', 'missing_json', 'missing_label', 'invalid_json', 'invalid_label', 'duplicate_pending')),
-  testable boolean not null default false,
+  sample_id text not null,
+  messages jsonb not null default '[]'::jsonb,
+  target_turn jsonb not null default '{}'::jsonb,
+  problem_types text[] not null default '{}',
+  severity text check (severity in ('高','中','低')),
+  label_comment text,
+  expected_behavior text,
+  context_mode text default 'full',
+  meta jsonb not null default '{}'::jsonb,
+  session_id text,
+  annotator text,
+  review_status text,
+  status text not null default 'ready' check (status in ('ready', 'missing_json', 'missing_label', 'invalid_json', 'invalid_label', 'duplicate_pending')),
+  testable boolean not null default true,
   version_no integer not null default 1,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  unique (dataset_id, case_id, version_no)
+  unique (dataset_id, sample_id, version_no)
+);
+
+create table if not exists jotl97ayswo1_problem_type_dict (
+  id uuid primary key default gen_random_uuid(),
+  code text not null unique,
+  name text not null,
+  display text not null,
+  sort_order integer default 0,
+  enabled boolean default true,
+  created_at timestamptz not null default now()
 );
 
 create table if not exists jotl97ayswo1_import_batches (
   id uuid primary key default gen_random_uuid(),
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
-  import_type text not null check (import_type in ('json', 'json_folder', 'csv', 'manual_json')),
+  import_type text not null check (import_type in ('json', 'json_folder', 'csv', 'manual_json', 'yaml', 'yaml_text')),
   duplicate_strategy text not null default 'overwrite' check (duplicate_strategy in ('overwrite', 'skip', 'version')),
   total_count integer not null default 0,
   success_count integer not null default 0,
@@ -121,7 +135,10 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
 
 create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
 create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);
-create index if not exists jotl97ayswo1_cases_dataset_idx on jotl97ayswo1_cases(dataset_id, status, case_id);
+create index if not exists jotl97ayswo1_cases_dataset_idx on jotl97ayswo1_cases(dataset_id, status, sample_id);
+create index if not exists jotl97ayswo1_cases_session_idx on jotl97ayswo1_cases(session_id);
+create index if not exists jotl97ayswo1_cases_severity_idx on jotl97ayswo1_cases(severity);
+create index if not exists jotl97ayswo1_cases_annotator_idx on jotl97ayswo1_cases(annotator);
 create index if not exists jotl97ayswo1_runs_lookup_idx on jotl97ayswo1_evaluation_runs(prompt_id, dataset_id, model, started_at desc);
 create index if not exists jotl97ayswo1_runs_matrix_batch_idx on jotl97ayswo1_evaluation_runs(matrix_batch_id, started_at desc, id desc);
 create index if not exists jotl97ayswo1_run_items_run_idx on jotl97ayswo1_evaluation_run_items(run_id, case_id);

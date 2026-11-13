@@ -1,6 +1,14 @@
 export type CaseLabel = 'goodcase' | 'badcase' | 'unknown';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
 
+// 对话消息角色（兼容 YAML 数据集的 messages 结构）
+export type ChatRole = 'user' | 'assistant' | 'system';
+
+export interface ChatMessage {
+  role: ChatRole;
+  content: string;
+}
+
 export const REASONING_EFFORTS: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high'];
 export const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'medium';
 
@@ -29,14 +37,13 @@ function outputTokenBudget(effort?: ReasoningEffort) {
 export interface EvaluateRequest {
   model: string;
   systemPrompt: string;
-  caseJson: unknown;
+  messages: ChatMessage[];
   reasoningEffort?: ReasoningEffort;
 }
 
 export interface EvaluateResponse {
   model: string;
   rawModelOutput: string;
-  predictedLabel: CaseLabel;
   latencyMs: number;
 }
 
@@ -189,7 +196,7 @@ export async function listAvailableModels(force = false): Promise<AvailableModel
 // 调用：所有模型统一走 OpenAI 兼容的 /chat/completions
 // ---------------------------------------------------------------------------
 
-async function callChatCompletions(input: EvaluateRequest, model: string, casePayload: string) {
+async function callChatCompletions(model: string, messages: ChatMessage[], systemPrompt: string, reasoningEffort?: ReasoningEffort) {
   const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -199,12 +206,12 @@ async function callChatCompletions(input: EvaluateRequest, model: string, casePa
     body: JSON.stringify({
       model,
       messages: [
-        { role: 'system', content: input.systemPrompt },
-        { role: 'user', content: casePayload },
+        { role: 'system', content: systemPrompt },
+        ...messages.map((m) => ({ role: m.role, content: m.content })),
       ],
       temperature: 0,
-      max_tokens: outputTokenBudget(input.reasoningEffort),
-      ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
+      max_tokens: outputTokenBudget(reasoningEffort),
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     }),
   });
 
@@ -215,11 +222,6 @@ async function callChatCompletions(input: EvaluateRequest, model: string, casePa
 
   const data = await response.json();
   return String(data?.choices?.[0]?.message?.content ?? '').trim();
-}
-
-export interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
 }
 
 export interface ChatRequest {
@@ -290,13 +292,11 @@ export async function runChat(input: ChatRequest): Promise<ChatResponse> {
 export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateResponse> {
   const startedAt = Date.now();
   const model = resolveModel(input.model);
-  const casePayload = JSON.stringify(input.caseJson, null, 2);
-  const rawModelOutput = await callChatCompletions(input, model, casePayload);
+  const rawModelOutput = await callChatCompletions(model, input.messages, input.systemPrompt, input.reasoningEffort);
 
   return {
     model,
     rawModelOutput,
-    predictedLabel: parseCaseLabel(rawModelOutput),
     latencyMs: Date.now() - startedAt,
   };
 }

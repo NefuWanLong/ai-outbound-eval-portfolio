@@ -14,23 +14,20 @@ const REASONING_EFFORT_OPTIONS: Array<{ id: ReasoningEffort; label: string; note
   { id: 'high', label: 'High', note: '深度思考，最慢最贵' },
 ];
 
-const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
+const defaultSystemPrompt = '你是一个对话助手。请根据对话上下文和用户消息，生成合适的回复。';
 
-const sampleJson = `{
-  "input_messages": [
-    { "role": "user", "content": "示例输入" }
-  ],
-  "output_messages": [
-    { "role": "assistant", "content": "示例输出" }
-  ]
-}`;
+const sampleJson = `[
+  { "role": "user", "content": "示例用户消息" },
+  { "role": "assistant", "content": "示例助手回复" },
+  { "role": "user", "content": "示例追问" }
+]`;
 
 type AvailableModel = { id: string; name: string };
 
 type DebugResult = {
   model: string;
   rawModelOutput: string;
-  predictedLabel: 'goodcase' | 'badcase' | 'unknown';
+  generatedText: string;
   latencyMs: number;
 };
 
@@ -41,7 +38,7 @@ const DEBUG_PREFS_KEY = 'prompteval.debug.prefs.v3';
 type DebugPrefs = {
   model?: string;
   systemPrompt?: string;
-  caseJsonText?: string;
+  messagesText?: string;
   reasoningEffort?: ReasoningEffort;
   result?: DebugResult | null;
   followUps?: ChatTurn[];
@@ -66,18 +63,12 @@ function saveDebugPrefs(prefs: DebugPrefs) {
   }
 }
 
-function labelTone(label: string) {
-  if (label === 'goodcase') return 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200';
-  if (label === 'badcase') return 'bg-rose-50 text-rose-700 ring-1 ring-rose-200';
-  return 'bg-slate-100 text-slate-600 ring-1 ring-slate-200';
-}
-
 export default function DebugPage() {
   const [model, setModel] = useState('');
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsError, setModelsError] = useState('');
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
-  const [caseJsonText, setCaseJsonText] = useState('');
+  const [messagesText, setCaseJsonText] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('default');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -101,7 +92,7 @@ export default function DebugPage() {
     const prefs = readDebugPrefs();
     if (typeof prefs.model === 'string') setModel(prefs.model);
     if (typeof prefs.systemPrompt === 'string') setSystemPrompt(prefs.systemPrompt);
-    if (typeof prefs.caseJsonText === 'string') setCaseJsonText(prefs.caseJsonText);
+    if (typeof prefs.messagesText === 'string') setCaseJsonText(prefs.messagesText);
     if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
     if (prefs.result && typeof prefs.result === 'object') setResult(prefs.result);
     if (Array.isArray(prefs.followUps)) setFollowUps(prefs.followUps);
@@ -127,8 +118,8 @@ export default function DebugPage() {
   // 输入及结果变化时自动持久化到本地
   useEffect(() => {
     if (!restored) return;
-    saveDebugPrefs({ model, systemPrompt, caseJsonText, reasoningEffort, result, followUps });
-  }, [restored, model, systemPrompt, caseJsonText, reasoningEffort, result, followUps]);
+    saveDebugPrefs({ model, systemPrompt, messagesText, reasoningEffort, result, followUps });
+  }, [restored, model, systemPrompt, messagesText, reasoningEffort, result, followUps]);
 
   const selectedModelMeta = useMemo(
     () => availableModels.find((item) => item.id === model),
@@ -145,8 +136,8 @@ export default function DebugPage() {
       setError('请先填写 System Prompt');
       return;
     }
-    if (!caseJsonText.trim()) {
-      setError('请先填写要调试的 JSON');
+    if (!messagesText.trim()) {
+      setError('请先填写对话消息 JSON');
       return;
     }
     if (!model) {
@@ -154,15 +145,15 @@ export default function DebugPage() {
       return;
     }
 
-    let caseJson: unknown;
+    let messages: unknown;
     try {
-      caseJson = JSON.parse(caseJsonText);
+      messages = JSON.parse(messagesText);
     } catch {
       setError('JSON 解析失败，请检查格式是否正确');
       return;
     }
-    if (!caseJson || typeof caseJson !== 'object') {
-      setError('JSON 必须是一个对象');
+    if (!Array.isArray(messages) || messages.length === 0) {
+      setError('JSON 必须是消息数组（[{role, content}, ...]）');
       return;
     }
 
@@ -174,7 +165,7 @@ export default function DebugPage() {
         body: JSON.stringify({
           model,
           systemPrompt,
-          caseJson,
+          messages,
           reasoningEffort: reasoningEffort === 'default' ? undefined : reasoningEffort,
         }),
       });
@@ -183,7 +174,7 @@ export default function DebugPage() {
       setResult({
         model: data.model,
         rawModelOutput: data.rawModelOutput ?? '',
-        predictedLabel: data.predictedLabel ?? 'unknown',
+        generatedText: data.generatedText ?? data.rawModelOutput ?? '',
         latencyMs: Number(data.latencyMs || 0),
       });
     } catch (err) {
@@ -204,7 +195,7 @@ export default function DebugPage() {
 
     // 拼出完整对话历史：首轮的 case JSON + 模型输出，接着历次追问，再加本次问题
     const history: ChatTurn[] = [
-      { role: 'user', content: caseJsonText },
+      { role: 'user', content: messagesText },
       { role: 'assistant', content: result.rawModelOutput },
       ...followUps,
       { role: 'user', content: question },
@@ -244,7 +235,7 @@ export default function DebugPage() {
             <div>
               <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><Bug className="h-4 w-4" />Single Debug</div>
               <h1 className="text-2xl font-bold tracking-tight">单次调试</h1>
-              <p className="mt-1 text-sm text-slate-500">输入 Prompt 和 JSON，选择模型直接查看运行结果，不会记入结果汇总。</p>
+              <p className="mt-1 text-sm text-slate-500">输入 Prompt 和对话消息，选择模型直接查看生成结果，不会记入结果汇总。</p>
             </div>
             <button
               onClick={runDebug}
@@ -310,7 +301,7 @@ export default function DebugPage() {
 
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <h2 className="font-bold">Case JSON</h2>
+                  <h2 className="font-bold">对话消息（Messages）</h2>
                   <button
                     type="button"
                     onClick={() => setCaseJsonText(sampleJson)}
@@ -320,10 +311,10 @@ export default function DebugPage() {
                   </button>
                 </div>
                 <textarea
-                  value={caseJsonText}
+                  value={messagesText}
                   onChange={(e) => setCaseJsonText(e.target.value)}
                   className="h-72 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500"
-                  placeholder="粘贴要调试的 case JSON"
+                  placeholder="粘贴对话消息 JSON 数组：[{role: 'user', content: '...'}, ...]"
                   spellCheck={false}
                 />
               </div>
@@ -345,8 +336,8 @@ export default function DebugPage() {
                 {result && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-bold ${labelTone(result.predictedLabel)}`}>
-                        判定：{result.predictedLabel}
+                      <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-sm font-bold text-slate-600 ring-1 ring-slate-200">
+                        生成完成
                       </span>
                       <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
                         <Timer className="h-3.5 w-3.5" />{result.latencyMs} ms
@@ -369,7 +360,7 @@ export default function DebugPage() {
                   <h2 className="font-bold">追问</h2>
                 </div>
                 <p className="mb-3 text-[11px] leading-4 text-slate-400">
-                  基于上方运行的 case 继续提问，模型会带着刚才的 Prompt、JSON 和输出上下文回答。
+                  基于上方运行的对话消息继续提问，模型会带着刚才的 Prompt、消息和输出上下文回答。
                 </p>
 
                 {!result ? (
@@ -424,7 +415,7 @@ export default function DebugPage() {
                         }}
                         rows={2}
                         className="min-h-[2.5rem] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs leading-5 outline-none focus:border-blue-500"
-                        placeholder="手动输入追问内容，比如“为什么判成 badcase？”（⌘/Ctrl + Enter 发送）"
+                        placeholder="手动输入追问内容（⌘/Ctrl + Enter 发送）"
                       />
                       <button
                         type="button"

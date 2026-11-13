@@ -8,4 +8,13 @@
 - Model 平台接入采用 OpenAI 兼容协议统一调用 Claude/Codex：`MODEL_BASE_URL=https://model.zhenguanyu.com/v1`，密钥通过服务端 `MODEL_API_KEY` 注入，前端不暴露 key。
 - 运行结果展示建议采用“运行历史列表 + 运行详情页 + case 明细表”的结构，并在工作台保留最近运行入口，便于跑完后立即查看模型、版本和评分细节。
 - 需要新增多模型多 Prompt 版本对比能力：选择多个 Prompt Version + 多个模型，在同一个 Dataset 上按历史 Run 汇总准确率矩阵，并支持 case 级差异分组。
-- 对比能力应优先复用已保存的 Run / Run Items，避免在对比页面触发新的模型调用；缺少运行记录的组合显示为“未运行”。
+- 对比能力应优先复用已保存的 Run / Run Items，避免在对比页面触发新的模型调用；缺少运行记录的组合显示为"未运行"。
+
+## 2026-11-13 Case 存储结构改造
+
+- 新数据集格式为 YAML 对话标注数据：sample_id / messages(多轮对话) / target_turn(评测目标轮) / label(problem_types+severity+comment+expected_behavior) / context_range / meta。
+- 评测逻辑变化：旧为 goodcase/badcase 二分类比对；新为把 messages+user_prompt 喂模型生成回复，与 target_turn.original_text 对比。
+- 用户决策：全新替换旧 case 结构（不保留 csv_* 字段和 goodcase/badcase 兼容）。
+- 用户决策：problem_types 用 text[] 自由存储 + 字典管理（problem_type_dict 表）。
+- 用户决策：导入方式同时支持 YAML 文件上传和文本粘贴。
+- cases 表关键字段：sample_id(替代 case_id) / messages(jsonb) / target_turn(jsonb) / problem_types(text[]) / severity / label_comment / expected_behavior / context_mode / meta(jsonb) + 提取列(session_id/annotator/review_status)。

@@ -1,20 +1,24 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
-import { computeCaseState } from '@/lib/case-utils';
+import { computeCaseState, normalizeSeverity } from '@/lib/case-utils';
 import { guardAdmin } from '@/lib/current-user';
 
 function mapCase(row: Record<string, unknown>) {
   return {
     id: row.id,
     datasetId: row.dataset_id,
-    caseId: row.case_id,
-    caseJson: row.case_json,
-    caseJsonFileName: row.case_json_file_name,
-    csvLabel: row.csv_label,
-    csvDescription: row.csv_description,
-    csvGroundTruth: row.csv_ground_truth,
-    csvSourceTraceUrl: row.csv_source_trace_url,
-    csvCaseCategoryRaw: row.csv_case_category_raw,
+    sampleId: row.sample_id,
+    messages: row.messages,
+    targetTurn: row.target_turn,
+    problemTypes: row.problem_types ?? [],
+    severity: row.severity,
+    labelComment: row.label_comment,
+    expectedBehavior: row.expected_behavior,
+    contextMode: row.context_mode,
+    meta: row.meta,
+    sessionId: row.session_id,
+    annotator: row.annotator,
+    reviewStatus: row.review_status,
     status: row.status,
     testable: row.testable,
     versionNo: row.version_no,
@@ -37,53 +41,62 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   if (!existing) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
 
   // Resolve incoming values, falling back to existing when not provided
-  let caseJson = existing.case_json;
-  let jsonValid = true;
-  if (body.caseJson !== undefined) {
-    if (typeof body.caseJson === 'string') {
-      try {
-        caseJson = JSON.parse(body.caseJson);
-      } catch {
-        return NextResponse.json({ error: 'caseJson 不是合法的 JSON' }, { status: 400 });
-      }
-    } else {
-      caseJson = body.caseJson;
-    }
-  }
-  const hasJson = caseJson !== null && caseJson !== undefined;
+  const messages = body.messages !== undefined ? (Array.isArray(body.messages) ? body.messages : []) : existing.messages;
+  const targetTurn = body.targetTurn !== undefined ? body.targetTurn : existing.target_turn;
+  const state = computeCaseState({
+    hasMessages: Array.isArray(messages) && messages.length > 0,
+    hasTargetTurn: Boolean(targetTurn && typeof targetTurn === 'object' && Object.keys(targetTurn).length > 0),
+  });
 
-  const rawLabel = body.csvLabel !== undefined ? body.csvLabel : (existing.csv_case_category_raw ?? existing.csv_label);
-  const state = computeCaseState({ hasJson, jsonValid, csvLabel: rawLabel });
-
-  const businessCaseId = body.businessCaseId !== undefined ? String(body.businessCaseId).trim() : existing.case_id;
-  const csvDescription = body.csvDescription !== undefined ? (body.csvDescription || null) : existing.csv_description;
-  const csvGroundTruth = body.csvGroundTruth !== undefined ? (body.csvGroundTruth || null) : existing.csv_ground_truth;
-  const csvSourceTraceUrl = body.csvSourceTraceUrl !== undefined ? (body.csvSourceTraceUrl || null) : existing.csv_source_trace_url;
-  const csvCaseCategoryRaw = body.csvLabel !== undefined ? (body.csvLabel || null) : existing.csv_case_category_raw;
+  const sampleId = body.sampleId !== undefined ? String(body.sampleId).trim() : existing.sample_id;
+  const problemTypes = body.problemTypes !== undefined
+    ? (Array.isArray(body.problemTypes) ? body.problemTypes.map(String) : [])
+    : (existing.problem_types ?? []);
+  const severity = body.severity !== undefined ? normalizeSeverity(body.severity) : existing.severity;
+  const labelComment = body.labelComment !== undefined ? (body.labelComment || null) : existing.label_comment;
+  const expectedBehavior = body.expectedBehavior !== undefined ? (body.expectedBehavior || null) : existing.expected_behavior;
+  const contextMode = body.contextMode !== undefined ? body.contextMode : existing.context_mode;
+  const meta = body.meta !== undefined ? body.meta : existing.meta;
+  const sessionId = body.sessionId !== undefined ? (body.sessionId || null)
+    : (meta && typeof meta === 'object' && meta.session_id ? String(meta.session_id) : existing.session_id);
+  const annotator = body.annotator !== undefined ? (body.annotator || null)
+    : (meta && typeof meta === 'object' && meta.annotator ? String(meta.annotator) : existing.annotator);
+  const reviewStatus = body.reviewStatus !== undefined ? (body.reviewStatus || null)
+    : (meta && typeof meta === 'object' && meta.review ? String(meta.review) : existing.review_status);
 
   const updated = await queryOne<Record<string, unknown>>(
     `update jotl97ayswo1_cases
-     set case_id = $2,
-         case_json = $3::jsonb,
-         csv_label = $4,
-         csv_description = $5,
-         csv_ground_truth = $6,
-         csv_source_trace_url = $7,
-         csv_case_category_raw = $8,
-         status = $9,
-         testable = $10,
+     set sample_id = $2,
+         messages = $3::jsonb,
+         target_turn = $4::jsonb,
+         problem_types = $5,
+         severity = $6,
+         label_comment = $7,
+         expected_behavior = $8,
+         context_mode = $9,
+         meta = $10::jsonb,
+         session_id = $11,
+         annotator = $12,
+         review_status = $13,
+         status = $14,
+         testable = $15,
          updated_at = now()
      where id = $1
      returning *`,
     [
       caseId,
-      businessCaseId,
-      JSON.stringify(caseJson ?? null),
-      state.csvLabel,
-      csvDescription,
-      csvGroundTruth,
-      csvSourceTraceUrl,
-      csvCaseCategoryRaw,
+      sampleId,
+      JSON.stringify(messages ?? []),
+      JSON.stringify(targetTurn ?? {}),
+      problemTypes,
+      severity,
+      labelComment,
+      expectedBehavior,
+      contextMode,
+      JSON.stringify(meta ?? {}),
+      sessionId,
+      annotator,
+      reviewStatus,
       state.status,
       state.testable,
     ]

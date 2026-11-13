@@ -33,10 +33,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const items = await queryRows<Record<string, unknown>>(
     `select
        i.*,
-       c.csv_description,
-       c.csv_ground_truth,
-       c.csv_source_trace_url,
-       c.case_json,
+       c.label_comment,
+       c.expected_behavior,
+       c.target_turn,
+       c.messages,
        c.status as case_status,
        c.testable as case_testable
      from jotl97ayswo1_evaluation_run_items i
@@ -63,15 +63,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       versionNote: run.version_note,
       versionCreatedAt: run.version_created_at,
     },
-    items: items.map((row) => ({
-      ...mapRunItem(row),
-      caseJson: row.case_json ?? null,
-      correctAnswer: row.csv_description ? String(row.csv_description) : null,
-      note: row.csv_ground_truth ? String(row.csv_ground_truth) : null,
-      sourceTraceUrl: row.csv_source_trace_url ? String(row.csv_source_trace_url) : null,
-      caseStatus: row.case_status ? String(row.case_status) : null,
-      caseTestable: row.case_testable === true,
-    })),
+    items: items.map((row) => {
+      const targetTurn = (row.target_turn || {}) as Record<string, unknown>;
+      return {
+        ...mapRunItem(row),
+        messages: row.messages ?? null,
+        targetTurn: row.target_turn ?? null,
+        originalText: targetTurn.original_text ? String(targetTurn.original_text) : null,
+        labelComment: row.label_comment ? String(row.label_comment) : null,
+        expectedBehavior: row.expected_behavior ? String(row.expected_behavior) : null,
+        caseStatus: row.case_status ? String(row.case_status) : null,
+        caseTestable: row.case_testable === true,
+      };
+    }),
   });
 }
 

@@ -49,12 +49,24 @@
 - 在 `/workbench` 增加最近运行与查看结果入口
 - 完成 build、日志和服务验证
 
-### Phase 9: 多模型多 Prompt 版本对比 - in_progress
+### Phase 9: 多模型多 Prompt 版本对比 - complete
 - 调研现有 `/api/compare` 与结果数据结构
 - 支持选择多个 Prompt Version、多个 Provider/Model、一个 Dataset 进行矩阵对比
 - 展示准确率矩阵、运行覆盖情况、错变对/对变错/一直正确/一直错误 case 分组
 - 优先复用已保存 Run，不重复发起模型调用
 - 在导航和运行结果页增加对比入口
+
+### Phase 10: Case 存储结构改造（YAML 对话标注格式）- in_progress
+- 全新替换旧 case 结构（goodcase/badcase 二分类），改为对话标注数据集格式
+- 数据来源：YAML 格式（sample_id / messages / target_turn / label / meta）
+- 修改 cases 表：移除 csv_* 字段，新增 messages/target_turn/problem_types/severity 等
+- 新建 problem_type_dict 问题类型字典表
+- 更新 TypeScript 类型定义
+- 更新 Case CRUD API
+- 新增 YAML 导入 API（文件上传 + 文本粘贴）
+- 更新前端 Datasets 页面
+- 更新 full-schema.sql
+- Build 验证
 
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表

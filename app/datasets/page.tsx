@@ -7,16 +7,13 @@ import {
   CheckCircle2,
   ClipboardPaste,
   Database,
-  FileJson,
-  FolderUp,
-  Link2,
+  FileText,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
   Plus,
   RefreshCw,
   Search,
-  Table2,
   Tags,
   Trash2,
   Upload,
@@ -41,79 +38,57 @@ type Dataset = {
 type CaseItem = {
   id: string;
   datasetId: string;
-  caseId: string;
-  caseJson: unknown;
-  csvLabel: string | null;
-  csvDescription: string | null;
-  csvGroundTruth: string | null;
-  csvSourceTraceUrl: string | null;
+  sampleId: string;
+  messages?: Array<{ role: string; content: string }>;
+  targetTurn?: { turn?: number; role?: string; original_text?: string; user_prompt?: string; note?: string };
+  problemTypes: string[];
+  severity: string | null;
+  labelComment: string | null;
+  expectedBehavior: string | null;
+  contextMode: string | null;
+  meta?: Record<string, unknown>;
+  sessionId: string | null;
+  annotator: string | null;
+  reviewStatus: string | null;
   status: string;
   testable: boolean;
   versionNo: number;
 };
 
-type ImportReport = {
-  total?: number;
-  success?: number;
-  errors?: Array<{ file?: string; caseId?: string; error: string }>;
-  skipped?: string[];
-  versioned?: string[];
-  overwritten?: string[];
-  missingJson?: number;
-  missingLabel?: number;
-  invalidLabel?: number;
-} | null;
-
-const statusMeta: Record<string, { label: string; dot: string; badge: string; row: string }> = {
-  ready: {
-    label: '可测试',
-    dot: 'bg-emerald-500',
-    badge: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-    row: 'bg-emerald-50/30',
-  },
-  missing_label: {
-    label: '缺答案',
-    dot: 'bg-amber-500',
-    badge: 'border-amber-200 bg-amber-50 text-amber-700',
-    row: 'bg-amber-50/30',
-  },
-  missing_json: {
-    label: '缺 JSON',
-    dot: 'bg-sky-500',
-    badge: 'border-sky-200 bg-sky-50 text-sky-700',
-    row: 'bg-sky-50/30',
-  },
-  invalid_json: {
-    label: 'JSON 异常',
-    dot: 'bg-rose-500',
-    badge: 'border-rose-200 bg-rose-50 text-rose-700',
-    row: 'bg-rose-50/30',
-  },
-  invalid_label: {
-    label: '标签异常',
-    dot: 'bg-rose-500',
-    badge: 'border-rose-200 bg-rose-50 text-rose-700',
-    row: 'bg-rose-50/30',
-  },
-  duplicate_pending: {
-    label: '重复待处理',
-    dot: 'bg-violet-500',
-    badge: 'border-violet-200 bg-violet-50 text-violet-700',
-    row: 'bg-violet-50/30',
-  },
+type ProblemTypeDict = {
+  id: string;
+  code: string;
+  name: string;
+  display: string;
+  sortOrder: number;
+  enabled: boolean;
 };
 
-function Sidebar() {
-  return <AppSidebar />;
-}
+type YamlImportReport = {
+  total?: number;
+  successCount?: number;
+  errorCount?: number;
+  parseErrors?: string[];
+  results?: Array<{ sampleId: string; action: string; error?: string }>;
+} | null;
+
+const statusMeta: Record<string, { label: string; dot: string; badge: string }> = {
+  ready: { label: '可测试', dot: 'bg-emerald-500', badge: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
+  missing_json: { label: '缺数据', dot: 'bg-sky-500', badge: 'border-sky-200 bg-sky-50 text-sky-700' },
+  missing_label: { label: '缺标签', dot: 'bg-amber-500', badge: 'border-amber-200 bg-amber-50 text-amber-700' },
+  invalid_json: { label: '数据异常', dot: 'bg-rose-500', badge: 'border-rose-200 bg-rose-50 text-rose-700' },
+  invalid_label: { label: '标签异常', dot: 'bg-rose-500', badge: 'border-rose-200 bg-rose-50 text-rose-700' },
+  duplicate_pending: { label: '重复待处理', dot: 'bg-violet-500', badge: 'border-violet-200 bg-violet-50 text-violet-700' },
+};
+
+const severityMeta: Record<string, { label: string; cls: string }> = {
+  '高': { label: '高', cls: 'border-rose-200 bg-rose-50 text-rose-700' },
+  '中': { label: '中', cls: 'border-amber-200 bg-amber-50 text-amber-700' },
+  '低': { label: '低', cls: 'border-sky-200 bg-sky-50 text-sky-700' },
+};
 
 function StatusBadge({ status }: { status: string }) {
-  const meta = statusMeta[status] ?? {
-    label: status,
-    dot: 'bg-slate-400',
-    badge: 'border-slate-200 bg-slate-50 text-slate-600',
-  };
-
+  const meta = statusMeta[status] ?? { label: status, dot: 'bg-slate-400', badge: 'border-slate-200 bg-slate-50 text-slate-600' };
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-semibold ${meta.badge}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
@@ -122,25 +97,28 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-function LabelBadge({ label }: { label: string | null }) {
-  if (!label) return <span className="text-slate-400">-</span>;
-  const normalized = label.toLowerCase();
-  const cls = normalized === 'goodcase'
-    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-    : normalized === 'badcase'
-      ? 'border-rose-200 bg-rose-50 text-rose-700'
-      : 'border-slate-200 bg-slate-50 text-slate-600';
-  return <span className={`inline-flex rounded-md border px-2 py-1 font-mono text-xs font-bold ${cls}`}>{label}</span>;
+function SeverityBadge({ severity }: { severity: string | null }) {
+  if (!severity) return <span className="text-slate-400">-</span>;
+  const meta = severityMeta[severity] ?? { label: severity, cls: 'border-slate-200 bg-slate-50 text-slate-600' };
+  return <span className={`inline-flex rounded-md border px-2 py-1 text-xs font-bold ${meta.cls}`}>{meta.label}</span>;
 }
 
-function formatReport(report: ImportReport) {
-  if (!report) return '';
-  const parts = [`总数 ${report.total ?? 0}`, `成功 ${report.success ?? 0}`];
-  if (report.overwritten?.length) parts.push(`覆盖 ${report.overwritten.length}`);
-  if (report.versioned?.length) parts.push(`新版本 ${report.versioned.length}`);
-  if (report.skipped?.length) parts.push(`跳过 ${report.skipped.length}`);
-  if (report.errors?.length) parts.push(`错误 ${report.errors.length}`);
-  return parts.join(' · ');
+function ProblemTypeTags({ types }: { types: string[] }) {
+  if (!types?.length) return <span className="text-slate-400">-</span>;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {types.slice(0, 2).map((t, i) => (
+        <span key={i} className="inline-flex rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] font-semibold text-violet-700">{t}</span>
+      ))}
+      {types.length > 2 && <span className="text-[11px] text-slate-400">+{types.length - 2}</span>}
+    </div>
+  );
+}
+
+function ReviewBadge({ review }: { review: string | null }) {
+  if (!review) return <span className="text-slate-400">-</span>;
+  const cls = review === 'approved' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600';
+  return <span className={`inline-flex rounded-md border px-2 py-1 text-xs font-semibold ${cls}`}>{review}</span>;
 }
 
 export default function DatasetsPage() {
@@ -150,32 +128,37 @@ export default function DatasetsPage() {
   const [datasetSearch, setDatasetSearch] = useState('');
   const [caseSearch, setCaseSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [labelFilter, setLabelFilter] = useState('');
+  const [severityFilter, setSeverityFilter] = useState('');
+  const [problemTypeFilter, setProblemTypeFilter] = useState('');
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
   const [datasetPanelOpen, setDatasetPanelOpen] = useState(true);
   const [message, setMessage] = useState('');
-  const [report, setReport] = useState<ImportReport>(null);
+  const [report, setReport] = useState<YamlImportReport>(null);
   const [duplicateStrategy, setDuplicateStrategy] = useState<'overwrite' | 'skip' | 'version'>('overwrite');
-  const [manualOpen, setManualOpen] = useState(false);
+  const [yamlTextOpen, setYamlTextOpen] = useState(false);
+  const [yamlText, setYamlText] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newDatasetName, setNewDatasetName] = useState('');
   const [newDatasetDescription, setNewDatasetDescription] = useState('');
   const [newDatasetTags, setNewDatasetTags] = useState('');
   const [creatingDataset, setCreatingDataset] = useState(false);
-  const [manualJson, setManualJson] = useState('');
   const [editDatasetOpen, setEditDatasetOpen] = useState(false);
   const [editDatasetName, setEditDatasetName] = useState('');
   const [editDatasetDescription, setEditDatasetDescription] = useState('');
   const [editDatasetTags, setEditDatasetTags] = useState('');
   const [savingDataset, setSavingDataset] = useState(false);
   const [editCaseItem, setEditCaseItem] = useState<CaseItem | null>(null);
-  const [editCaseJson, setEditCaseJson] = useState('');
-  const [editCaseLabel, setEditCaseLabel] = useState('');
-  const [editCaseDescription, setEditCaseDescription] = useState('');
-  const [editCaseGroundTruth, setEditCaseGroundTruth] = useState('');
-  const [editCaseTraceUrl, setEditCaseTraceUrl] = useState('');
+  const [editSampleId, setEditSampleId] = useState('');
+  const [editProblemTypes, setEditProblemTypes] = useState<string[]>([]);
+  const [editSeverity, setEditSeverity] = useState('');
+  const [editLabelComment, setEditLabelComment] = useState('');
+  const [editExpectedBehavior, setEditExpectedBehavior] = useState('');
+  const [editMessagesJson, setEditMessagesJson] = useState('');
+  const [editTargetTurnJson, setEditTargetTurnJson] = useState('');
   const [savingCase, setSavingCase] = useState(false);
+  const [problemTypesDict, setProblemTypesDict] = useState<ProblemTypeDict[]>([]);
+  const [detailCase, setDetailCase] = useState<CaseItem | null>(null);
   const [confirmState, setConfirmState] = useState<{
     title: string;
     message: React.ReactNode;
@@ -188,19 +171,12 @@ export default function DatasetsPage() {
   async function runConfirm() {
     if (!confirmState) return;
     setConfirmLoading(true);
-    try {
-      await confirmState.onConfirm();
-    } finally {
-      setConfirmLoading(false);
-      setConfirmState(null);
-    }
+    try { await confirmState.onConfirm(); } finally { setConfirmLoading(false); setConfirmState(null); }
   }
-  const jsonInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
-  const csvInputRef = useRef<HTMLInputElement>(null);
+  const yamlInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (folderInputRef.current) folderInputRef.current.setAttribute('webkitdirectory', 'true');
+    fetch('/api/problem-types').then((r) => r.json()).then((d) => setProblemTypesDict(d.problemTypes || [])).catch(() => {});
   }, []);
 
   async function loadDatasets(nextSelectedId?: string, force = false) {
@@ -218,10 +194,10 @@ export default function DatasetsPage() {
   async function loadCases(datasetId = selectedId) {
     if (!datasetId) return;
     const params = new URLSearchParams();
-    params.set('includeJson', '1');
     if (caseSearch) params.set('search', caseSearch);
     if (statusFilter) params.set('status', statusFilter);
-    if (labelFilter) params.set('label', labelFilter);
+    if (severityFilter) params.set('severity', severityFilter);
+    if (problemTypeFilter) params.set('problemType', problemTypeFilter);
     const res = await fetch(`/api/datasets/${datasetId}/cases?${params.toString()}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '加载 Case List 失败');
@@ -229,7 +205,7 @@ export default function DatasetsPage() {
   }
 
   useEffect(() => { loadDatasets().catch((e) => setMessage(e.message)); }, []);
-  useEffect(() => { if (selectedId) loadCases().catch((e) => setMessage(e.message)); }, [selectedId, statusFilter, labelFilter]);
+  useEffect(() => { if (selectedId) loadCases().catch((e) => setMessage(e.message)); }, [selectedId, statusFilter, severityFilter, problemTypeFilter]);
 
   async function createDataset(event?: FormEvent) {
     event?.preventDefault();
@@ -246,9 +222,7 @@ export default function DatasetsPage() {
     if (!res.ok) { setMessage(data.error || '创建失败'); return; }
     setMessage('Dataset 已创建');
     setCreateOpen(false);
-    setNewDatasetName('');
-    setNewDatasetDescription('');
-    setNewDatasetTags('');
+    setNewDatasetName(''); setNewDatasetDescription(''); setNewDatasetTags('');
     await loadDatasets(data.dataset.id, true);
   }
 
@@ -256,13 +230,12 @@ export default function DatasetsPage() {
     if (!selectedId) return;
     setConfirmState({
       title: '删除 Dataset',
-      message: <>确认删除数据集 <span className="font-semibold text-slate-900">「{selected?.name || selectedId}」</span>？其下所有 Case 和相关运行记录将一并删除。</>,
+      message: <>确认删除数据集 <span className="font-semibold text-slate-900">「{selected?.name || selectedId}」</span>？其下所有 Case 将一并删除。</>,
       detail: '此操作不可恢复。',
       onConfirm: async () => {
         const res = await fetch(`/api/datasets/${selectedId}`, { method: 'DELETE' });
         setMessage(res.ok ? 'Dataset 已删除' : '删除失败');
-        setSelectedId('');
-        setCases([]);
+        setSelectedId(''); setCases([]);
         await loadDatasets('', true);
       },
     });
@@ -295,33 +268,44 @@ export default function DatasetsPage() {
     await loadDatasets(selectedId, true);
   }
 
+  async function viewCaseDetail(item: CaseItem) {
+    // fetch full detail
+    const res = await fetch(`/api/datasets/${selectedId}/cases?includeDetail=1&search=${item.sampleId}`);
+    const data = await res.json();
+    const full = (data.cases || []).find((c: CaseItem) => c.id === item.id) || item;
+    setDetailCase(full);
+  }
+
   function openEditCase(item: CaseItem) {
     setEditCaseItem(item);
-    setEditCaseJson(item.caseJson ? JSON.stringify(item.caseJson, null, 2) : '');
-    setEditCaseLabel(item.csvLabel || '');
-    setEditCaseDescription(item.csvDescription || '');
-    setEditCaseGroundTruth(item.csvGroundTruth || '');
-    setEditCaseTraceUrl(item.csvSourceTraceUrl || '');
+    setEditSampleId(item.sampleId);
+    setEditProblemTypes(item.problemTypes || []);
+    setEditSeverity(item.severity || '');
+    setEditLabelComment(item.labelComment || '');
+    setEditExpectedBehavior(item.expectedBehavior || '');
+    setEditMessagesJson(item.messages ? JSON.stringify(item.messages, null, 2) : '[]');
+    setEditTargetTurnJson(item.targetTurn ? JSON.stringify(item.targetTurn, null, 2) : '{}');
   }
 
   async function saveCase(event?: FormEvent) {
     event?.preventDefault();
     if (!editCaseItem || !selectedId) return;
-    let parsedJson: unknown = null;
-    if (editCaseJson.trim()) {
-      try { parsedJson = JSON.parse(editCaseJson); }
-      catch { setMessage('Case JSON 解析失败，请检查格式'); return; }
-    }
+    let parsedMessages: unknown = [];
+    let parsedTargetTurn: unknown = {};
+    try { parsedMessages = JSON.parse(editMessagesJson || '[]'); } catch { setMessage('messages JSON 解析失败'); return; }
+    try { parsedTargetTurn = JSON.parse(editTargetTurnJson || '{}'); } catch { setMessage('target_turn JSON 解析失败'); return; }
     setSavingCase(true);
     const res = await fetch(`/api/datasets/${selectedId}/cases/${editCaseItem.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        caseJson: parsedJson,
-        csvLabel: editCaseLabel.trim(),
-        csvDescription: editCaseDescription,
-        csvGroundTruth: editCaseGroundTruth,
-        csvSourceTraceUrl: editCaseTraceUrl,
+        sampleId: editSampleId,
+        messages: parsedMessages,
+        targetTurn: parsedTargetTurn,
+        problemTypes: editProblemTypes,
+        severity: editSeverity,
+        labelComment: editLabelComment,
+        expectedBehavior: editExpectedBehavior,
       }),
     });
     const data = await res.json();
@@ -337,7 +321,7 @@ export default function DatasetsPage() {
     if (!selectedId) return;
     setConfirmState({
       title: '删除 Case',
-      message: <>确认删除 case <span className="font-mono font-semibold text-slate-900">「{item.caseId}」</span>？</>,
+      message: <>确认删除 case <span className="font-mono font-semibold text-slate-900">「{item.sampleId}」</span>？</>,
       detail: '此操作不可恢复。',
       onConfirm: async () => {
         const res = await fetch(`/api/datasets/${selectedId}/cases/${item.id}`, { method: 'DELETE' });
@@ -350,48 +334,40 @@ export default function DatasetsPage() {
     });
   }
 
-  async function uploadJson(files: FileList | null) {
-    if (!selectedId || !files?.length) return;
-    const form = new FormData();
-    Array.from(files).forEach((file) => form.append('files', file));
-    form.append('duplicateStrategy', duplicateStrategy);
-    setMessage('JSON 导入中...');
-    const res = await fetch(`/api/datasets/${selectedId}/import-json`, { method: 'POST', body: form });
-    const data = await res.json();
-    setReport(data.report || null);
-    setMessage(res.ok ? `JSON 导入完成：${formatReport(data.report)}` : data.error || 'JSON 导入失败');
-    await loadDatasets(selectedId, true);
-  }
-
-  async function uploadCsv(files: FileList | null) {
+  async function uploadYaml(files: FileList | null) {
     if (!selectedId || !files?.[0]) return;
     const form = new FormData();
     form.append('file', files[0]);
-    setMessage('CSV 导入中...');
-    const res = await fetch(`/api/datasets/${selectedId}/import-csv`, { method: 'POST', body: form });
+    form.append('duplicateStrategy', duplicateStrategy);
+    setMessage('YAML 导入中...');
+    const res = await fetch(`/api/datasets/${selectedId}/import-yaml`, { method: 'POST', body: form });
     const data = await res.json();
-    setReport(data.report || null);
-    setMessage(res.ok ? `CSV 导入完成：${formatReport(data.report)}` : data.error || 'CSV 导入失败');
+    setReport(data || null);
+    setMessage(res.ok ? `YAML 导入完成：成功 ${data.successCount} / 总 ${data.total}` : data.error || 'YAML 导入失败');
     await loadDatasets(selectedId, true);
   }
 
-  async function pasteManualJson() {
-    if (!selectedId) return;
-    let parsed: unknown;
-    try { parsed = JSON.parse(manualJson); } catch { setMessage('手动 JSON 解析失败'); return; }
-    const res = await fetch(`/api/datasets/${selectedId}/cases`, {
+  async function importYamlText() {
+    if (!selectedId || !yamlText.trim()) return;
+    setMessage('YAML 导入中...');
+    const res = await fetch(`/api/datasets/${selectedId}/import-yaml`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ caseJson: parsed, duplicateStrategy }),
+      body: JSON.stringify({ yamlText, duplicateStrategy }),
     });
     const data = await res.json();
-    setMessage(res.ok ? '手动 JSON 已保存' : data.error || '保存失败');
-    if (res.ok) { setManualOpen(false); setManualJson(''); await loadDatasets(selectedId, true); }
+    setReport(data || null);
+    if (res.ok) {
+      setMessage(`YAML 导入完成：成功 ${data.successCount} / 总 ${data.total}`);
+      setYamlTextOpen(false);
+      setYamlText('');
+      await loadDatasets(selectedId, true);
+    } else {
+      setMessage(data.error || 'YAML 导入失败');
+    }
   }
 
-  function handleSearchSubmit(e: React.FormEvent) {
-    e.preventDefault();
-  }
+  function handleSearchSubmit(e: React.FormEvent) { e.preventDefault(); }
 
   const selected = datasets.find((item) => item.id === selectedId);
   const filteredDatasets = useMemo(() => datasets.filter((item) => (
@@ -401,23 +377,18 @@ export default function DatasetsPage() {
   const statCards = [
     { label: '总 case', value: selected?.totalCases || 0, Icon: Tags, tone: 'slate' },
     { label: '可测试', value: selected?.readyCases || 0, Icon: CheckCircle2, tone: 'emerald' },
-    { label: '缺答案', value: selected?.missingLabelCases || 0, Icon: AlertTriangle, tone: 'amber' },
-    { label: '缺 JSON', value: selected?.missingJsonCases || 0, Icon: XCircle, tone: 'sky' },
+    { label: '缺数据', value: selected?.missingJsonCases || 0, Icon: XCircle, tone: 'sky' },
+    { label: '异常', value: selected?.invalidCases || 0, Icon: AlertTriangle, tone: 'rose' },
   ];
 
   const totalPages = Math.max(1, Math.ceil(cases.length / pageSize));
   const currentPage = Math.min(page, totalPages);
-  const pagedCases = useMemo(
-    () => cases.slice((currentPage - 1) * pageSize, currentPage * pageSize),
-    [cases, currentPage, pageSize]
-  );
-
-  // 数据集切换、筛选、每页条数变化时回到第 1 页
-  useEffect(() => { setPage(1); }, [selectedId, statusFilter, labelFilter, caseSearch, pageSize, cases.length]);
+  const pagedCases = useMemo(() => cases.slice((currentPage - 1) * pageSize, currentPage * pageSize), [cases, currentPage, pageSize]);
+  useEffect(() => { setPage(1); }, [selectedId, statusFilter, severityFilter, problemTypeFilter, caseSearch, pageSize, cases.length]);
 
   return (
     <main className="flex min-h-screen bg-slate-100 text-slate-950">
-      <Sidebar />
+      <AppSidebar />
       <section className="min-w-0 flex-1">
         <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
@@ -425,6 +396,7 @@ export default function DatasetsPage() {
               <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
                 <Database className="h-5 w-5 text-blue-600" /> Dataset 管理
               </h1>
+              <p className="mt-1 text-sm text-slate-500">对话标注数据集：支持 YAML 导入，包含多轮对话、目标轮次和问题标注。</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">返回工作台</a>
@@ -440,19 +412,13 @@ export default function DatasetsPage() {
 
         <div className="px-5 py-5 md:px-8">
           {message && (
-            <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800">
-              {message}
-            </div>
+            <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800">{message}</div>
           )}
 
           <section className={`grid gap-5 ${datasetPanelOpen ? 'xl:grid-cols-[280px_minmax(0,1fr)]' : 'xl:grid-cols-[52px_minmax(0,1fr)]'}`}>
             {!datasetPanelOpen ? (
               <aside className="hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-sm xl:flex xl:flex-col xl:items-center">
-                <button
-                  onClick={() => setDatasetPanelOpen(true)}
-                  title="展开 Dataset 列表"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-                >
+                <button onClick={() => setDatasetPanelOpen(true)} title="展开" className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900">
                   <PanelLeftOpen className="h-5 w-5" />
                 </button>
                 <div className="mt-2 flex flex-col items-center gap-1 [writing-mode:vertical-rl]">
@@ -464,11 +430,7 @@ export default function DatasetsPage() {
             <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-sm font-bold text-slate-900">Dataset 列表</span>
-                <button
-                  onClick={() => setDatasetPanelOpen(false)}
-                  title="收起 Dataset 列表"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                >
+                <button onClick={() => setDatasetPanelOpen(false)} title="收起" className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700">
                   <PanelLeftClose className="h-4 w-4" />
                 </button>
               </div>
@@ -476,16 +438,11 @@ export default function DatasetsPage() {
                 <Search className="h-4 w-4" />
                 <input value={datasetSearch} onChange={(e) => setDatasetSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Dataset" />
               </form>
-
               <div className="space-y-2">
                 {filteredDatasets.map((dataset) => {
                   const isSelected = dataset.id === selectedId;
                   return (
-                    <button
-                      key={dataset.id}
-                      onClick={() => setSelectedId(dataset.id)}
-                      className={`w-full rounded-xl border p-3 text-left transition ${isSelected ? 'border-blue-300 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50'}`}
-                    >
+                    <button key={dataset.id} onClick={() => setSelectedId(dataset.id)} className={`w-full rounded-xl border p-3 text-left transition ${isSelected ? 'border-blue-300 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50'}`}>
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <h2 className="truncate text-sm font-bold text-slate-950">{dataset.name}</h2>
@@ -493,25 +450,15 @@ export default function DatasetsPage() {
                         </div>
                         {isSelected ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" /> : <Database className="h-4 w-4 shrink-0 text-slate-300" />}
                       </div>
-                      <div className="mt-2 flex items-center justify-between gap-2">
+                      <div className="mt-2 flex items-center justify-between">
                         <div className="flex items-baseline gap-1">
                           <span className="text-sm font-bold leading-none text-slate-950">{dataset.totalCases || 0}</span>
                           <span className="text-[11px] text-slate-400">Case</span>
                         </div>
-                        <div className="flex flex-wrap items-center justify-end gap-1">
+                        <div className="flex items-center gap-1">
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />可测 {dataset.readyCases || 0}
                           </span>
-                          {dataset.missingJsonCases ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />缺 JSON {dataset.missingJsonCases}
-                            </span>
-                          ) : null}
-                          {dataset.missingLabelCases ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />缺答案 {dataset.missingLabelCases}
-                            </span>
-                          ) : null}
                         </div>
                       </div>
                     </button>
@@ -523,14 +470,12 @@ export default function DatasetsPage() {
             )}
 
             <section className="min-w-0 space-y-5">
+              {/* 导入区域 */}
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h2 className="truncate text-lg font-bold">{selected?.name || '请选择或新建 Dataset'}</h2>
-                      {selectedId ? <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">{selected?.totalCases || 0} 个 Case</span> : null}
-                    </div>
-                    <p className="mt-1 text-sm text-slate-500">CSV 规则：description 是正确答案，case_category 是 goodcase / badcase 标签。</p>
+                    <h2 className="truncate text-lg font-bold">{selected?.name || '请选择或新建 Dataset'}</h2>
+                    <p className="mt-1 text-sm text-slate-500">导入 YAML 对话标注数据集，每条 sample 包含 messages、target_turn、label 和 meta。</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <select value={duplicateStrategy} onChange={(e) => setDuplicateStrategy(e.target.value as 'overwrite' | 'skip' | 'version')} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
@@ -538,106 +483,109 @@ export default function DatasetsPage() {
                       <option value="skip">重复时跳过</option>
                       <option value="version">重复时新版本</option>
                     </select>
-                    <button onClick={openEditDataset} disabled={!selectedId} title="编辑 Dataset" className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+                    <button onClick={openEditDataset} disabled={!selectedId} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
                       <Pencil className="h-4 w-4" />编辑
                     </button>
-                    <button onClick={deleteDataset} disabled={!selectedId} title="删除 Dataset" className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-rose-700 hover:bg-rose-50 disabled:opacity-40">
+                    <button onClick={deleteDataset} disabled={!selectedId} className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-rose-700 hover:bg-rose-50 disabled:opacity-40">
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
 
-                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                  {[
-                    { Icon: FileJson, title: '上传 JSON', desc: '一个文件 = 一个 case', onClick: () => jsonInputRef.current?.click() },
-                    { Icon: FolderUp, title: '上传 JSON 文件夹', desc: '批量扫描 .json', onClick: () => folderInputRef.current?.click() },
-                    { Icon: Table2, title: '上传 CSV 答案', desc: 'description / case_category', onClick: () => csvInputRef.current?.click() },
-                    { Icon: ClipboardPaste, title: '手动粘贴 JSON', desc: '快速添加单 case', onClick: () => setManualOpen(true) },
-                  ].map(({ Icon, title, desc, onClick }) => (
-                    <button key={title} disabled={!selectedId} onClick={onClick} title={desc} className="group flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
-                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-100 text-blue-700 transition group-hover:bg-blue-600 group-hover:text-white">
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-slate-900">{title}</div>
-                        <p className="truncate text-[11px] leading-4 text-slate-400">{desc}</p>
-                      </div>
-                    </button>
-                  ))}
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <button disabled={!selectedId} onClick={() => yamlInputRef.current?.click()} className="group flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-100 text-blue-700 group-hover:bg-blue-600 group-hover:text-white">
+                      <Upload className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">上传 YAML 文件</div>
+                      <p className="text-[11px] text-slate-400">支持 .yaml / .yml，多 sample 导入</p>
+                    </div>
+                  </button>
+                  <button disabled={!selectedId} onClick={() => setYamlTextOpen(true)} className="group flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40">
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-100 text-emerald-700 group-hover:bg-emerald-600 group-hover:text-white">
+                      <ClipboardPaste className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">粘贴 YAML 文本</div>
+                      <p className="text-[11px] text-slate-400">快速粘贴 YAML 内容导入</p>
+                    </div>
+                  </button>
                 </div>
-
-                <input ref={jsonInputRef} type="file" accept=".json,application/json" multiple className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadJson(e.target.files)} />
-                <input ref={folderInputRef} type="file" accept=".json,application/json" multiple className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadJson(e.target.files)} />
-                <input ref={csvInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadCsv(e.target.files)} />
+                <input ref={yamlInputRef} type="file" accept=".yaml,.yml,text/yaml" className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => uploadYaml(e.target.files)} />
 
                 {report && (
                   <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
-                    <div className="font-bold text-slate-900">最近导入报告：{formatReport(report)}</div>
-                    {report.errors?.length ? (
+                    <div className="font-bold text-slate-900">最近导入报告：成功 {report.successCount ?? 0} / 总 {report.total ?? 0}{report.errorCount ? `，失败 ${report.errorCount}` : ''}</div>
+                    {report.parseErrors?.length ? (
+                      <ul className="mt-2 list-disc space-y-1 pl-5 text-rose-700">{report.parseErrors.slice(0, 5).map((err, i) => <li key={i}>{err}</li>)}</ul>
+                    ) : null}
+                    {report.results?.filter((r) => r.error)?.length ? (
                       <ul className="mt-2 list-disc space-y-1 pl-5 text-rose-700">
-                        {report.errors.slice(0, 5).map((err, index) => <li key={index}>{err.file || err.caseId || 'unknown'}：{err.error}</li>)}
+                        {report.results.filter((r) => r.error).slice(0, 5).map((r, i) => <li key={i}>{r.sampleId}：{r.error}</li>)}
                       </ul>
                     ) : null}
                   </div>
                 )}
               </div>
 
+              {/* Case 列表 */}
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex flex-col gap-4 border-b border-slate-100 p-5 lg:flex-row lg:items-center lg:justify-between">
                   <div>
                     <h2 className="text-base font-bold">Case List</h2>
-                    <p className="mt-1 text-sm text-slate-500">每行合并展示 JSON case、正确答案标签、描述和可测试状态。缺 JSON 或答案的 case 会保留但不可测试。</p>
+                    <p className="mt-1 text-sm text-slate-500">对话标注数据：多轮对话上下文 + 目标轮次 + 问题标签。</p>
                   </div>
                   <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
-                    {statCards.map(({ label, value, Icon, tone }) => {
-                      const toneText: Record<string, string> = {
-                        slate: 'text-slate-500',
-                        emerald: 'text-emerald-600',
-                        amber: 'text-amber-600',
-                        sky: 'text-sky-600',
-                      };
-                      return (
-                        <div key={label} className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                          <Icon className={`h-4 w-4 shrink-0 ${toneText[tone] || 'text-slate-500'}`} />
-                          <div className="min-w-0">
-                            <div className="text-lg font-bold leading-none text-slate-950">{value}</div>
-                            <div className="mt-1 truncate text-[11px] text-slate-500">{label}</div>
-                          </div>
+                    {statCards.map(({ label, value, Icon, tone }) => (
+                      <div key={label} className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                        <Icon className={`h-4 w-4 shrink-0 ${tone === 'emerald' ? 'text-emerald-600' : tone === 'rose' ? 'text-rose-600' : tone === 'sky' ? 'text-sky-600' : 'text-slate-500'}`} />
+                        <div>
+                          <div className="text-lg font-bold leading-none text-slate-950">{value}</div>
+                          <div className="mt-1 text-[11px] text-slate-500">{label}</div>
                         </div>
-                      );
-                    })}
+                      </div>
+                    ))}
                   </div>
                 </div>
 
+                {/* 筛选栏 */}
                 <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
-                  <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
+                  <div className="flex min-w-[200px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
                     <Search className="h-4 w-4" />
-                    <input value={caseSearch} onChange={(e) => setCaseSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} className="w-full bg-transparent outline-none" placeholder="搜索 case_id / 正确答案" />
+                    <input value={caseSearch} onChange={(e) => setCaseSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} className="w-full bg-transparent outline-none" placeholder="搜索 sample_id / 备注" />
                   </div>
                   <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
                     <option value="">全部状态</option>
                     {Object.entries(statusMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}
                   </select>
-                  <select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
-                    <option value="">全部标签</option>
-                    <option value="goodcase">goodcase</option>
-                    <option value="badcase">badcase</option>
+                  <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                    <option value="">全部严重度</option>
+                    <option value="高">高</option>
+                    <option value="中">中</option>
+                    <option value="低">低</option>
+                  </select>
+                  <select value={problemTypeFilter} onChange={(e) => setProblemTypeFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                    <option value="">全部问题类型</option>
+                    {problemTypesDict.map((pt) => <option key={pt.id} value={pt.display}>{pt.display}</option>)}
                   </select>
                   <button onClick={() => loadCases().catch((e) => setMessage(e.message))} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-40">
                     <RefreshCw className="h-4 w-4" />刷新
                   </button>
                 </div>
 
+                {/* 表格 */}
                 <div className="p-5">
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="w-full min-w-[820px] text-left text-sm">
+                    <table className="w-full min-w-[900px] text-left text-sm">
                       <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
-                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">case_id</th>
-                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">标签</th>
+                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">sample_id</th>
+                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">严重度</th>
+                          <th className="px-4 py-2.5 font-semibold">问题类型</th>
                           <th className="whitespace-nowrap px-4 py-2.5 font-semibold">状态</th>
-                          <th className="px-4 py-2.5 font-semibold">描述</th>
-                          <th className="px-4 py-2.5 font-semibold">期望回复 / Trace</th>
+                          <th className="px-4 py-2.5 font-semibold">问题描述</th>
+                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">审查状态</th>
                           <th className="sticky right-0 z-10 bg-slate-50 px-4 py-2.5 text-right font-semibold shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)]">操作</th>
                         </tr>
                       </thead>
@@ -645,34 +593,28 @@ export default function DatasetsPage() {
                         {pagedCases.map((item) => (
                           <tr key={item.id} className="border-t border-slate-100 bg-white transition hover:bg-slate-50">
                             <td className="whitespace-nowrap px-4 py-3 align-middle">
-                              <div className="font-mono text-sm font-semibold text-slate-900">{item.caseId}</div>
-                              <div className="mt-1 flex items-center gap-2.5 text-[11px]">
+                              <div className="font-mono text-sm font-semibold text-slate-900">{item.sampleId}</div>
+                              <div className="mt-1 flex items-center gap-2 text-[11px]">
                                 <span className="text-slate-400">v{item.versionNo}</span>
-                                <span className={`inline-flex items-center gap-1 ${item.caseJson ? 'text-emerald-600' : 'text-slate-400'}`}>
-                                  <span className={`h-1.5 w-1.5 rounded-full ${item.caseJson ? 'bg-emerald-500' : 'bg-slate-300'}`} />JSON
-                                </span>
-                                <span className={`inline-flex items-center gap-1 ${item.csvLabel ? 'text-blue-600' : 'text-amber-600'}`}>
-                                  <span className={`h-1.5 w-1.5 rounded-full ${item.csvLabel ? 'bg-blue-500' : 'bg-amber-500'}`} />答案
-                                </span>
+                                {item.sessionId && <span className="text-slate-400">会话 {item.sessionId}</span>}
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-4 py-3 align-middle"><LabelBadge label={item.csvLabel} /></td>
+                            <td className="whitespace-nowrap px-4 py-3 align-middle"><SeverityBadge severity={item.severity} /></td>
+                            <td className="max-w-[200px] px-4 py-3 align-middle"><ProblemTypeTags types={item.problemTypes} /></td>
                             <td className="whitespace-nowrap px-4 py-3 align-middle"><StatusBadge status={item.status} /></td>
-                            <td className="max-w-[300px] px-4 py-3 align-middle text-slate-600">
-                              <div className="line-clamp-2 leading-5">{item.csvDescription || '-'}</div>
+                            <td className="max-w-[280px] px-4 py-3 align-middle text-slate-600">
+                              <div className="line-clamp-2 leading-5">{item.labelComment || '-'}</div>
                             </td>
-                            <td className="max-w-[260px] px-4 py-3 align-middle text-slate-500">
-                              <div className="flex items-start gap-2">
-                                <span className="line-clamp-2 leading-5">{item.csvGroundTruth || '-'}</span>
-                                {item.csvSourceTraceUrl && <a href={item.csvSourceTraceUrl} target="_blank" rel="noreferrer" className="shrink-0 pt-0.5"><Link2 className="h-3.5 w-3.5 text-slate-400 hover:text-blue-600" /></a>}
-                              </div>
-                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 align-middle"><ReviewBadge review={item.reviewStatus} /></td>
                             <td className="sticky right-0 z-10 bg-inherit px-4 py-3 align-middle shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.06)]">
                               <div className="flex items-center justify-end gap-1.5">
-                                <button onClick={() => openEditCase(item)} title="编辑 case" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
+                                <button onClick={() => viewCaseDetail(item)} title="查看详情" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
+                                  <FileText className="h-3.5 w-3.5" />
+                                </button>
+                                <button onClick={() => openEditCase(item)} title="编辑" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
                                   <Pencil className="h-3.5 w-3.5" />
                                 </button>
-                                <button onClick={() => deleteCase(item)} title="删除 case" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700">
+                                <button onClick={() => deleteCase(item)} title="删除" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700">
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
                               </div>
@@ -681,41 +623,24 @@ export default function DatasetsPage() {
                         ))}
                       </tbody>
                     </table>
-                    {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 Case，请导入 JSON 或 CSV。</div>}
+                    {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 Case，请导入 YAML 数据。</div>}
                   </div>
                 </div>
 
+                {/* 分页 */}
                 {cases.length > 0 && (
                   <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-2">
                       <span className="text-slate-500">每页</span>
-                      <select
-                        value={pageSize}
-                        onChange={(e) => setPageSize(Number(e.target.value))}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-bold text-slate-700"
-                      >
-                        <option value={20}>20</option>
-                        <option value={50}>50</option>
-                        <option value={100}>100</option>
+                      <select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-bold text-slate-700">
+                        <option value={20}>20</option><option value={50}>50</option><option value={100}>100</option>
                       </select>
                       <span className="text-slate-500">条 · 共 {cases.length} 条</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
-                        disabled={currentPage <= 1}
-                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        上一页
-                      </button>
+                      <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage <= 1} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40">上一页</button>
                       <span className="min-w-[72px] text-center font-bold text-slate-700">{currentPage} / {totalPages}</span>
-                      <button
-                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                        disabled={currentPage >= totalPages}
-                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        下一页
-                      </button>
+                      <button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40">下一页</button>
                     </div>
                   </div>
                 )}
@@ -724,98 +649,155 @@ export default function DatasetsPage() {
           </section>
         </div>
 
+        {/* 新建 Dataset 弹窗 */}
         {createOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
             <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
               <div className="border-b border-slate-200 bg-slate-50 px-6 py-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-blue-100"><Database className="h-3.5 w-3.5" />New Dataset</div>
-                    <h2 className="text-xl font-bold tracking-tight text-slate-950">新建 Dataset</h2>
-                    <p className="mt-1 text-sm text-slate-500">用于管理一组 JSON cases 和 CSV 正确答案，后续评测 Run 会绑定到 Dataset。</p>
-                  </div>
-                  <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-500 hover:text-slate-900">关闭</button>
-                </div>
+                <h2 className="text-xl font-bold">新建 Dataset</h2>
+                <p className="mt-1 text-sm text-slate-500">用于管理一组对话标注 case，评测 Run 会绑定到 Dataset。</p>
               </div>
               <form onSubmit={createDataset} className="space-y-5 p-6">
-                <label className="block"><span className="text-sm font-bold text-slate-700">Dataset 名称 <b className="text-rose-500">*</b></span><input autoFocus value={newDatasetName} onChange={(e) => setNewDatasetName(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="例如：数学课 badcase 回归集 2026-08" /></label>
-                <label className="block"><span className="text-sm font-bold text-slate-700">描述</span><textarea value={newDatasetDescription} onChange={(e) => setNewDatasetDescription(e.target.value)} className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="说明这个数据集的来源、用途、覆盖范围..." /></label>
-                <label className="block"><span className="text-sm font-bold text-slate-700">标签</span><input value={newDatasetTags} onChange={(e) => setNewDatasetTags(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="用逗号分隔，例如：数学课,badcase,回归测试" /></label>
-                <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800"><b>CSV 解析规则：</b>description 列作为正确答案，case_category 列作为 goodcase / badcase 标签。</div>
-                <div className="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">取消</button><button type="submit" disabled={creatingDataset} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50">{creatingDataset ? '创建中...' : '创建 Dataset'}</button></div>
+                <label className="block"><span className="text-sm font-bold text-slate-700">名称 <b className="text-rose-500">*</b></span><input autoFocus value={newDatasetName} onChange={(e) => setNewDatasetName(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="例如：外呼标注数据 2026-11" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">描述</span><textarea value={newDatasetDescription} onChange={(e) => setNewDatasetDescription(e.target.value)} className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">标签</span><input value={newDatasetTags} onChange={(e) => setNewDatasetTags(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="逗号分隔" /></label>
+                <div className="flex justify-end gap-3 border-t border-slate-100 pt-5">
+                  <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700">取消</button>
+                  <button type="submit" disabled={creatingDataset} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{creatingDataset ? '创建中...' : '创建'}</button>
+                </div>
               </form>
             </div>
           </div>
         )}
 
-        {manualOpen && (
+        {/* YAML 粘贴导入弹窗 */}
+        {yamlTextOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
             <div className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl">
-              <h2 className="text-lg font-bold">手动粘贴 JSON Case</h2>
-              <p className="mt-1 text-sm text-slate-500">JSON 中需要包含 case_id 或 caseId 字段。</p>
-              <textarea value={manualJson} onChange={(e) => setManualJson(e.target.value)} className="mt-4 h-96 w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-sm text-slate-100" placeholder='{"case_id":"case_001", ...}' />
-              <div className="mt-4 flex justify-end gap-2"><button onClick={() => setManualOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold">取消</button><button onClick={pasteManualJson} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white">保存 JSON</button></div>
+              <h2 className="text-lg font-bold">粘贴 YAML 文本导入</h2>
+              <p className="mt-1 text-sm text-slate-500">粘贴 YAML 内容，支持单个或多个 sample（用 --- 分隔）。</p>
+              <textarea value={yamlText} onChange={(e) => setYamlText(e.target.value)} className="mt-4 h-96 w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-5 text-slate-100" placeholder={'sample_id: case_001_1\nmessages:\n  - role: assistant\n    content: ...\ntarget_turn:\n  turn: 1\n  ...'} />
+              <div className="mt-4 flex justify-end gap-2">
+                <button onClick={() => setYamlTextOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold">取消</button>
+                <button onClick={importYamlText} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white">导入</button>
+              </div>
             </div>
           </div>
         )}
 
+        {/* 编辑 Dataset 弹窗 */}
         {editDatasetOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
             <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
               <div className="border-b border-slate-200 bg-slate-50 px-6 py-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-blue-100"><Pencil className="h-3.5 w-3.5" />Edit Dataset</div>
-                    <h2 className="text-xl font-bold tracking-tight text-slate-950">编辑 Dataset</h2>
-                    <p className="mt-1 text-sm text-slate-500">修改名称、描述和标签，不影响已导入的 case。</p>
-                  </div>
-                  <button type="button" onClick={() => setEditDatasetOpen(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-500 hover:text-slate-900">关闭</button>
-                </div>
+                <h2 className="text-xl font-bold">编辑 Dataset</h2>
               </div>
               <form onSubmit={saveDataset} className="space-y-5 p-6">
-                <label className="block"><span className="text-sm font-bold text-slate-700">Dataset 名称 <b className="text-rose-500">*</b></span><input autoFocus value={editDatasetName} onChange={(e) => setEditDatasetName(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
-                <label className="block"><span className="text-sm font-bold text-slate-700">描述</span><textarea value={editDatasetDescription} onChange={(e) => setEditDatasetDescription(e.target.value)} className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
-                <label className="block"><span className="text-sm font-bold text-slate-700">标签</span><input value={editDatasetTags} onChange={(e) => setEditDatasetTags(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="用逗号分隔" /></label>
-                <div className="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" onClick={() => setEditDatasetOpen(false)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">取消</button><button type="submit" disabled={savingDataset} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50">{savingDataset ? '保存中...' : '保存修改'}</button></div>
+                <label className="block"><span className="text-sm font-bold text-slate-700">名称 <b className="text-rose-500">*</b></span><input autoFocus value={editDatasetName} onChange={(e) => setEditDatasetName(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">描述</span><textarea value={editDatasetDescription} onChange={(e) => setEditDatasetDescription(e.target.value)} className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">标签</span><input value={editDatasetTags} onChange={(e) => setEditDatasetTags(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
+                <div className="flex justify-end gap-3 border-t border-slate-100 pt-5">
+                  <button type="button" onClick={() => setEditDatasetOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700">取消</button>
+                  <button type="submit" disabled={savingDataset} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{savingDataset ? '保存中...' : '保存'}</button>
+                </div>
               </form>
             </div>
           </div>
         )}
 
+        {/* 编辑 Case 弹窗 */}
         {editCaseItem && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
             <form onSubmit={saveCase} className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
               <div className="border-b border-slate-200 bg-slate-50 px-6 py-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="mb-1 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-blue-100"><Pencil className="h-3.5 w-3.5" />Edit Case</div>
-                    <h2 className="truncate text-xl font-bold tracking-tight text-slate-950">编辑 Case <span className="font-mono text-blue-700">{editCaseItem.caseId}</span></h2>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <button type="button" onClick={() => setEditCaseItem(null)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:text-slate-900">取消</button>
-                    <button type="submit" disabled={savingCase} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50">{savingCase ? '保存中...' : '保存修改'}</button>
+                <div className="flex items-center justify-between">
+                  <h2 className="truncate text-xl font-bold">编辑 Case <span className="font-mono text-blue-700">{editCaseItem.sampleId}</span></h2>
+                  <div className="flex gap-3">
+                    <button type="button" onClick={() => setEditCaseItem(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700">取消</button>
+                    <button type="submit" disabled={savingCase} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{savingCase ? '保存中...' : '保存'}</button>
                   </div>
                 </div>
               </div>
               <div className="flex-1 space-y-4 overflow-y-auto p-6">
-                <p className="text-sm text-slate-500">标签（goodcase / badcase）即正确答案，修改后立即重新计算可测试状态。</p>
                 <div className="grid gap-4 md:grid-cols-2">
-                  <label className="block"><span className="text-sm font-bold text-slate-700">正确答案标签（goodcase / badcase）</span>
-                    <select value={editCaseLabel} onChange={(e) => setEditCaseLabel(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50">
+                  <label className="block"><span className="text-sm font-bold text-slate-700">sample_id</span><input value={editSampleId} onChange={(e) => setEditSampleId(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-mono outline-none focus:border-blue-400" /></label>
+                  <label className="block"><span className="text-sm font-bold text-slate-700">严重度</span>
+                    <select value={editSeverity} onChange={(e) => setEditSeverity(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400">
                       <option value="">（未设置）</option>
-                      <option value="goodcase">goodcase</option>
-                      <option value="badcase">badcase</option>
+                      <option value="高">高</option>
+                      <option value="中">中</option>
+                      <option value="低">低</option>
                     </select>
                   </label>
-                  <label className="block"><span className="text-sm font-bold text-slate-700">Source Trace URL</span><input value={editCaseTraceUrl} onChange={(e) => setEditCaseTraceUrl(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder="https://..." /></label>
                 </div>
-                <label className="block"><span className="text-sm font-bold text-slate-700">描述（description）</span><textarea value={editCaseDescription} onChange={(e) => setEditCaseDescription(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
-                <label className="block"><span className="text-sm font-bold text-slate-700">期望回复（ground_truth）</span><textarea value={editCaseGroundTruth} onChange={(e) => setEditCaseGroundTruth(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
-                <label className="block"><span className="text-sm font-bold text-slate-700">Case JSON</span><textarea value={editCaseJson} onChange={(e) => setEditCaseJson(e.target.value)} className="mt-2 h-64 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-5 text-slate-900 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" placeholder='{"case_id":"case_001", ...}' /></label>
+                <div>
+                  <span className="text-sm font-bold text-slate-700">问题类型</span>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {problemTypesDict.map((pt) => {
+                      const active = editProblemTypes.includes(pt.display);
+                      return (
+                        <button key={pt.id} type="button" onClick={() => setEditProblemTypes((prev) => active ? prev.filter((x) => x !== pt.display) : [...prev, pt.display])}
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${active ? 'border-violet-400 bg-violet-100 text-violet-800' : 'border-slate-200 bg-white text-slate-600 hover:border-violet-200'}`}>
+                          {pt.display}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <label className="block"><span className="text-sm font-bold text-slate-700">问题描述（comment）</span><textarea value={editLabelComment} onChange={(e) => setEditLabelComment(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">期望行为（expected_behavior）</span><textarea value={editExpectedBehavior} onChange={(e) => setEditExpectedBehavior(e.target.value)} className="mt-2 h-20 w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">messages（JSON）</span><textarea value={editMessagesJson} onChange={(e) => setEditMessagesJson(e.target.value)} className="mt-2 h-40 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-5 outline-none focus:border-blue-400" /></label>
+                <label className="block"><span className="text-sm font-bold text-slate-700">target_turn（JSON）</span><textarea value={editTargetTurnJson} onChange={(e) => setEditTargetTurnJson(e.target.value)} className="mt-2 h-32 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-5 outline-none focus:border-blue-400" /></label>
               </div>
             </form>
           </div>
         )}
+
+        {/* Case 详情弹窗 */}
+        {detailCase && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+              <div className="border-b border-slate-200 bg-slate-50 px-6 py-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xl font-bold">Case 详情 <span className="font-mono text-blue-700">{detailCase.sampleId}</span></h2>
+                  <button onClick={() => setDetailCase(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700">关闭</button>
+                </div>
+              </div>
+              <div className="flex-1 space-y-4 overflow-y-auto p-6 text-sm">
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                  <div><div className="text-xs text-slate-400">严重度</div><div className="mt-1"><SeverityBadge severity={detailCase.severity} /></div></div>
+                  <div><div className="text-xs text-slate-400">状态</div><div className="mt-1"><StatusBadge status={detailCase.status} /></div></div>
+                  <div><div className="text-xs text-slate-400">审查状态</div><div className="mt-1"><ReviewBadge review={detailCase.reviewStatus} /></div></div>
+                  <div><div className="text-xs text-slate-400">标注人</div><div className="mt-1 font-semibold">{detailCase.annotator || '-'}</div></div>
+                </div>
+                <div><div className="text-xs text-slate-400">问题类型</div><div className="mt-1 flex flex-wrap gap-1">{detailCase.problemTypes?.length ? detailCase.problemTypes.map((t, i) => <span key={i} className="rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs text-violet-700">{t}</span>) : '-'}</div></div>
+                <div><div className="text-xs text-slate-400">问题描述</div><div className="mt-1 rounded-lg bg-slate-50 p-3">{detailCase.labelComment || '-'}</div></div>
+                <div><div className="text-xs text-slate-400">期望行为</div><div className="mt-1 rounded-lg bg-slate-50 p-3">{detailCase.expectedBehavior || '-'}</div></div>
+                <div>
+                  <div className="text-xs text-slate-400">对话上下文（messages）</div>
+                  <div className="mt-1 max-h-64 space-y-2 overflow-y-auto rounded-lg bg-slate-50 p-3">
+                    {detailCase.messages?.map((msg, i) => (
+                      <div key={i} className={`rounded-lg p-2 ${msg.role === 'assistant' ? 'bg-blue-50' : 'bg-white border border-slate-200'}`}>
+                        <div className="text-[10px] font-bold text-slate-400">{msg.role}</div>
+                        <div className="mt-1 whitespace-pre-wrap text-xs">{msg.content}</div>
+                      </div>
+                    )) || '-'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">目标轮次（target_turn）</div>
+                  <div className="mt-1 rounded-lg bg-slate-50 p-3">
+                    <div className="text-xs"><b>Turn {detailCase.targetTurn?.turn}</b> ({detailCase.targetTurn?.role})</div>
+                    <div className="mt-2"><div className="text-[10px] text-slate-400">original_text</div><div className="whitespace-pre-wrap">{detailCase.targetTurn?.original_text}</div></div>
+                    <div className="mt-2"><div className="text-[10px] text-slate-400">user_prompt</div><div>{detailCase.targetTurn?.user_prompt}</div></div>
+                    {detailCase.targetTurn?.note && <div className="mt-2"><div className="text-[10px] text-slate-400">note</div><div>{detailCase.targetTurn.note}</div></div>}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         <ConfirmDialog
           open={!!confirmState}
           title={confirmState?.title}

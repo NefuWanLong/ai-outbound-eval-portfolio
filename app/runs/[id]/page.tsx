@@ -42,7 +42,9 @@ type ChatMessage = { role?: string; content?: unknown };
 type RunItem = {
   id: string;
   caseId: string;
-  caseJson?: unknown;
+  messages?: unknown;
+  targetTurn?: unknown;
+  originalText?: string | null;
   expectedLabel: string | null;
   predictedLabel: string | null;
   rawModelOutput: string | null;
@@ -51,9 +53,8 @@ type RunItem = {
   latencyMs: number | null;
   errorMessage: string | null;
   retryAttempts: number;
-  correctAnswer?: string | null;
-  note?: string | null;
-  sourceTraceUrl?: string | null;
+  labelComment?: string | null;
+  expectedBehavior?: string | null;
   caseStatus?: string | null;
 };
 
@@ -106,11 +107,9 @@ function prettyJson(value: unknown) {
   }
 }
 
-function getMessages(caseJson: unknown) {
-  const record = asRecord(caseJson);
-  const input = Array.isArray(record?.input_messages) ? record.input_messages as ChatMessage[] : [];
-  const output = Array.isArray(record?.output_messages) ? record.output_messages as ChatMessage[] : [];
-  return { input, output };
+function getMessages(messages: unknown) {
+  const list = Array.isArray(messages) ? messages as ChatMessage[] : [];
+  return list;
 }
 
 function roleMeta(message: ChatMessage, section: 'input' | 'output') {
@@ -162,31 +161,30 @@ function CopyButton({ text, label = '复制', className = '' }: { text: string; 
 }
 
 function CaseConversation({ item }: { item: RunItem }) {
-  const { input, output } = getMessages(item.caseJson);
-  const caseRecord = asRecord(item.caseJson);
+  const messages = getMessages(item.messages);
+  const targetTurn = asRecord(item.targetTurn);
   return <div className="space-y-5">
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <div><h3 className="font-bold">Case 基础信息</h3><p className="text-xs text-slate-500">case_id、CSV 正确答案、标签和模型输出结果。</p></div>
-        {item.sourceTraceUrl && <a href={item.sourceTraceUrl} target="_blank" className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">打开 Trace <ExternalLink className="h-3 w-3" /></a>}
+        <div><h3 className="font-bold">Case 基础信息</h3><p className="text-xs text-slate-500">sample_id、原始文本、模型输出结果。</p></div>
       </div>
       <div className="grid gap-3 text-sm md:grid-cols-4">
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">case_id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">正确答案标签</div><div className="mt-1 font-bold">{item.expectedLabel || '-'}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">模型预测</div><div className="mt-1 font-bold">{item.predictedLabel || '-'}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">命中</Badge> : <Badge tone="red">未命中</Badge>}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">sample_id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">原始文本</div><div className="mt-1 font-bold">{snippet(item.originalText, 60)}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">模型生成</div><div className="mt-1 font-bold">{snippet(item.predictedLabel, 60)}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">匹配</Badge> : item.matched === false ? <Badge tone="red">不匹配</Badge> : <Badge tone="slate">未判定</Badge>}</div></div>
       </div>
-      {item.correctAnswer && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">描述（description）</div><div className="whitespace-pre-wrap text-slate-800">{item.correctAnswer}</div></div>}
-      {item.note && <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">期望回复（ground_truth）</div><div className="whitespace-pre-wrap text-slate-700">{item.note}</div></div>}
+      {item.labelComment && <div className="mt-3 rounded-xl bg-amber-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-amber-700">问题描述</div><div className="whitespace-pre-wrap text-slate-800">{item.labelComment}</div></div>}
+      {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}
     </section>
 
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
-      <h3 className="mb-3 font-bold">老师 / 学生对话格式化</h3>
+      <h3 className="mb-3 font-bold">对话上下文</h3>
       <div className="space-y-3">
-        {input.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有可识别的 input_messages。</div>}
-        {input.map((message, index) => {
+        {messages.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有对话消息。</div>}
+        {messages.map((message, index) => {
           const meta = roleMeta(message, 'input');
-          return <article key={`input-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+          return <article key={`msg-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <div className="mb-2 flex flex-wrap items-center gap-2"><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-xs font-bold text-slate-400">#{index + 1}</span></div>
             <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{messageText(message.content)}</pre>
           </article>;
@@ -194,22 +192,21 @@ function CaseConversation({ item }: { item: RunItem }) {
       </div>
     </section>
 
-    <section className="rounded-2xl border border-slate-200 bg-white p-4">
-      <h3 className="mb-3 font-bold">Case 内参考输出（output_messages）</h3>
-      <div className="space-y-3">
-        {output.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有 output_messages。</div>}
-        {output.map((message, index) => {
-          const meta = roleMeta(message, 'output');
-          return <article key={`output-${index}`} className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
-            <div className="mb-2 flex flex-wrap items-center gap-2"><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-xs font-bold text-slate-400">#{index + 1}</span></div>
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{messageText(message.content)}</pre>
-          </article>;
-        })}
-      </div>
-    </section>
+    {targetTurn && (
+      <section className="rounded-2xl border border-slate-200 bg-white p-4">
+        <h3 className="mb-3 font-bold">目标轮次（target_turn）</h3>
+        <div className="grid gap-3 text-sm md:grid-cols-2">
+          <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">轮次</div><div className="mt-1 font-bold">{String(targetTurn.turn ?? '-')}</div></div>
+          <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">角色</div><div className="mt-1 font-bold">{String(targetTurn.role ?? '-')}</div></div>
+        </div>
+        {targetTurn.user_prompt ? <div className="mt-3 rounded-xl bg-blue-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-blue-700">用户提示（user_prompt）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.user_prompt)}</div></div> : null}
+        {targetTurn.original_text ? <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">原始回复（original_text）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.original_text)}</div></div> : null}
+        {targetTurn.note ? <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">备注（note）</div><div className="whitespace-pre-wrap text-slate-700">{String(targetTurn.note)}</div></div> : null}
+      </section>
+    )}
 
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
-      <h3 className="mb-3 font-bold">模型输出与描述对比</h3>
+      <h3 className="mb-3 font-bold">模型输出与原始文本对比</h3>
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-sm shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3">
@@ -222,20 +219,20 @@ function CaseConversation({ item }: { item: RunItem }) {
         </div>
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="text-xs font-bold uppercase tracking-wide text-emerald-700">描述（description）</div>
-            <Badge tone="green">Description</Badge>
+            <div className="text-xs font-bold uppercase tracking-wide text-emerald-700">原始文本（original_text）</div>
+            <Badge tone="green">Original</Badge>
           </div>
           <div className="max-h-80 overflow-auto rounded-lg border border-emerald-100 bg-white p-3 leading-6 text-slate-800">
-            <pre className="whitespace-pre-wrap break-words font-sans">{item.correctAnswer || '-'}</pre>
+            <pre className="whitespace-pre-wrap break-words font-sans">{item.originalText || '-'}</pre>
           </div>
         </div>
       </div>
       <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs" open={false}>
         <summary className="flex cursor-pointer items-center justify-between gap-3 font-bold text-slate-700">
-          <span>查看完整 case JSON</span>
-          <CopyButton text={prettyJson(caseRecord || item.caseJson)} label="复制 JSON" />
+          <span>查看完整 case 数据</span>
+          <CopyButton text={prettyJson({ messages: item.messages, targetTurn: item.targetTurn })} label="复制 JSON" />
         </summary>
-        <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-700">{prettyJson(caseRecord || item.caseJson)}</pre>
+        <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-700">{prettyJson({ messages: item.messages, targetTurn: item.targetTurn })}</pre>
       </details>
     </section>
   </div>;
@@ -311,8 +308,9 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
       const item: RunItem = {
         id: `single-${Date.now()}`,
         caseId,
-        expectedLabel: r.expectedLabel ?? null,
-        predictedLabel: r.predictedLabel ?? null,
+        originalText: r.originalText ?? null,
+        expectedLabel: r.originalText ?? null,
+        predictedLabel: r.generatedText ?? null,
         rawModelOutput: r.rawModelOutput ?? null,
         matched: r.matched ?? null,
         status: r.status,
@@ -384,8 +382,8 @@ function RetestResult({ item, model, baseline }: { item: RunItem; model: string;
       <span className="ml-auto text-xs font-medium text-slate-400">临时测试，不保存</span>
     </div>
     <div className="grid gap-3 sm:grid-cols-4">
-      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">期望</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.expectedLabel || '-'}</div></div>
-      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">预测</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.predictedLabel || '-'}</div></div>
+      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">原始文本</div><div className="mt-1 text-sm font-semibold text-slate-800">{snippet(item.originalText, 60)}</div></div>
+      <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">模型生成</div><div className="mt-1 text-sm font-semibold text-slate-800">{snippet(item.predictedLabel, 60)}</div></div>
       <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">模型</div><div className="mt-1 truncate font-mono text-xs font-semibold text-slate-800" title={model || baseline.model}>{model || baseline.model}</div></div>
       <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">耗时 / 重试</div><div className="mt-1 text-sm font-semibold text-slate-800">{item.latencyMs ? `${item.latencyMs}ms` : '-'} / {item.retryAttempts}</div></div>
     </div>
@@ -403,7 +401,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [labelFilter, setLabelFilter] = useState('');
+  const [severityFilter, setSeverityFilter] = useState('');
   const [selectedItem, setSelectedItem] = useState<RunItem | null>(null);
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
@@ -433,11 +431,11 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     if (statusFilter === 'matched' && item.matched !== true) return false;
     if (statusFilter === 'mismatched' && item.matched !== false) return false;
     if (statusFilter && statusFilter !== 'matched' && statusFilter !== 'mismatched' && item.status !== statusFilter) return false;
-    if (labelFilter && item.expectedLabel !== labelFilter && item.predictedLabel !== labelFilter) return false;
+    if (severityFilter && item.expectedLabel !== severityFilter && item.predictedLabel !== severityFilter) return false;
     return true;
-  }), [items, statusFilter, labelFilter]);
+  }), [items, statusFilter, severityFilter]);
 
-  useEffect(() => { setPage(1); }, [statusFilter, labelFilter, pageSize]);
+  useEffect(() => { setPage(1); }, [statusFilter, severityFilter, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -448,5 +446,5 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
 
   const ms = durationMs(run);
 
-  return <main className="flex min-h-screen bg-slate-100 text-slate-950"><Sidebar /><section className="min-w-0 flex-1"><header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8"><div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between"><div><Link href="/analytics" prefetch className="mb-3 inline-flex items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-900"><ArrowLeft className="h-4 w-4" />返回结果汇总</Link><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><BarChart3 className="h-4 w-4" />Run Detail</div><h1 className="text-2xl font-bold tracking-tight">运行详情</h1><p className="mt-1 text-sm text-slate-500">列表展示关键 case 结果；点击任意 case 查看老师/学生对话格式化详情。</p></div><div className="flex flex-wrap gap-2"><button onClick={() => loadDetail()} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white"><RefreshCcw className="h-4 w-4" />刷新</button></div></div></header><div className="px-5 py-5 md:px-8">{message && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{message}</div>}{loading && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">加载中...</div>}{run && <><section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-5"><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">准确率</div><div className="mt-2 text-3xl font-bold">{formatAccuracy(run.accuracy)}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">命中 / 实跑</div><div className="mt-2 text-3xl font-bold">{run.matchedCases}/{run.actualRunCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">失败</div><div className="mt-2 text-3xl font-bold">{run.mismatchedCases + run.parseFailedCases + run.apiFailedCases}</div><div className="text-xs text-slate-500">不命中 {run.mismatchedCases} / 解析 {run.parseFailedCases} / API {run.apiFailedCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{run.skippedCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">耗时</div><div className="mt-2 text-3xl font-bold">{ms === null ? '-' : `${Math.round(ms / 100) / 10}s`}</div></div></section><section className="mb-5 grid gap-5 xl:grid-cols-[1fr_1fr]"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-4 font-bold">运行模型与配置</h2><div className="grid gap-3 text-sm sm:grid-cols-2"><div><div className="text-xs font-bold text-slate-500">Model</div><div className="mt-1 font-mono font-semibold">{run.model}</div></div><div><div className="text-xs font-bold text-slate-500">范围</div><div className="mt-1 font-semibold">{run.runScope}</div></div><div><div className="text-xs font-bold text-slate-500">并发 / 重试</div><div className="mt-1 font-semibold">{run.concurrency} / {run.retryCount}</div></div><div><div className="text-xs font-bold text-slate-500">开始时间</div><div className="mt-1 font-semibold">{formatDate(run.startedAt)}</div></div><div><div className="text-xs font-bold text-slate-500">结束时间</div><div className="mt-1 font-semibold">{formatDate(run.finishedAt)}</div></div></div></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-4 font-bold">Prompt / Dataset</h2><div className="space-y-3 text-sm"><div><div className="text-xs font-bold text-slate-500">Prompt 分组</div><div className="mt-1"><Badge tone="blue">{run.promptGroupName || '未分组'}</Badge></div></div><div><div className="text-xs font-bold text-slate-500">Prompt</div><div className="font-semibold">{run.promptName || '-'}</div><div className="mt-1 text-xs text-slate-500">每个 Prompt 本体就是一个可对比版本。</div>{run.promptDescription && <div className="text-slate-500">{run.promptDescription}</div>}</div>{run.versionName && <div><div className="text-xs font-bold text-slate-500">历史 Prompt Version</div><div className="font-semibold">{run.versionName} <Badge>{run.versionType || 'legacy'}</Badge></div>{run.versionNote && <div className="text-slate-500">{run.versionNote}</div>}</div>}<div><div className="text-xs font-bold text-slate-500">Dataset</div><div className="font-semibold">{run.datasetName || '-'}</div>{run.datasetDescription && <div className="text-slate-500">{run.datasetDescription}</div>}</div></div></div></section><section className="mb-5 rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 xl:flex-row xl:items-center xl:justify-between"><div><h2 className="text-base font-semibold text-slate-900">Case 结果列表</h2><p className="mt-0.5 text-xs text-slate-500">点击任意一行查看完整 case 对话、参考输出和原始 JSON。</p></div><div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">共 {filteredItems.length} 条</span><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-blue-400 focus:outline-none"><option value="">全部结果</option><option value="matched">命中</option><option value="mismatched">不命中</option><option value="parse_failed">解析失败</option><option value="failed">API 失败</option></select><select value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-blue-400 focus:outline-none"><option value="">全部标签</option><option value="goodcase">goodcase</option><option value="badcase">badcase</option></select></div></div><div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead><tr className="border-b border-slate-100 bg-slate-50/60 text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-5 py-3">case_id</th><th className="px-3 py-3">结果</th><th className="px-3 py-3">期望 / 预测</th><th className="px-3 py-3">正确答案摘要</th><th className="px-3 py-3">模型输出摘要</th><th className="px-3 py-3 whitespace-nowrap">耗时</th><th className="sticky right-0 z-10 bg-slate-50/60 px-5 py-3 text-right shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)]">操作</th></tr></thead><tbody className="divide-y divide-slate-100">{pagedItems.map((item) => <tr key={item.id} className="group cursor-pointer bg-white transition-colors hover:bg-blue-50/40" onClick={() => setSelectedItem(item)}><td className="px-5 py-3 align-top"><div className="font-mono text-sm font-semibold text-slate-900">{item.caseId}</div><div className="mt-1 text-xs text-slate-400">{item.status}</div></td><td className="px-3 py-3 align-top">{item.matched === true ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />命中</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />未命中</Badge>}</td><td className="px-3 py-3 align-top text-xs"><div className="flex items-center gap-1.5"><span className="w-14 shrink-0 text-slate-400">expected</span><span className="font-medium text-slate-700">{item.expectedLabel || '-'}</span></div><div className="mt-1 flex items-center gap-1.5"><span className="w-14 shrink-0 text-slate-400">predicted</span><span className="font-medium text-slate-700">{item.predictedLabel || '-'}</span></div></td><td className="max-w-xs px-3 py-3 align-top text-xs leading-relaxed text-slate-500">{snippet(item.correctAnswer, 140) || '-'}</td><td className="max-w-xs px-3 py-3 align-top text-xs leading-relaxed text-slate-500">{snippet(item.rawModelOutput || item.errorMessage, 140) || '-'}</td><td className="px-3 py-3 align-top whitespace-nowrap text-xs"><div className="font-medium text-slate-700">{item.latencyMs ? `${item.latencyMs}ms` : '-'}</div><div className="mt-1 text-slate-400">重试 {item.retryAttempts}</div></td><td className="sticky right-0 z-10 bg-white px-5 py-3 text-right align-top shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)] group-hover:bg-blue-50/40"><button onClick={(event) => { event.stopPropagation(); setSelectedItem(item); }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">查看详情</button></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-12 text-center text-sm text-slate-400">没有符合筛选条件的 case 明细。</div>}</div>{filteredItems.length > 0 && <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><span>每页</span><select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm text-slate-700 focus:border-blue-400 focus:outline-none"><option value={20}>20</option><option value={50}>50</option><option value={100}>100</option></select><span>条</span></div><div className="flex items-center gap-3"><span>第 {currentPage} / {totalPages} 页</span><div className="flex items-center gap-1"><button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage <= 1} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">上一页</button><button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">下一页</button></div></div></div>}</section><section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-2xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] space-y-5 overflow-auto p-5">{run && <RetestPanel caseId={selectedItem.caseId} run={run} />}<CaseConversation item={selectedItem} /></div></div></div>}</main>;
+  return <main className="flex min-h-screen bg-slate-100 text-slate-950"><Sidebar /><section className="min-w-0 flex-1"><header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8"><div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between"><div><Link href="/analytics" prefetch className="mb-3 inline-flex items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-900"><ArrowLeft className="h-4 w-4" />返回结果汇总</Link><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><BarChart3 className="h-4 w-4" />Run Detail</div><h1 className="text-2xl font-bold tracking-tight">运行详情</h1><p className="mt-1 text-sm text-slate-500">列表展示关键 case 结果；点击任意 case 查看老师/学生对话格式化详情。</p></div><div className="flex flex-wrap gap-2"><button onClick={() => loadDetail()} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white"><RefreshCcw className="h-4 w-4" />刷新</button></div></div></header><div className="px-5 py-5 md:px-8">{message && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{message}</div>}{loading && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">加载中...</div>}{run && <><section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-5"><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">准确率</div><div className="mt-2 text-3xl font-bold">{formatAccuracy(run.accuracy)}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">命中 / 实跑</div><div className="mt-2 text-3xl font-bold">{run.matchedCases}/{run.actualRunCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">失败</div><div className="mt-2 text-3xl font-bold">{run.mismatchedCases + run.parseFailedCases + run.apiFailedCases}</div><div className="text-xs text-slate-500">不命中 {run.mismatchedCases} / 解析 {run.parseFailedCases} / API {run.apiFailedCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{run.skippedCases}</div></div><div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">耗时</div><div className="mt-2 text-3xl font-bold">{ms === null ? '-' : `${Math.round(ms / 100) / 10}s`}</div></div></section><section className="mb-5 grid gap-5 xl:grid-cols-[1fr_1fr]"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-4 font-bold">运行模型与配置</h2><div className="grid gap-3 text-sm sm:grid-cols-2"><div><div className="text-xs font-bold text-slate-500">Model</div><div className="mt-1 font-mono font-semibold">{run.model}</div></div><div><div className="text-xs font-bold text-slate-500">范围</div><div className="mt-1 font-semibold">{run.runScope}</div></div><div><div className="text-xs font-bold text-slate-500">并发 / 重试</div><div className="mt-1 font-semibold">{run.concurrency} / {run.retryCount}</div></div><div><div className="text-xs font-bold text-slate-500">开始时间</div><div className="mt-1 font-semibold">{formatDate(run.startedAt)}</div></div><div><div className="text-xs font-bold text-slate-500">结束时间</div><div className="mt-1 font-semibold">{formatDate(run.finishedAt)}</div></div></div></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-4 font-bold">Prompt / Dataset</h2><div className="space-y-3 text-sm"><div><div className="text-xs font-bold text-slate-500">Prompt 分组</div><div className="mt-1"><Badge tone="blue">{run.promptGroupName || '未分组'}</Badge></div></div><div><div className="text-xs font-bold text-slate-500">Prompt</div><div className="font-semibold">{run.promptName || '-'}</div><div className="mt-1 text-xs text-slate-500">每个 Prompt 本体就是一个可对比版本。</div>{run.promptDescription && <div className="text-slate-500">{run.promptDescription}</div>}</div>{run.versionName && <div><div className="text-xs font-bold text-slate-500">历史 Prompt Version</div><div className="font-semibold">{run.versionName} <Badge>{run.versionType || 'legacy'}</Badge></div>{run.versionNote && <div className="text-slate-500">{run.versionNote}</div>}</div>}<div><div className="text-xs font-bold text-slate-500">Dataset</div><div className="font-semibold">{run.datasetName || '-'}</div>{run.datasetDescription && <div className="text-slate-500">{run.datasetDescription}</div>}</div></div></div></section><section className="mb-5 rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 xl:flex-row xl:items-center xl:justify-between"><div><h2 className="text-base font-semibold text-slate-900">Case 结果列表</h2><p className="mt-0.5 text-xs text-slate-500">点击任意一行查看完整 case 对话、参考输出和原始 JSON。</p></div><div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">共 {filteredItems.length} 条</span><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-blue-400 focus:outline-none"><option value="">全部结果</option><option value="matched">命中</option><option value="mismatched">不命中</option><option value="parse_failed">解析失败</option><option value="failed">API 失败</option></select><select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-blue-400 focus:outline-none"><option value="">全部严重度</option><option value="高">高</option><option value="中">中</option><option value="低">低</option></select></div></div><div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead><tr className="border-b border-slate-100 bg-slate-50/60 text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-5 py-3">case_id</th><th className="px-3 py-3">结果</th><th className="px-3 py-3">原始文本 / 模型生成</th><th className="px-3 py-3">问题描述摘要</th><th className="px-3 py-3">模型输出摘要</th><th className="px-3 py-3 whitespace-nowrap">耗时</th><th className="sticky right-0 z-10 bg-slate-50/60 px-5 py-3 text-right shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)]">操作</th></tr></thead><tbody className="divide-y divide-slate-100">{pagedItems.map((item) => <tr key={item.id} className="group cursor-pointer bg-white transition-colors hover:bg-blue-50/40" onClick={() => setSelectedItem(item)}><td className="px-5 py-3 align-top"><div className="font-mono text-sm font-semibold text-slate-900">{item.caseId}</div><div className="mt-1 text-xs text-slate-400">{item.status}</div></td><td className="px-3 py-3 align-top">{item.matched === true ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />命中</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />未命中</Badge>}</td><td className="px-3 py-3 align-top text-xs"><div className="flex items-center gap-1.5"><span className="w-14 shrink-0 text-slate-400">原始</span><span className="font-medium text-slate-700">{snippet(item.originalText, 60) || '-'}</span></div><div className="mt-1 flex items-center gap-1.5"><span className="w-14 shrink-0 text-slate-400">生成</span><span className="font-medium text-slate-700">{snippet(item.predictedLabel, 60) || '-'}</span></div></td><td className="max-w-xs px-3 py-3 align-top text-xs leading-relaxed text-slate-500">{snippet(item.labelComment, 140) || '-'}</td><td className="max-w-xs px-3 py-3 align-top text-xs leading-relaxed text-slate-500">{snippet(item.rawModelOutput || item.errorMessage, 140) || '-'}</td><td className="px-3 py-3 align-top whitespace-nowrap text-xs"><div className="font-medium text-slate-700">{item.latencyMs ? `${item.latencyMs}ms` : '-'}</div><div className="mt-1 text-slate-400">重试 {item.retryAttempts}</div></td><td className="sticky right-0 z-10 bg-white px-5 py-3 text-right align-top shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)] group-hover:bg-blue-50/40"><button onClick={(event) => { event.stopPropagation(); setSelectedItem(item); }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">查看详情</button></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-12 text-center text-sm text-slate-400">没有符合筛选条件的 case 明细。</div>}</div>{filteredItems.length > 0 && <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><span>每页</span><select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm text-slate-700 focus:border-blue-400 focus:outline-none"><option value={20}>20</option><option value={50}>50</option><option value={100}>100</option></select><span>条</span></div><div className="flex items-center gap-3"><span>第 {currentPage} / {totalPages} 页</span><div className="flex items-center gap-1"><button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage <= 1} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">上一页</button><button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">下一页</button></div></div></div>}</section><section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-2xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] space-y-5 overflow-auto p-5">{run && <RetestPanel caseId={selectedItem.caseId} run={run} />}<CaseConversation item={selectedItem} /></div></div></div>}</main>;
 }

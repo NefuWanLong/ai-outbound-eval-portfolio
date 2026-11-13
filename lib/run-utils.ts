@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
-import { runEvaluation, type CaseLabel, type ReasoningEffort } from './model-gateway';
-import type { EvaluationRunRecord, EvaluationRunItemRecord, RunScope } from './prompt-eval-types';
+import { runEvaluation, type ChatMessage, type ReasoningEffort } from './model-gateway';
+import type { EvaluationRunRecord, EvaluationRunItemRecord, RunScope, DialogueMessage, TargetTurn } from './prompt-eval-types';
 
 export function hashPrompt(systemPrompt: string) {
   return crypto.createHash('sha256').update(systemPrompt).digest('hex');
@@ -119,29 +119,38 @@ type RunInput = {
   systemPrompt: string;
   runScope: RunScope;
   caseIds?: string[];
-  filters?: { status?: string; label?: string; search?: string };
+  filters?: { status?: string; severity?: string; search?: string };
   concurrency: number;
   retryCount: number;
   reasoningEffort?: ReasoningEffort | null;
 };
 
+// 文本相似度比较（归一化后精确匹配）
+function normalizeText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function computeTextMatch(generated: string, original: string): boolean {
+  return normalizeText(generated) === normalizeText(original);
+}
+
 async function getRunnableCases(input: RunInput) {
   const allCases = await queryRows<Record<string, unknown>>(
-    `select * from jotl97ayswo1_cases where dataset_id = $1 order by case_id asc, version_no desc`,
+    `select * from jotl97ayswo1_cases where dataset_id = $1 order by sample_id asc, version_no desc`,
     [input.datasetId]
   );
 
   let runnable = allCases.filter((item) => item.testable === true);
   if (input.runScope === 'selected' || input.runScope === 'single') {
     const ids = new Set(input.caseIds || []);
-    runnable = runnable.filter((item) => ids.has(String(item.id)) || ids.has(String(item.case_id)));
+    runnable = runnable.filter((item) => ids.has(String(item.id)) || ids.has(String(item.sample_id)));
   }
   if (input.runScope === 'filtered' && input.filters) {
     if (input.filters.status) runnable = runnable.filter((item) => String(item.status) === input.filters?.status);
-    if (input.filters.label) runnable = runnable.filter((item) => String(item.csv_label) === input.filters?.label);
+    if (input.filters.severity) runnable = runnable.filter((item) => String(item.severity) === input.filters?.severity);
     if (input.filters.search) {
       const search = input.filters.search.toLowerCase();
-      runnable = runnable.filter((item) => `${item.case_id} ${item.csv_description || ''}`.toLowerCase().includes(search));
+      runnable = runnable.filter((item) => `${item.sample_id} ${item.label_comment || ''}`.toLowerCase().includes(search));
     }
   }
 
@@ -196,11 +205,14 @@ export async function createEvaluationRun(input: RunInput) {
 
   const runId = String(run.id);
   for (const item of runnable) {
+    // 从 target_turn 提取 original_text 作为参考文本存入 expected_label
+    const targetTurn = (item.target_turn || {}) as TargetTurn;
+    const originalText = targetTurn.original_text || '';
     await query(
       `insert into jotl97ayswo1_evaluation_run_items
        (run_id, case_db_id, case_id, expected_label, status, retry_attempts)
        values ($1,$2,$3,$4,'pending',0)`,
-      [runId, item.id, item.case_id, item.csv_label as CaseLabel]
+      [runId, item.id, item.sample_id, originalText]
     );
   }
 
@@ -210,7 +222,10 @@ export async function createEvaluationRun(input: RunInput) {
 export async function processEvaluationRun(runId: string, input: RunInput, runnable: Record<string, unknown>[]) {
   try {
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
-      const expectedLabel = item.csv_label as CaseLabel;
+      const targetTurn = (item.target_turn || {}) as TargetTurn;
+      const originalText = targetTurn.original_text || '';
+      const messages = (item.messages || []) as DialogueMessage[];
+      const chatMessages: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
       await query(
         `update jotl97ayswo1_evaluation_run_items
          set status = 'running'
@@ -219,7 +234,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       );
 
       const retryResult = await runWithRetry(
-        () => runEvaluation({ model: input.model, systemPrompt: input.systemPrompt, caseJson: item.case_json, reasoningEffort: input.reasoningEffort || undefined }),
+        () => runEvaluation({ model: input.model, systemPrompt: input.systemPrompt, messages: chatMessages, reasoningEffort: input.reasoningEffort || undefined }),
         input.retryCount,
         async (attempt) => {
           await query(
@@ -244,8 +259,8 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       }
 
       const result = retryResult.value;
-      const isParseFailed = result.predictedLabel === 'unknown';
-      const matched = isParseFailed ? null : result.predictedLabel === expectedLabel;
+      const isParseFailed = !result.rawModelOutput || !result.rawModelOutput.trim();
+      const matched = isParseFailed ? null : computeTextMatch(result.rawModelOutput, originalText);
       await query(
         `update jotl97ayswo1_evaluation_run_items
          set raw_model_output = $3,
@@ -255,7 +270,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
              latency_ms = $7,
              retry_attempts = $8
          where run_id = $1 and case_db_id = $2`,
-        [runId, item.id, result.rawModelOutput, result.predictedLabel, matched, isParseFailed ? 'parse_failed' : 'completed', result.latencyMs, retryResult.attempts]
+        [runId, item.id, result.rawModelOutput, result.rawModelOutput, matched, isParseFailed ? 'parse_failed' : 'completed', result.latencyMs, retryResult.attempts]
       );
       await refreshRunCounts(runId);
     });
@@ -287,15 +302,15 @@ export async function executeEvaluationRun(input: RunInput) {
 export interface SingleCaseEvaluationInput {
   model: string;
   systemPrompt: string;
-  caseJson: unknown;
-  expectedLabel: CaseLabel | null;
+  messages: ChatMessage[];
+  originalText: string;
   reasoningEffort?: ReasoningEffort | null;
   retryCount?: number;
 }
 
 export interface SingleCaseEvaluationResult {
   status: 'completed' | 'parse_failed' | 'failed';
-  predictedLabel: CaseLabel | null;
+  generatedText: string | null;
   matched: boolean | null;
   rawModelOutput: string | null;
   errorMessage: string | null;
@@ -303,25 +318,25 @@ export interface SingleCaseEvaluationResult {
   retryAttempts: number;
 }
 
-// 临时单 case 评测：只跑模型、算是否命中，不写任何数据库记录。
+// 临时单 case 评测：只跑模型、算文本匹配，不写任何数据库记录。
 export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput): Promise<SingleCaseEvaluationResult> {
   const retryCount = Math.max(0, Math.min(2, input.retryCount ?? 1));
   const retryResult = await runWithRetry(
-    () => runEvaluation({ model: input.model, systemPrompt: input.systemPrompt, caseJson: input.caseJson, reasoningEffort: input.reasoningEffort || undefined }),
+    () => runEvaluation({ model: input.model, systemPrompt: input.systemPrompt, messages: input.messages, reasoningEffort: input.reasoningEffort || undefined }),
     retryCount
   );
 
   if (!retryResult.ok) {
     const message = retryResult.error instanceof Error ? retryResult.error.message : 'Model API failed';
-    return { status: 'failed', predictedLabel: null, matched: null, rawModelOutput: null, errorMessage: message, latencyMs: null, retryAttempts: retryResult.attempts };
+    return { status: 'failed', generatedText: null, matched: null, rawModelOutput: null, errorMessage: message, latencyMs: null, retryAttempts: retryResult.attempts };
   }
 
   const result = retryResult.value;
-  const isParseFailed = result.predictedLabel === 'unknown';
-  const matched = isParseFailed || input.expectedLabel === null ? null : result.predictedLabel === input.expectedLabel;
+  const isParseFailed = !result.rawModelOutput || !result.rawModelOutput.trim();
+  const matched = isParseFailed ? null : computeTextMatch(result.rawModelOutput, input.originalText);
   return {
     status: isParseFailed ? 'parse_failed' : 'completed',
-    predictedLabel: result.predictedLabel,
+    generatedText: result.rawModelOutput,
     matched,
     rawModelOutput: result.rawModelOutput,
     errorMessage: null,
@@ -336,9 +351,9 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
     runId: String(row.run_id),
     caseDbId: row.case_db_id ? String(row.case_db_id) : null,
     caseId: String(row.case_id),
-    expectedLabel: row.expected_label as CaseLabel | null,
+    expectedLabel: row.expected_label ? String(row.expected_label) : null,
     rawModelOutput: row.raw_model_output ? String(row.raw_model_output) : null,
-    predictedLabel: row.predicted_label as CaseLabel | null,
+    predictedLabel: row.predicted_label ? String(row.predicted_label) : null,
     matched: row.matched === null ? null : row.matched === true,
     status: row.status as EvaluationRunItemRecord['status'],
     latencyMs: row.latency_ms === null ? null : Number(row.latency_ms),
