@@ -5,8 +5,16 @@ import Link from 'next/link';
 import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
+import {
+  findModelMeta,
+  isProviderValue,
+  providerLabel,
+  readModelCatalog,
+  saveModelCatalog,
+  type ModelCatalog,
+  type Provider,
+} from '@/lib/model-catalog';
 
-type Provider = 'claude' | 'codex';
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
@@ -31,45 +39,9 @@ type FinishedResult = {
 };
 
 const defaultSystemPrompt = '你是一个 prompt 评测器。请阅读用户提供的完整 case JSON，判断其中 output_messages 是否符合教学规则。只输出 goodcase 或 badcase。';
-type ModelOption = { id: string; name: string; vendor: string; note: string };
 
-const MODEL_CATALOG: Record<Provider, ModelOption[]> = {
-  codex: [
-    { id: 'openai-gpt-5.6-luna', name: 'GPT 5.6 Luna', vendor: 'OpenAI', note: '最新 5.6 系列' },
-    { id: 'openai-gpt-5.6-sol', name: 'GPT 5.6 Sol', vendor: 'OpenAI', note: '最新 5.6 系列' },
-    { id: 'openai-gpt-5.6-terra', name: 'GPT 5.6 Terra', vendor: 'OpenAI', note: '最新 5.6 系列' },
-    { id: 'openai-gpt-5.5', name: 'GPT 5.5', vendor: 'OpenAI', note: '稳定默认' },
-    { id: 'openai-gpt-5.4', name: 'GPT 5.4', vendor: 'OpenAI', note: '稳定主力模型' },
-    { id: 'openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'OpenAI', note: '更快、更省成本' },
-    { id: 'openai-gpt-5.3-codex-spark', name: 'Codex Spark', vendor: 'OpenAI', note: '代码/Agent 场景' },
-    { id: 'azure-openai-gpt-5.5', name: 'GPT 5.5', vendor: 'Azure OpenAI', note: 'Azure 通道' },
-    { id: 'azure-openai-gpt-5.4', name: 'GPT 5.4', vendor: 'Azure OpenAI', note: 'Azure 稳定模型' },
-    { id: 'azure-openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'Azure OpenAI', note: 'Azure 低成本' },
-    { id: 'azure-openai-gpt-5.3-codex', name: 'Codex', vendor: 'Azure OpenAI', note: 'Codex 专用' },
-    { id: 'azure-openai-gpt-5.2', name: 'GPT 5.2', vendor: 'Azure OpenAI', note: '兼容旧版本' },
-  ],
-  claude: [
-    { id: 'anthropic-claude-opus-5', name: 'Claude Opus 5', vendor: 'Anthropic', note: '默认，高质量评测' },
-    { id: 'anthropic-claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'Anthropic', note: '推理/文本平衡' },
-    { id: 'anthropic-claude-sonnet-4.6', name: 'Claude Sonnet 4.6', vendor: 'Anthropic', note: '稳定主力模型' },
-    { id: 'anthropic-claude-opus-4.8', name: 'Claude Opus 4.8', vendor: 'Anthropic', note: '复杂判断' },
-    { id: 'anthropic-claude-opus-4.7', name: 'Claude Opus 4.7', vendor: 'Anthropic', note: '复杂判断' },
-    { id: 'anthropic-claude-opus-4.6', name: 'Claude Opus 4.6', vendor: 'Anthropic', note: '复杂判断' },
-    { id: 'anthropic-claude-haiku-4.5', name: 'Claude Haiku 4.5', vendor: 'Anthropic', note: '快速低成本' },
-    { id: 'anthropic-claude-sonnet-4.6-ark', name: 'Sonnet 4.6 Ark', vendor: 'Volc Ark', note: '火山通道' },
-    { id: 'anthropic-claude-haiku-4.5-ark', name: 'Haiku 4.5 Ark', vendor: 'Volc Ark', note: '火山低成本' },
-    { id: 'bedrock-anthropic-claude-sonnet-4-6', name: 'Sonnet 4.6', vendor: 'AWS Bedrock', note: 'Bedrock 通道' },
-    { id: 'bedrock-anthropic-claude-opus-4-8', name: 'Opus 4.8', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
-    { id: 'bedrock-anthropic-claude-opus-4-7', name: 'Opus 4.7', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
-    { id: 'bedrock-anthropic-claude-opus-4-6', name: 'Opus 4.6', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
-    { id: 'bedrock-anthropic-claude-haiku-4-5', name: 'Haiku 4.5', vendor: 'AWS Bedrock', note: 'Bedrock 快速' },
-  ],
-};
-
-const MODEL_OPTIONS: Record<Provider, string[]> = {
-  codex: MODEL_CATALOG.codex.map((item) => item.id),
-  claude: MODEL_CATALOG.claude.map((item) => item.id),
-};
+// 内置模型配置已清空：模型列表由用户在「模型配置」里自行添加（localStorage 持久化）。
+const EMPTY_MODEL_CATALOG: ModelCatalog = { codex: [], claude: [] };
 
 type ReasoningEffort = 'default' | 'minimal' | 'low' | 'medium' | 'high';
 
@@ -81,7 +53,7 @@ const REASONING_EFFORT_OPTIONS: Array<{ id: ReasoningEffort; label: string; note
   { id: 'high', label: 'High', note: '深度思考，最慢最贵' },
 ];
 
-const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v1';
+const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v2';
 
 type WorkbenchPrefs = {
   promptId?: string;
@@ -195,10 +167,6 @@ function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?:
   return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${cls}`}>{children}</span>;
 }
 
-function isProviderValue(value: unknown): value is Provider {
-  return value === 'codex' || value === 'claude';
-}
-
 function getCaseStatusMeta(status: string) {
   const map: Record<string, { label: string; tone: 'slate' | 'green' | 'red' | 'amber' | 'blue' }> = {
     ready: { label: '可测试', tone: 'green' },
@@ -223,13 +191,14 @@ export default function WorkbenchPage() {
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [provider, setProvider] = useState<Provider>('codex');
   const [modelByProvider, setModelByProvider] = useState<Record<Provider, string>>({
-    codex: MODEL_OPTIONS.codex[0],
-    claude: MODEL_OPTIONS.claude[0],
+    codex: '',
+    claude: '',
   });
-  const [selectedModels, setSelectedModels] = useState<Array<{ provider: Provider; model: string }>>([
-    { provider: 'codex', model: MODEL_OPTIONS.codex[0] },
-  ]);
-  const model = modelByProvider[provider] || MODEL_OPTIONS[provider][0];
+  const [selectedModels, setSelectedModels] = useState<Array<{ provider: Provider; model: string }>>([]);
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>(EMPTY_MODEL_CATALOG);
+  const [newModelName, setNewModelName] = useState('');
+  const [showAddModel, setShowAddModel] = useState(false);
+  const model = modelByProvider[provider] || '';
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -331,20 +300,31 @@ export default function WorkbenchPage() {
   }
 
   useEffect(() => {
+    // 旧的模型配置缓存已废弃，进入工作台时清理掉
+    try {
+      window.localStorage.removeItem('prompteval.workbench.prefs.v1');
+    } catch {
+      // ignore storage errors
+    }
     const prefs = readWorkbenchPrefs();
+    const catalog = readModelCatalog();
+    setModelCatalog(catalog);
     if (prefs.promptId) setSelectedPromptId(prefs.promptId);
     if (prefs.datasetId) setSelectedDatasetId(prefs.datasetId);
-    if (prefs.provider && MODEL_CATALOG[prefs.provider]) setProvider(prefs.provider);
+    if (isProviderValue(prefs.provider)) setProvider(prefs.provider);
     const savedModels = prefs.modelByProvider;
     if (savedModels) {
-      setModelByProvider((current) => ({
-        codex: MODEL_OPTIONS.codex.includes(savedModels.codex || '') ? savedModels.codex! : current.codex,
-        claude: MODEL_OPTIONS.claude.includes(savedModels.claude || '') ? savedModels.claude! : current.claude,
-      }));
+      setModelByProvider({
+        codex: catalog.codex.some((item) => item.id === savedModels.codex) ? String(savedModels.codex) : '',
+        claude: catalog.claude.some((item) => item.id === savedModels.claude) ? String(savedModels.claude) : '',
+      });
     }
-    if (Array.isArray(prefs.selectedModels) && prefs.selectedModels.length > 0) {
-      const validModels = prefs.selectedModels.filter((item) => isProviderValue(item.provider) && MODEL_OPTIONS[item.provider].includes(item.model));
-      if (validModels.length > 0) setSelectedModels(validModels);
+    if (Array.isArray(prefs.selectedModels)) {
+      setSelectedModels(
+        prefs.selectedModels.filter(
+          (item) => isProviderValue(item.provider) && catalog[item.provider].some((option) => option.id === item.model)
+        )
+      );
     }
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
@@ -588,7 +568,6 @@ export default function WorkbenchPage() {
 
   const selectedPrompt = prompts.find((item) => item.id === selectedPromptId);
   const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
-  const selectedModelMeta = MODEL_CATALOG[provider].find((item) => item.id === model);
   const selectedPromptList = useMemo(
     () => selectedPromptIds
       .map((id) => prompts.find((item) => item.id === id))
@@ -597,14 +576,14 @@ export default function WorkbenchPage() {
   );
   const selectedModelLabels = useMemo(
     () => selectedModels.map((item) => {
-      const meta = MODEL_CATALOG[item.provider]?.find((option) => option.id === item.model);
+      const meta = findModelMeta(modelCatalog, item.provider, item.model);
       return {
         key: `${item.provider}:${item.model}`,
         name: meta?.name || item.model,
-        vendor: meta?.vendor || (item.provider === 'claude' ? 'Anthropic' : 'OpenAI'),
+        vendor: meta?.vendor || providerLabel(item.provider),
       };
     }),
-    [selectedModels]
+    [selectedModels, modelCatalog]
   );
   const promptsByGroup = useMemo(() => {
     return groups.map((group) => ({
@@ -683,6 +662,36 @@ export default function WorkbenchPage() {
     });
   }
 
+  function updateCatalog(next: ModelCatalog) {
+    setModelCatalog(next);
+    saveModelCatalog(next);
+  }
+
+  function addModel() {
+    const modelId = newModelName.trim();
+    if (!modelId) return;
+    if (modelCatalog[provider].some((item) => item.id === modelId)) {
+      setMessage(`模型 ${modelId} 已存在`);
+      return;
+    }
+    updateCatalog({
+      ...modelCatalog,
+      [provider]: [...modelCatalog[provider], { id: modelId, name: modelId, vendor: providerLabel(provider) }],
+    });
+    setNewModelName('');
+    setShowAddModel(false);
+    setMessage(`已添加模型 ${modelId}`);
+  }
+
+  function removeModel(providerValue: Provider, modelId: string) {
+    updateCatalog({
+      ...modelCatalog,
+      [providerValue]: modelCatalog[providerValue].filter((item) => item.id !== modelId),
+    });
+    setSelectedModels((current) => current.filter((item) => !(item.provider === providerValue && item.model === modelId)));
+    setModelByProvider((current) => (current[providerValue] === modelId ? { ...current, [providerValue]: '' } : current));
+  }
+
   async function run(scope: 'single' | 'selected' | 'filtered' | 'all', caseId?: string) {
     if (!selectedDatasetId) {
       setMessage('请先选择 Dataset');
@@ -700,7 +709,11 @@ export default function WorkbenchPage() {
       setMessage('请先选择可测试 case');
       return;
     }
-    const matrixModels = selectedModels.length > 0 ? selectedModels : [{ provider, model }];
+    const matrixModels = selectedModels.length > 0 ? selectedModels : model ? [{ provider, model }] : [];
+    if (matrixModels.length === 0) {
+      setMessage('请先在模型配置中选择至少一个模型');
+      return;
+    }
     const estimatedTotal = scope === 'single'
       ? ids.length
       : scope === 'selected'
@@ -1117,7 +1130,7 @@ export default function WorkbenchPage() {
                           }}
                           className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${provider === item ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
                         >
-                          {item === 'codex' ? 'Codex' : 'Claude'}
+                          {providerLabel(item)}
                         </button>
                       ))}
                     </div>
@@ -1125,37 +1138,79 @@ export default function WorkbenchPage() {
                     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">参与评测模型</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const providerModels = MODEL_CATALOG[provider].map((item) => item.id);
-                            const allChecked = providerModels.every((id) => selectedModels.some((selected) => selected.provider === provider && selected.model === id));
-                            setSelectedModels((current) => allChecked
-                              ? current.filter((selected) => selected.provider !== provider)
-                              : [
-                                  ...current.filter((selected) => selected.provider !== provider),
-                                  ...providerModels.map((id) => ({ provider, model: id })),
-                                ]);
-                          }}
-                          className="rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
-                        >
-                          切换全选
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setShowAddModel((v) => !v)}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
+                          >
+                            {showAddModel ? '取消' : '+ 添加模型'}
+                          </button>
+                          {modelCatalog[provider].length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const providerModels = modelCatalog[provider].map((item) => item.id);
+                                const allChecked = providerModels.every((id) => selectedModels.some((selected) => selected.provider === provider && selected.model === id));
+                                setSelectedModels((current) => allChecked
+                                  ? current.filter((selected) => selected.provider !== provider)
+                                  : [
+                                      ...current.filter((selected) => selected.provider !== provider),
+                                      ...providerModels.map((id) => ({ provider, model: id })),
+                                    ]);
+                              }}
+                              className="rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
+                            >
+                              切换全选
+                            </button>
+                          )}
+                        </div>
                       </div>
+
+                      {showAddModel && (
+                        <div className="flex items-center gap-1.5 border-b border-slate-200 bg-white px-2.5 py-2">
+                          <input
+                            value={newModelName}
+                            onChange={(e) => setNewModelName(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addModel(); } }}
+                            placeholder={`${providerLabel(provider)} 模型 ID，如 openai-gpt-5.5`}
+                            className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2 font-mono text-xs outline-none focus:border-blue-500"
+                          />
+                          <button type="button" onClick={addModel} disabled={!newModelName.trim()} className="h-8 shrink-0 rounded-md bg-slate-900 px-2.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">添加</button>
+                        </div>
+                      )}
+
                       <div className="max-h-36 overflow-auto p-2">
-                        {MODEL_CATALOG[provider].map((item) => {
+                        {modelCatalog[provider].length === 0 ? (
+                          <div className="rounded-md border border-dashed border-slate-200 bg-white px-3 py-4 text-center text-[11px] leading-5 text-slate-400">
+                            暂无模型配置
+                            <br />
+                            点击上方「+ 添加模型」填写模型 ID
+                          </div>
+                        ) : modelCatalog[provider].map((item) => {
                           const checked = selectedModels.some((selected) => selected.provider === provider && selected.model === item.id);
                           return (
-                            <label key={item.id} className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
+                            <div key={item.id} className={`group flex min-h-8 items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
                               <input type="checkbox" className="h-3.5 w-3.5" checked={checked} onChange={() => toggleMatrixModel(provider, item.id)} />
-                              <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{item.name}</span>
-                              <span className="shrink-0 text-[10px] font-semibold text-slate-400">{item.vendor}</span>
-                            </label>
+                              <span className="min-w-0 flex-1 truncate font-mono font-medium text-slate-700" title={item.id}>{item.name}</span>
+                              <button
+                                type="button"
+                                onClick={() => removeModel(provider, item.id)}
+                                className="shrink-0 rounded px-1 text-[11px] font-bold text-slate-300 opacity-0 transition hover:text-rose-600 group-hover:opacity-100"
+                                title="删除该模型配置"
+                              >
+                                删除
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
                     </div>
-                    <div className="mt-2 text-[11px] leading-4 text-slate-500">将按 Prompt × 模型生成多次 Run。</div>
+                    <div className="mt-2 text-[11px] leading-4 text-slate-500">
+                      {selectedModels.length === 0
+                        ? '尚未选择模型，请先添加并勾选要参与评测的模型。'
+                        : '将按 Prompt × 模型生成多次 Run。'}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">

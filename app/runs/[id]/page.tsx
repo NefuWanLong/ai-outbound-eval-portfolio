@@ -60,40 +60,6 @@ type RunItem = {
 
 type Provider = 'claude' | 'codex';
 type PromptOption = { id: string; groupName?: string | null; name: string };
-type ModelOption = { id: string; name: string; vendor: string };
-
-const MODEL_CATALOG: Record<Provider, ModelOption[]> = {
-  codex: [
-    { id: 'openai-gpt-5.6-luna', name: 'GPT 5.6 Luna', vendor: 'OpenAI' },
-    { id: 'openai-gpt-5.6-sol', name: 'GPT 5.6 Sol', vendor: 'OpenAI' },
-    { id: 'openai-gpt-5.6-terra', name: 'GPT 5.6 Terra', vendor: 'OpenAI' },
-    { id: 'openai-gpt-5.5', name: 'GPT 5.5', vendor: 'OpenAI' },
-    { id: 'openai-gpt-5.4', name: 'GPT 5.4', vendor: 'OpenAI' },
-    { id: 'openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'OpenAI' },
-    { id: 'openai-gpt-5.3-codex-spark', name: 'Codex Spark', vendor: 'OpenAI' },
-    { id: 'azure-openai-gpt-5.5', name: 'GPT 5.5', vendor: 'Azure OpenAI' },
-    { id: 'azure-openai-gpt-5.4', name: 'GPT 5.4', vendor: 'Azure OpenAI' },
-    { id: 'azure-openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'Azure OpenAI' },
-    { id: 'azure-openai-gpt-5.3-codex', name: 'Codex', vendor: 'Azure OpenAI' },
-    { id: 'azure-openai-gpt-5.2', name: 'GPT 5.2', vendor: 'Azure OpenAI' },
-  ],
-  claude: [
-    { id: 'anthropic-claude-opus-5', name: 'Claude Opus 5', vendor: 'Anthropic' },
-    { id: 'anthropic-claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'Anthropic' },
-    { id: 'anthropic-claude-sonnet-4.6', name: 'Claude Sonnet 4.6', vendor: 'Anthropic' },
-    { id: 'anthropic-claude-opus-4.8', name: 'Claude Opus 4.8', vendor: 'Anthropic' },
-    { id: 'anthropic-claude-opus-4.7', name: 'Claude Opus 4.7', vendor: 'Anthropic' },
-    { id: 'anthropic-claude-opus-4.6', name: 'Claude Opus 4.6', vendor: 'Anthropic' },
-    { id: 'anthropic-claude-haiku-4.5', name: 'Claude Haiku 4.5', vendor: 'Anthropic' },
-    { id: 'anthropic-claude-sonnet-4.6-ark', name: 'Sonnet 4.6 Ark', vendor: 'Volc Ark' },
-    { id: 'anthropic-claude-haiku-4.5-ark', name: 'Haiku 4.5 Ark', vendor: 'Volc Ark' },
-    { id: 'bedrock-anthropic-claude-sonnet-4-6', name: 'Sonnet 4.6', vendor: 'AWS Bedrock' },
-    { id: 'bedrock-anthropic-claude-opus-4-8', name: 'Opus 4.8', vendor: 'AWS Bedrock' },
-    { id: 'bedrock-anthropic-claude-opus-4-7', name: 'Opus 4.7', vendor: 'AWS Bedrock' },
-    { id: 'bedrock-anthropic-claude-opus-4-6', name: 'Opus 4.6', vendor: 'AWS Bedrock' },
-    { id: 'bedrock-anthropic-claude-haiku-4-5', name: 'Haiku 4.5', vendor: 'AWS Bedrock' },
-  ],
-};
 
 function Sidebar() {
   return <AppSidebar />;
@@ -282,8 +248,6 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
   const [promptId, setPromptId] = useState(run.promptId || '');
   const [provider, setProvider] = useState<Provider>(run.provider);
   const [model, setModel] = useState(run.model);
-  const [customModel, setCustomModel] = useState('');
-  const [useCustomModel, setUseCustomModel] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [phase, setPhase] = useState<'idle' | 'running' | 'done'>('idle');
@@ -309,13 +273,12 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
 
   function switchProvider(next: Provider) {
     setProvider(next);
-    setUseCustomModel(false);
-    setModel(MODEL_CATALOG[next][0].id);
+    setModel('');
   }
 
   async function submit() {
     setError('');
-    const finalModel = useCustomModel ? customModel.trim() : model;
+    const finalModel = model.trim();
     if (!run.datasetId) { setError('缺少 dataset 信息，无法重测'); return; }
     if (!promptId) { setError('请选择 Prompt'); return; }
     if (!finalModel) { setError('请选择或输入模型名'); return; }
@@ -389,16 +352,13 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
         </select>
       </div>
       <div>
-        <div className="mb-1.5 flex items-center justify-between">
-          <label className="block text-xs font-medium text-slate-400">模型</label>
-          <button type="button" onClick={() => setUseCustomModel((v) => !v)} className="text-xs font-medium text-blue-600 hover:underline">{useCustomModel ? '选内置' : '自定义'}</button>
-        </div>
-        {useCustomModel
-          ? <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder="输入自定义模型名" className={`${selectCls} font-mono`} />
-          : <select value={model} onChange={(e) => setModel(e.target.value)} className={selectCls}>
-              {MODEL_CATALOG[provider].map((m) => <option key={m.id} value={m.id}>{m.name}（{m.vendor}）</option>)}
-              {!MODEL_CATALOG[provider].some((m) => m.id === model) && <option value={model}>{model}</option>}
-            </select>}
+        <label className="mb-1.5 block text-xs font-medium text-slate-400">模型</label>
+        <input
+          value={model}
+          onChange={(e) => setModel(e.target.value)}
+          placeholder="输入模型 ID，如 anthropic-claude-opus-5"
+          className={`${selectCls} font-mono`}
+        />
       </div>
     </div>
     {error && <div className="mx-5 mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</div>}

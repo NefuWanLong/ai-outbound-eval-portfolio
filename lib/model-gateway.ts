@@ -41,10 +41,14 @@ export interface EvaluateResponse {
   latencyMs: number;
 }
 
-const DEFAULT_MODELS: Record<Provider, string> = {
-  codex: 'openai-gpt-5.6-luna',
-  claude: 'anthropic-claude-opus-5',
-};
+// 不再内置默认模型：模型必须由调用方（页面选择 / 接口参数）显式指定。
+function resolveModel(model: string | undefined) {
+  const trimmed = (model || '').trim();
+  if (!trimmed) {
+    throw new Error('未指定模型：请先在页面中选择模型后再运行');
+  }
+  return trimmed;
+}
 
 export function parseCaseLabel(output: string): CaseLabel {
   const normalized = output
@@ -266,7 +270,7 @@ async function chatViaResponses(input: ChatRequest, model: string) {
 
 export async function runChat(input: ChatRequest): Promise<ChatResponse> {
   const startedAt = Date.now();
-  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
+  const model = resolveModel(input.model);
 
   const reply = input.provider === 'codex'
     ? await chatViaResponses(input, model)
@@ -282,7 +286,7 @@ export async function runChat(input: ChatRequest): Promise<ChatResponse> {
 
 export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateResponse> {
   const startedAt = Date.now();
-  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
+  const model = resolveModel(input.model);
   const casePayload = JSON.stringify(input.caseJson, null, 2);
 
   // Codex / reasoning models优先使用 Responses API；Claude 等普通模型走 Chat Completions。

@@ -3,43 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bug, Loader2, MessageCircleQuestion, Play, Send, Timer } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { isProviderValue, providerLabel, readModelCatalog, type ModelCatalog, type Provider } from '@/lib/model-catalog';
 
-type Provider = 'claude' | 'codex';
-type ModelOption = { id: string; name: string; vendor: string; note: string };
 type ReasoningEffort = 'default' | 'minimal' | 'low' | 'medium' | 'high';
-
-const MODEL_CATALOG: Record<Provider, ModelOption[]> = {
-  codex: [
-    { id: 'openai-gpt-5.6-luna', name: 'GPT 5.6 Luna', vendor: 'OpenAI', note: '最新 5.6 系列' },
-    { id: 'openai-gpt-5.6-sol', name: 'GPT 5.6 Sol', vendor: 'OpenAI', note: '最新 5.6 系列' },
-    { id: 'openai-gpt-5.6-terra', name: 'GPT 5.6 Terra', vendor: 'OpenAI', note: '最新 5.6 系列' },
-    { id: 'openai-gpt-5.5', name: 'GPT 5.5', vendor: 'OpenAI', note: '稳定默认' },
-    { id: 'openai-gpt-5.4', name: 'GPT 5.4', vendor: 'OpenAI', note: '稳定主力模型' },
-    { id: 'openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'OpenAI', note: '更快、更省成本' },
-    { id: 'openai-gpt-5.3-codex-spark', name: 'Codex Spark', vendor: 'OpenAI', note: '代码/Agent 场景' },
-    { id: 'azure-openai-gpt-5.5', name: 'GPT 5.5', vendor: 'Azure OpenAI', note: 'Azure 通道' },
-    { id: 'azure-openai-gpt-5.4', name: 'GPT 5.4', vendor: 'Azure OpenAI', note: 'Azure 稳定模型' },
-    { id: 'azure-openai-gpt-5.4-mini', name: 'GPT 5.4 Mini', vendor: 'Azure OpenAI', note: 'Azure 低成本' },
-    { id: 'azure-openai-gpt-5.3-codex', name: 'Codex', vendor: 'Azure OpenAI', note: 'Codex 专用' },
-    { id: 'azure-openai-gpt-5.2', name: 'GPT 5.2', vendor: 'Azure OpenAI', note: '兼容旧版本' },
-  ],
-  claude: [
-    { id: 'anthropic-claude-opus-5', name: 'Claude Opus 5', vendor: 'Anthropic', note: '默认，高质量评测' },
-    { id: 'anthropic-claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'Anthropic', note: '推理/文本平衡' },
-    { id: 'anthropic-claude-sonnet-4.6', name: 'Claude Sonnet 4.6', vendor: 'Anthropic', note: '稳定主力模型' },
-    { id: 'anthropic-claude-opus-4.8', name: 'Claude Opus 4.8', vendor: 'Anthropic', note: '复杂判断' },
-    { id: 'anthropic-claude-opus-4.7', name: 'Claude Opus 4.7', vendor: 'Anthropic', note: '复杂判断' },
-    { id: 'anthropic-claude-opus-4.6', name: 'Claude Opus 4.6', vendor: 'Anthropic', note: '复杂判断' },
-    { id: 'anthropic-claude-haiku-4.5', name: 'Claude Haiku 4.5', vendor: 'Anthropic', note: '快速低成本' },
-    { id: 'anthropic-claude-sonnet-4.6-ark', name: 'Sonnet 4.6 Ark', vendor: 'Volc Ark', note: '火山通道' },
-    { id: 'anthropic-claude-haiku-4.5-ark', name: 'Haiku 4.5 Ark', vendor: 'Volc Ark', note: '火山低成本' },
-    { id: 'bedrock-anthropic-claude-sonnet-4-6', name: 'Sonnet 4.6', vendor: 'AWS Bedrock', note: 'Bedrock 通道' },
-    { id: 'bedrock-anthropic-claude-opus-4-8', name: 'Opus 4.8', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
-    { id: 'bedrock-anthropic-claude-opus-4-7', name: 'Opus 4.7', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
-    { id: 'bedrock-anthropic-claude-opus-4-6', name: 'Opus 4.6', vendor: 'AWS Bedrock', note: 'Bedrock 高质量' },
-    { id: 'bedrock-anthropic-claude-haiku-4-5', name: 'Haiku 4.5', vendor: 'AWS Bedrock', note: 'Bedrock 快速' },
-  ],
-};
 
 const REASONING_EFFORT_OPTIONS: Array<{ id: ReasoningEffort; label: string; note: string }> = [
   { id: 'default', label: '默认（不指定）', note: '沿用模型网关默认思考程度' },
@@ -70,7 +36,7 @@ type DebugResult = {
 
 type ChatTurn = { role: 'user' | 'assistant'; content: string };
 
-const DEBUG_PREFS_KEY = 'prompteval.debug.prefs.v1';
+const DEBUG_PREFS_KEY = 'prompteval.debug.prefs.v2';
 
 type DebugPrefs = {
   provider?: Provider;
@@ -110,10 +76,11 @@ function labelTone(label: string) {
 export default function DebugPage() {
   const [provider, setProvider] = useState<Provider>('claude');
   const [modelByProvider, setModelByProvider] = useState<Record<Provider, string>>({
-    codex: MODEL_CATALOG.codex[0].id,
-    claude: MODEL_CATALOG.claude[0].id,
+    codex: '',
+    claude: '',
   });
   const model = modelByProvider[provider];
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>({ codex: [], claude: [] });
   const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [caseJsonText, setCaseJsonText] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('default');
@@ -130,17 +97,20 @@ export default function DebugPage() {
 
   // 首次挂载时恢复上次输入，避免切换页面后内容丢失
   useEffect(() => {
+    try {
+      window.localStorage.removeItem('prompteval.debug.prefs.v1');
+    } catch {
+      // ignore storage errors
+    }
     const prefs = readDebugPrefs();
-    if (prefs.provider === 'codex' || prefs.provider === 'claude') setProvider(prefs.provider);
+    const catalog = readModelCatalog();
+    setModelCatalog(catalog);
+    if (isProviderValue(prefs.provider)) setProvider(prefs.provider);
     if (prefs.modelByProvider) {
-      setModelByProvider((current) => ({
-        codex: MODEL_CATALOG.codex.some((m) => m.id === prefs.modelByProvider?.codex)
-          ? (prefs.modelByProvider!.codex as string)
-          : current.codex,
-        claude: MODEL_CATALOG.claude.some((m) => m.id === prefs.modelByProvider?.claude)
-          ? (prefs.modelByProvider!.claude as string)
-          : current.claude,
-      }));
+      setModelByProvider({
+        codex: catalog.codex.some((m) => m.id === prefs.modelByProvider?.codex) ? String(prefs.modelByProvider?.codex) : '',
+        claude: catalog.claude.some((m) => m.id === prefs.modelByProvider?.claude) ? String(prefs.modelByProvider?.claude) : '',
+      });
     }
     if (typeof prefs.systemPrompt === 'string') setSystemPrompt(prefs.systemPrompt);
     if (typeof prefs.caseJsonText === 'string') setCaseJsonText(prefs.caseJsonText);
@@ -157,8 +127,8 @@ export default function DebugPage() {
   }, [restored, provider, modelByProvider, systemPrompt, caseJsonText, reasoningEffort, result, followUps]);
 
   const selectedModelMeta = useMemo(
-    () => MODEL_CATALOG[provider].find((item) => item.id === model),
-    [provider, model]
+    () => modelCatalog[provider].find((item) => item.id === model),
+    [modelCatalog, provider, model]
   );
 
   function setModel(value: string) {
@@ -177,6 +147,10 @@ export default function DebugPage() {
     }
     if (!caseJsonText.trim()) {
       setError('请先填写要调试的 JSON');
+      return;
+    }
+    if (!model) {
+      setError('请先选择模型');
       return;
     }
 
@@ -301,7 +275,7 @@ export default function DebugPage() {
                       onClick={() => setProvider(item)}
                       className={`rounded-md px-3 py-1 text-xs font-bold transition ${provider === item ? 'bg-white text-slate-950 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
                     >
-                      {item === 'codex' ? 'Codex' : 'Claude'}
+                      {providerLabel(item)}
                     </button>
                   ))}
                 </div>
@@ -311,17 +285,27 @@ export default function DebugPage() {
 
               <label className="flex min-w-[240px] flex-1 items-center gap-2">
                 <span className="shrink-0 text-xs font-semibold text-slate-500">模型</span>
-                <select
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                >
-                  {MODEL_CATALOG[provider].map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} · {item.vendor}
-                    </option>
-                  ))}
-                </select>
+                {modelCatalog[provider].length === 0 ? (
+                  <input
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    placeholder="输入模型 ID，或先在评测工作台添加模型"
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                ) : (
+                  <select
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  >
+                    <option value="" disabled>请选择模型</option>
+                    {modelCatalog[provider].map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </label>
 
               <div className="hidden h-6 w-px bg-slate-200 sm:block" />

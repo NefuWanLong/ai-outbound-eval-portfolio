@@ -53,6 +53,7 @@ export async function POST(request: Request) {
   const provider = body.provider as Provider;
   if (provider !== 'claude' && provider !== 'codex') return NextResponse.json({ error: 'provider must be claude or codex' }, { status: 400 });
   if (!body.promptId || !body.datasetId || !body.systemPrompt) return NextResponse.json({ error: 'promptId, datasetId and systemPrompt are required' }, { status: 400 });
+  if (!String(body.model || '').trim()) return NextResponse.json({ error: 'model is required：请先选择模型' }, { status: 400 });
 
   const run = await executeEvaluationRun({
     promptId: String(body.promptId),
