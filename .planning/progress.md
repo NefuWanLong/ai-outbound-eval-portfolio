@@ -63,3 +63,11 @@
 - **API 层**：`normalizeCustomModels` 保留 baseUrl/apiKey（key 不传=不变、空串=清除）；GET/PUT 响应 `toPublicCustomModels` 对 per-model Key 脱敏（`apiKeyMasked`/`hasKey`，永不明文下发）；`/api/model-settings/test` 支持 `model: id`——按该模型已保存的独立配置解析后测连通性（编辑中的值可先测后存）。
 - **前端 /models**：自定义模型改为行内编辑表格（展示名 / 独立 API 地址 / 独立 API Key + 保存 / 测试 / 删除 / 清除 Key）；「添加」表单支持可选独立 URL / Key；Key 输入留空=保持不变（不覆盖已保存 Key），「清除 Key」显式发空串回退全局；**移除批量导入**（bulkOpen / bulkText / bulkImportCustomModels + UI 全删）。
 - **验证**：`scripts/test-model-merge.ts` 扩展至 18/18 PASS（新增：改名不丢 URL/Key、只改 URL 不丢 Key/展示名、空串清 Key 保留 URL）；`scripts/test-model-settings.ts` PASS；tsc / build 通过；/models 200、dev-server.log 无新增报错；真实配置（5 个自定义模型）经快照还原完好。
+
+## 2026-11-16（工作台多版本 Prompt 展示优化）
+
+- **背景**：用户反馈评测工作台「多版本 prompt 那块，我不需要缓存 prompt，只同步展示 prompt 列表有的内容就行；多个不同纬度的 prompt 左边名字、右边版本（命名都会很短的比如 1.0、2.3）；最上面评测模型的 prompt 那块展示 prompt 大类名字和 prompt 版本」。
+- **去缓存 prompt**：版本 chips 不再展示 `run_snapshot` 运行快照（运行时缓存 prompt，`formatVersionChipLabel` 的「快照」入口随过滤成为历史兜底）；`/api/runs/matrix` 删除「最新 = 沉淀 run_snapshot」逻辑（最新直接用 draft_system_prompt，不再产生缓存版本行）；前端 `promptVersions` 由全量 PromptVersion（含 systemPrompt 正文）改为 `PromptVersionLite`（仅 id/versionName/versionType），prompt 正文不再进前端状态，提交钉版本校验同步只认真实版本（历史钉到快照的选择自动回退「最新」）。
+- **维度 Prompt 行布局**：由「第一行名字 + 第二行版本 chips」改为单行「左边名字、右边版本」——checkbox + Prompt 名（truncate + title）居左，「当前」徽章与版本 chips（最新 + 历史版本，短名如 1.0/2.3 原样展示）居右紧凑排列；提示文案改为「点击右侧版本可切换历史版本」。
+- **顶部摘要卡**：「评测模型的 Prompt」chips 由 `prompt.name · 版本` 改为 `大类名（groupName，缺省回退 prompt.name）· 版本`，prompt 名与版本收进 title 悬浮提示。
+- **验证**：tsc 通过、build 通过（26 页面正常生成）、/workbench /models /prompts 全 200、dev-server.log 无报错；`jotl97ayswo1_prompt_versions` 实查仅 2 条手动「保存快照」版本、无 run_snapshot 行。浏览器 MCP 不可用，未做客户端运行时验证。

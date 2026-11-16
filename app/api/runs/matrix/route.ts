@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
-import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, createOrReusePromptVersion } from '@/lib/run-utils';
+import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort } from '@/lib/model-gateway';
 import { normalizeGeneratorFieldVisibility } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
@@ -12,7 +12,7 @@ type MatrixModelInput = {
 
 type PromptInput = {
   promptId: string;
-  /** 钉住的 Prompt 版本（空 = 最新草稿，并沉淀 run_snapshot 供追溯） */
+  /** 钉住的 Prompt 版本（空 = 最新草稿） */
   promptVersionId?: string | null;
 };
 
@@ -89,7 +89,7 @@ export async function POST(request: Request) {
 
     // 解析本次运行的 Prompt 版本：
     // - 钉住版本：用该版本的 system_prompt，并把 prompt_version_id 记到 run 上
-    // - 最新（缺省）：用 draft_system_prompt，并沉淀 run_snapshot（内容哈希去重），保证每个 run 可追溯
+    // - 最新（缺省）：直接用 draft_system_prompt，不再沉淀 run_snapshot 缓存版本
     let systemPrompt = String(prompt.draft_system_prompt || '');
     let promptVersionId: string | null = null;
     if (promptInput.promptVersionId) {
@@ -102,12 +102,6 @@ export async function POST(request: Request) {
       }
       systemPrompt = String(version.system_prompt || '');
       promptVersionId = String(version.id);
-    } else if (systemPrompt.trim()) {
-      promptVersionId = await createOrReusePromptVersion({
-        promptId: promptInput.promptId,
-        systemPrompt,
-        versionType: 'run_snapshot',
-      });
     }
 
     for (const modelInput of normalizedModels) {

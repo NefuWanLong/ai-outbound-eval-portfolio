@@ -15,6 +15,8 @@ import {
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; versionCount?: number; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
 type PromptVersion = { id: string; promptId: string; versionName: string; systemPrompt: string; note: string | null; versionType: string; contentHash: string; createdAt: string };
+/** 版本切换用的轻量版本信息（仅 id/名称，不缓存 prompt 正文） */
+type PromptVersionLite = { id: string; versionName: string; versionType: string };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; sampleId: string; problemTypes: string[]; severity: string | null; labelComment: string | null; status: string; testable: boolean };
 
@@ -240,8 +242,8 @@ export default function WorkbenchPage() {
   const [generatorPromptId, setGeneratorPromptId] = useState('');
   /** 生成模型可见字段开关（默认：只给历史对话 + 用户输入，敏感字段全隐藏） */
   const [generatorFieldVisibility, setGeneratorFieldVisibility] = useState<GeneratorFieldVisibility>(DEFAULT_GENERATOR_FIELD_VISIBILITY);
-  /** 各 Prompt 的版本列表（版本切换 chips 用） */
-  const [promptVersions, setPromptVersions] = useState<Record<string, PromptVersion[]>>({});
+  /** 各 Prompt 的可切换版本（仅 id/名称，不缓存 prompt 正文；run_snapshot 运行快照 = 缓存 prompt，不展示） */
+  const [promptVersions, setPromptVersions] = useState<Record<string, PromptVersionLite[]>>({});
   /** 各 Prompt 选择的版本（'latest' = 最新草稿，或具体 versionId） */
   const [promptVersionChoices, setPromptVersionChoices] = useState<Record<string, string>>({});
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
@@ -320,16 +322,22 @@ export default function WorkbenchPage() {
         return savedId && promptList.some((item) => item.id === savedId) ? savedId : '';
       });
 
-      // 拉取有版本历史的 Prompt 版本列表（版本切换 chips 用）
+      // 拉取版本列表用于切换：只同步展示版本列表里真实存在的版本
+      // （run_snapshot 运行快照属于运行时缓存 prompt，不展示也不缓存；正文不进前端状态）
       const versionTargets = promptList.filter((item) => (item.versionCount || 0) > 0);
       const versionEntries = await Promise.all(
         versionTargets.map(async (item) => {
           try {
             const res = await fetch(`/api/prompts/${item.id}/versions`);
             const data = await res.json();
-            return [item.id, res.ok && Array.isArray(data.versions) ? (data.versions as PromptVersion[]) : []] as const;
+            const versions: PromptVersionLite[] = res.ok && Array.isArray(data.versions)
+              ? (data.versions as PromptVersion[])
+                  .filter((version) => version.versionType !== 'run_snapshot')
+                  .map((version) => ({ id: version.id, versionName: version.versionName, versionType: version.versionType }))
+              : [];
+            return [item.id, versions] as const;
           } catch {
-            return [item.id, [] as PromptVersion[]] as const;
+            return [item.id, [] as PromptVersionLite[]] as const;
           }
         })
       );
@@ -882,13 +890,14 @@ export default function WorkbenchPage() {
                     const choice = promptVersionChoices[prompt.id] || 'latest';
                     const pinnedVersion = choice !== 'latest' ? (promptVersions[prompt.id] || []).find((item) => item.id === choice) : undefined;
                     const versionLabel = pinnedVersion ? formatVersionChipLabel(pinnedVersion) : '最新';
+                    const categoryLabel = prompt.groupName || prompt.name;
                     return (
                       <span
                         key={prompt.id}
-                        title={`${prompt.name} · ${versionLabel}`}
+                        title={`${categoryLabel}${prompt.groupName ? ` · ${prompt.name}` : ''} · ${versionLabel}`}
                         className={`max-w-full truncate rounded-lg px-2 py-1 text-xs font-bold ${prompt.id === selectedPromptId ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
                       >
-                        {prompt.name}
+                        {categoryLabel}
                         <span className={`ml-1 font-medium ${prompt.id === selectedPromptId ? 'text-blue-100' : 'text-slate-400'}`}>· {versionLabel}</span>
                       </span>
                     );
@@ -1131,7 +1140,7 @@ export default function WorkbenchPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                           <div>
                             <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">按维度选择 Prompt</div>
-                            <div className="mt-0.5 text-[11px] text-slate-400">每个分组 = 一个评测维度；默认用最新版本，点击版本 chip 可切换历史版本。</div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">每个分组 = 一个评测维度；默认用最新版本，点击右侧版本可切换历史版本。</div>
                           </div>
                           <button
                             type="button"
@@ -1162,36 +1171,36 @@ export default function WorkbenchPage() {
                                       <div className="flex min-h-8 items-center gap-2">
                                         <input
                                           type="checkbox"
-                                          className="h-3.5 w-3.5"
+                                          className="h-3.5 w-3.5 shrink-0"
                                           checked={checked}
                                           onChange={() => togglePrompt(prompt.id)}
                                           aria-label={`选择 ${prompt.name} 参与评测`}
                                         />
-                                        <button type="button" onClick={() => selectPrompt(prompt.id)} className="min-w-0 flex-1 text-left">
+                                        <button type="button" onClick={() => selectPrompt(prompt.id)} className="min-w-0 flex-1 text-left" title={prompt.name}>
                                           <span className="block truncate text-xs font-semibold text-slate-800">{prompt.name}</span>
                                         </button>
                                         {active && <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">当前</span>}
-                                      </div>
-                                      <div className="mt-1 flex flex-wrap items-center gap-1 pl-6">
-                                        <button
-                                          type="button"
-                                          onClick={() => setPromptVersionChoice(prompt.id, 'latest')}
-                                          title="跟随 Prompt 最新草稿（Prompt 管理中的编辑立即生效）"
-                                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${activeChoice === 'latest' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-                                        >
-                                          最新
-                                        </button>
-                                        {versions.map((version) => (
+                                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
                                           <button
-                                            key={version.id}
                                             type="button"
-                                            onClick={() => setPromptVersionChoice(prompt.id, version.id)}
-                                            title={`${version.versionName}${version.versionType === 'run_snapshot' ? '（运行快照）' : ''}`}
-                                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${activeChoice === version.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                                            onClick={() => setPromptVersionChoice(prompt.id, 'latest')}
+                                            title="跟随 Prompt 最新草稿（Prompt 管理中的编辑立即生效）"
+                                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${activeChoice === 'latest' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                                           >
-                                            {formatVersionChipLabel(version)}
+                                            最新
                                           </button>
-                                        ))}
+                                          {versions.map((version) => (
+                                            <button
+                                              key={version.id}
+                                              type="button"
+                                              onClick={() => setPromptVersionChoice(prompt.id, version.id)}
+                                              title={version.versionName}
+                                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${activeChoice === version.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                                            >
+                                              {formatVersionChipLabel(version)}
+                                            </button>
+                                          ))}
+                                        </div>
                                       </div>
                                     </div>
                                   );

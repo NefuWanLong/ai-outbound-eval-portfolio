@@ -107,6 +107,13 @@
 - 前端：自定义模型行内可编辑 URL / API Key（保存走增量合并）；删除批量导入（bulkOpen / bulkText / bulkImportCustomModels + UI 块）
 - 回归：扩展 test-model-merge 断言（同 id 更新保留 URL/Key、空串清除）并跑通
 
+### Phase 16: 评测工作台多版本 Prompt 展示优化（去缓存 + 布局）- complete
+- 背景：用户要求「多版本 prompt 那块不需要缓存 prompt，只同步展示 prompt 列表有的内容；多个维度的 prompt 左边名字、右边版本（命名很短，如 1.0 / 2.3）；顶部摘要卡展示 prompt 大类名字和版本」
+- 去缓存 prompt：版本区不再展示 `run_snapshot` 运行快照（运行时缓存 prompt）；`/api/runs/matrix` 不再沉淀 run_snapshot（最新 = 直接用 draft_system_prompt）；前端 `promptVersions` 改为 PromptVersionLite（仅 id/名称），prompt 正文不再进前端状态
+- 布局：维度 Prompt 行改为单行「左边名字、右边版本」——checkbox + Prompt 名居左，版本 chips（最新 + 历史版本）居右紧凑排列，短名（1.0/2.3）原样展示
+- 顶部摘要卡：「评测模型的 Prompt」chips 改为展示 `大类名（groupName）· 版本`，prompt 名收进 title 提示
+- 验证：tsc / build 通过、/workbench /models /prompts 全 200、dev-server.log 无报错、prompt_versions 表确认仅手动版本行
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转
