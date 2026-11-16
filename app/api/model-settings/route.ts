@@ -5,9 +5,7 @@ import { upsertModelSettings } from '@/lib/model-settings-store';
 import {
   getModelApiSettings,
   resetModelGatewayCache,
-  displayModelName,
   isModelCategory,
-  DEFAULT_MODEL_CATEGORY,
   type CustomModel,
   type ModelCategory,
 } from '@/lib/model-gateway';
@@ -30,14 +28,38 @@ type SettingsRow = {
 
 function normalizeCustomModels(value: unknown): CustomModel[] {
   if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => {
-      const id = String((item as { id?: unknown })?.id || '').trim();
-      if (!id) return null;
-      const name = String((item as { name?: unknown })?.name || '').trim();
-      return name ? { id, name } : { id };
-    })
-    .filter((item): item is CustomModel => item !== null);
+  const result: CustomModel[] = [];
+  for (const raw of value) {
+    const item = raw as { id?: unknown; name?: unknown; baseUrl?: unknown; apiKey?: unknown } | null;
+    const id = String(item?.id || '').trim();
+    if (!id) continue;
+    // 字段级合并语义：key 不传 = 保持不变；传空串 = 清除该字段（写入层按 ""/null 剔除 key）
+    const model: CustomModel = { id };
+    if (item && 'name' in item && item.name != null) model.name = String(item.name).trim();
+    if (item && 'baseUrl' in item && item.baseUrl != null) model.baseUrl = String(item.baseUrl).trim();
+    if (item && 'apiKey' in item && item.apiKey != null) model.apiKey = String(item.apiKey).trim();
+    result.push(model);
+  }
+  return result;
+}
+
+/** 自定义模型对外形态：apiKey 永远脱敏，不下发明文 */
+type PublicCustomModel = {
+  id: string;
+  name?: string;
+  baseUrl?: string;
+  apiKeyMasked?: string;
+  hasKey: boolean;
+};
+
+function toPublicCustomModels(models: CustomModel[]): PublicCustomModel[] {
+  return models.map((item) => {
+    const out: PublicCustomModel = { id: item.id, hasKey: Boolean(item.apiKey) };
+    if (item.name) out.name = item.name;
+    if (item.baseUrl) out.baseUrl = item.baseUrl;
+    if (item.apiKey) out.apiKeyMasked = maskKey(item.apiKey);
+    return out;
+  });
 }
 
 function normalizeDisabledModels(value: unknown): string[] {
@@ -76,7 +98,7 @@ export async function GET(request: Request) {
       keyMasked: maskKey(effective.apiKey),
       hasKey: Boolean(effective.apiKey),
       keySource: dbKey ? 'db' : (envKey ? 'env' : 'none'),
-      customModels: normalizeCustomModels(row?.custom_models),
+      customModels: toPublicCustomModels(normalizeCustomModels(row?.custom_models)),
       disabledModels: normalizeDisabledModels(row?.disabled_models),
       modelCategories: normalizeModelCategories(row?.model_categories),
     });
@@ -90,9 +112,10 @@ export async function GET(request: Request) {
 
 // 保存模型配置。字段「不传保持不变」：
 // - baseUrl / apiKey：apiKey 传了字符串（含空串）才会覆盖。
-// - customModels：🔴 合并语义——按 id 合入（新模型追加、同 id 更新展示名），绝不删除没提到的旧模型；
-//   要整包替换（如导入完整清单）传 customModelsReplace: true；要删除传 customModelsRemove: [id]。
-//   这样「新加模型」即使只传新数组（直连 API / 脚本导入）也不会把之前的模型顶掉。
+// - customModels：🔴 合并语义——按 id 合入（新模型追加、同 id **字段级合并**：只覆盖传入字段，
+//   未提到的字段（如该模型独立的 baseUrl / apiKey）原样保留），绝不删除没提到的旧模型；
+//   字段传空串（""）＝ 清除该字段（回退全局配置）；要整包替换（如导入完整清单）传 customModelsReplace: true；
+//   要删除传 customModelsRemove: [id]。这样「新加模型 / 只改展示名」都不会把模型的独立 API 配置顶掉。
 // - modelCategories：合并语义（传入的 key 覆盖同名，未提到的 key 保留）；删除某个分类传 modelCategoriesUnset: [id]。
 // - disabledModels：整包替换语义（隐藏集合，传了就整体生效）。
 export async function PUT(request: Request) {
@@ -156,10 +179,7 @@ export async function PUT(request: Request) {
       baseUrl: effective.baseUrl,
       keyMasked: maskKey(effective.apiKey),
       hasKey: Boolean(effective.apiKey),
-      customModels: effective.customModels.map((item) => ({
-        id: item.id,
-        name: item.name || displayModelName(item.id),
-      })),
+      customModels: toPublicCustomModels(effective.customModels),
       disabledModels: effective.disabledModels,
       modelCategories: effective.modelCategories,
     });

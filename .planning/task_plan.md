@@ -99,6 +99,14 @@
 - matrix API：`PromptInput` 增加 `promptVersionId?`；钉住版本校验归属后用该版本内容并记 `prompt_version_id`；缺省（最新）用 draft 并沉淀 `run_snapshot`（空内容不沉淀）保证每个 run 可追溯
 - 验证：tsc 通过、build 通过、/workbench 200；DB 冒烟 4/4（哈希去重复用同版本、新内容新版本、v-/run-snapshot- 自动命名、版本归属校验）后清理
 
+### Phase 15: 自定义模型 per-model API 配置（URL / API Key）+ 移除批量导入 - complete
+- 背景：全局「API 配置」保存后会盖住之前已有的 API 配置；下方自定义模型无法单独修改 url / apikey 之类的配置；批量导入功能不需要
+- CustomModel 扩展 `baseUrl? / apiKey?`：每个自定义模型可携带独立 API 地址与 Key，调用时模型自带配置优先、缺省回退全局配置
+- 写入层同 id 更新改「字段级合并」（`old || new`），只改展示名不再覆盖 URL/Key；空串 = 清除该字段
+- API：normalizeCustomModels 保留 baseUrl/apiKey；GET/PUT 响应对 per-model Key 脱敏
+- 前端：自定义模型行内可编辑 URL / API Key（保存走增量合并）；删除批量导入（bulkOpen / bulkText / bulkImportCustomModels + UI 块）
+- 回归：扩展 test-model-merge 断言（同 id 更新保留 URL/Key、空串清除）并跑通
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转

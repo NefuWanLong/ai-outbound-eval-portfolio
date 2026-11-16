@@ -78,7 +78,14 @@ export function parseCaseLabel(output: string): CaseLabel {
 // 可在「模型配置」页（/models）维护 API 地址、API Key、自定义/隐藏模型。
 // ---------------------------------------------------------------------------
 
-export type CustomModel = { id: string; name?: string };
+export type CustomModel = {
+  id: string;
+  name?: string;
+  /** 该模型独立的 API 地址；缺省回退全局配置 */
+  baseUrl?: string;
+  /** 该模型独立的 API Key；缺省回退全局配置 */
+  apiKey?: string;
+};
 
 /**
  * 模型分类（两步评测）：
@@ -134,10 +141,17 @@ function parseCustomModels(value: unknown): CustomModel[] {
   if (!Array.isArray(value)) return [];
   return value
     .map((item) => {
-      const id = String((item as { id?: unknown })?.id || '').trim();
+      const raw = item as { id?: unknown; name?: unknown; baseUrl?: unknown; apiKey?: unknown } | null;
+      const id = String(raw?.id || '').trim();
       if (!id) return null;
-      const name = String((item as { name?: unknown })?.name || '').trim();
-      return name ? { id, name } : { id };
+      const model: CustomModel = { id };
+      const name = String(raw?.name || '').trim();
+      if (name) model.name = name;
+      const baseUrl = String(raw?.baseUrl || '').trim();
+      if (baseUrl) model.baseUrl = baseUrl;
+      const apiKey = String(raw?.apiKey || '').trim();
+      if (apiKey) model.apiKey = apiKey;
+      return model;
     })
     .filter((item): item is CustomModel => item !== null);
 }
@@ -208,6 +222,26 @@ async function requireApiConfig(): Promise<{ baseUrl: string; apiKey: string }> 
     throw new Error('模型 API Key 未配置：请到「模型配置」页填写 API Key（或在环境变量 MODEL_API_KEY 中配置）');
   }
   return { baseUrl: settings.baseUrl, apiKey: settings.apiKey };
+}
+
+/**
+ * 按模型解析调用配置：自定义模型自带的 baseUrl / apiKey 优先，缺省回退全局配置。
+ * 这样每个模型可以指向不同的网关（URL + Key），全局「API 配置」保存不会覆盖掉模型各自的配置。
+ */
+async function resolveApiConfigForModel(model: string): Promise<{ baseUrl: string; apiKey: string }> {
+  const settings = await loadModelApiSettings();
+  const custom = settings.customModels.find((item) => item.id === model);
+  const ownBaseUrl = custom?.baseUrl?.trim();
+  const ownApiKey = custom?.apiKey?.trim();
+  const baseUrl = ownBaseUrl ? normalizeBaseUrl(ownBaseUrl) : settings.baseUrl;
+  const apiKey = ownApiKey || settings.apiKey;
+  if (!apiKey) {
+    if (ownBaseUrl || ownApiKey) {
+      throw new Error(`模型 ${model} 未配置 API Key：请到「模型配置」页为该模型填写 API Key`);
+    }
+    throw new Error('模型 API Key 未配置：请到「模型配置」页填写 API Key（或在环境变量 MODEL_API_KEY 中配置）');
+  }
+  return { baseUrl, apiKey };
 }
 
 const REQUEST_TIMEOUT_MS = Number(process.env.MODEL_REQUEST_TIMEOUT_MS) || 120_000;
@@ -481,7 +515,7 @@ export async function testModelConnection(override?: { baseUrl?: string; apiKey?
 async function callChatCompletions(model: string, messages: ChatMessage[], systemPrompt: string | null | undefined, reasoningEffort?: ReasoningEffort) {
   // 空 systemPrompt = zero-shot：不带 system 消息
   const system = String(systemPrompt || '').trim();
-  const { baseUrl, apiKey } = await requireApiConfig();
+  const { baseUrl, apiKey } = await resolveApiConfigForModel(model);
   const response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -538,7 +572,7 @@ function chatOutputBudget(effort?: ReasoningEffort) {
 async function chatViaCompletions(input: ChatRequest, model: string) {
   // 空 systemPrompt = zero-shot：不带 system 消息
   const system = String(input.systemPrompt || '').trim();
-  const { baseUrl, apiKey } = await requireApiConfig();
+  const { baseUrl, apiKey } = await resolveApiConfigForModel(model);
   const response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {

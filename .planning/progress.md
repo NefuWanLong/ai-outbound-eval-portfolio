@@ -54,3 +54,12 @@
 ## 2026-11-16（模型配置覆盖修复）
 
 - **自定义模型「新加覆盖旧模型」根因修复（合并语义）**：`/api/model-settings` PUT 原为整包替换语义（`custom_models = coalesce($3, old)`，传了就整体顶掉），前端「添加」靠先读本地全量列表再拼新项整包提交——状态未加载/过旧、并发、脚本直连 API 只传新数组时，之前的自定义模型整批被覆盖丢失。修复：写入层抽到 `lib/model-settings-store.ts`（`upsertModelSettings`，UPSERT 单语句 SQL 内原子合并，无读改写竞态）——`customModels` 改为**按 id 合并**（新 id 追加末尾、同 id 更新展示名、没提到的旧模型一律保留；`WITH ORDINALITY` 保序），`customModelsRemove: [id]` 按 id 原子删除，`customModelsReplace: true` 才整包替换；`modelCategories` 同改合并语义 + `modelCategoriesUnset` 删 key；`disabledModels` 保持整包替换。前端 `addCustomModel` 只提交新增一条、`removeCustomModel` 按 id 删、`setModelCategory` 单条合并/unset；自定义模型卡片新增「批量导入」入口（每行「模型ID」或「模型ID|展示名」，合并导入显式提示保留原有模型）。回归 `scripts/test-model-merge.ts` 11/11 PASS（快照→改写→还原，真实 5 个自定义模型完好）；`scripts/test-model-settings.ts` PASS；build 通过；/models 200、dev-server.log 无报错。
+
+## 2026-11-16（自定义模型 per-model API 配置 + 移除批量导入）
+
+- **背景**：用户反馈「API 配置保存会覆盖之前已有的 API 配置；下方自定义模型没办法修改 url / apikey 之类的配置；不需要批量导入」。本质是全局只有一套 baseUrl/Key，不同网关的模型互相顶掉，且自定义模型无法单独配置接口。
+- **per-model API 配置**：`CustomModel` 扩展 `baseUrl? / apiKey?`（`lib/model-gateway.ts`）——每个自定义模型可带独立 API 地址与 Key；`resolveApiConfigForModel(model)` 调用时模型自带配置优先、缺省回退全局（`callChatCompletions` / `chatViaCompletions` 均改走该解析），全局「API 配置」保存只动全局行、不再影响模型各自的配置。
+- **写入层字段级合并**：`UPSERT_MODEL_SETTINGS_SQL` 同 id 更新由「整项替换」改为 `(old || new) - 清除字段`——只覆盖传入的字段（只改展示名不会覆盖 URL/Key），传空串 `""` 或 null ＝ 清除该字段（回退全局）；`customModelsReplace` 路径同样剔除空串字段。
+- **API 层**：`normalizeCustomModels` 保留 baseUrl/apiKey（key 不传=不变、空串=清除）；GET/PUT 响应 `toPublicCustomModels` 对 per-model Key 脱敏（`apiKeyMasked`/`hasKey`，永不明文下发）；`/api/model-settings/test` 支持 `model: id`——按该模型已保存的独立配置解析后测连通性（编辑中的值可先测后存）。
+- **前端 /models**：自定义模型改为行内编辑表格（展示名 / 独立 API 地址 / 独立 API Key + 保存 / 测试 / 删除 / 清除 Key）；「添加」表单支持可选独立 URL / Key；Key 输入留空=保持不变（不覆盖已保存 Key），「清除 Key」显式发空串回退全局；**移除批量导入**（bulkOpen / bulkText / bulkImportCustomModels + UI 全删）。
+- **验证**：`scripts/test-model-merge.ts` 扩展至 18/18 PASS（新增：改名不丢 URL/Key、只改 URL 不丢 Key/展示名、空串清 Key 保留 URL）；`scripts/test-model-settings.ts` PASS；tsc / build 通过；/models 200、dev-server.log 无新增报错；真实配置（5 个自定义模型）经快照还原完好。

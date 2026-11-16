@@ -17,7 +17,16 @@ import {
 import { AppSidebar } from '@/components/AppSidebar';
 import { useCurrentUser } from '@/lib/use-current-user';
 
-type CustomModel = { id: string; name?: string };
+type CustomModel = {
+  id: string;
+  name?: string;
+  /** 该模型独立的 API 地址；缺省使用全局配置 */
+  baseUrl?: string;
+  /** 已保存 Key 的脱敏形态（不明文下发） */
+  apiKeyMasked?: string;
+  /** 是否已保存独立 API Key */
+  hasKey?: boolean;
+};
 
 type ModelCategory = 'generator' | 'eval' | 'both';
 
@@ -70,8 +79,11 @@ export default function ModelsConfigPage() {
   const [customId, setCustomId] = useState('');
   const [customName, setCustomName] = useState('');
   const [customCategory, setCustomCategory] = useState<ModelCategory>('both');
-  const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkText, setBulkText] = useState('');
+  const [customBaseUrl, setCustomBaseUrl] = useState('');
+  const [customApiKey, setCustomApiKey] = useState('');
+
+  // 自定义模型行内编辑态：name / baseUrl 可直接改；apiKey 只在用户输入时才提交（留空保持不变）
+  const [modelEdits, setModelEdits] = useState<Record<string, { name: string; baseUrl: string; apiKey: string }>>({});
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -117,6 +129,24 @@ export default function ModelsConfigPage() {
     loadSettings();
     loadModels();
   }, [loadSettings, loadModels]);
+
+  // 把已保存的自定义模型同步进行内编辑态（只补缺省行，不覆盖正在编辑的输入）
+  useEffect(() => {
+    setModelEdits((prev) => {
+      const next: Record<string, { name: string; baseUrl: string; apiKey: string }> = {};
+      let changed = false;
+      for (const item of settings?.customModels || []) {
+        const old = prev[item.id];
+        if (old) {
+          next[item.id] = old;
+        } else {
+          next[item.id] = { name: item.name || '', baseUrl: item.baseUrl || '', apiKey: '' };
+          changed = true;
+        }
+      }
+      return changed || Object.keys(next).length !== Object.keys(prev).length ? next : prev;
+    });
+  }, [settings?.customModels]);
 
   function flash(msg: string, isError = false) {
     if (isError) {
@@ -207,9 +237,11 @@ export default function ModelsConfigPage() {
       return;
     }
     // 只提交新增的一条：服务端按 id 合并入列表，不会覆盖/丢失已有模型
-    const payload: Record<string, unknown> = {
-      customModels: [customName.trim() ? { id, name: customName.trim() } : { id }],
-    };
+    const item: Record<string, unknown> = { id };
+    if (customName.trim()) item.name = customName.trim();
+    if (customBaseUrl.trim()) item.baseUrl = customBaseUrl.trim();
+    if (customApiKey.trim()) item.apiKey = customApiKey.trim();
+    const payload: Record<string, unknown> = { customModels: [item] };
     // 新增模型直接带上分类（both 时不写入，保持配置精简）
     if (customCategory !== 'both') {
       payload.modelCategories = { [id]: customCategory };
@@ -219,6 +251,8 @@ export default function ModelsConfigPage() {
       setCustomId('');
       setCustomName('');
       setCustomCategory('both');
+      setCustomBaseUrl('');
+      setCustomApiKey('');
       await loadModels(true);
     }
   }
@@ -229,6 +263,62 @@ export default function ModelsConfigPage() {
     if (ok) await loadModels(true);
   }
 
+  function updateModelEdit(id: string, patch: Partial<{ name: string; baseUrl: string; apiKey: string }>) {
+    setModelEdits((prev) => ({
+      ...prev,
+      [id]: { name: prev[id]?.name ?? '', baseUrl: prev[id]?.baseUrl ?? '', apiKey: prev[id]?.apiKey ?? '', ...patch },
+    }));
+  }
+
+  async function saveCustomModel(id: string) {
+    const edit = modelEdits[id];
+    if (!edit) return;
+    // 字段级合并：只提交要改的字段。name/baseUrl 为空串 = 清除（回退自动命名 / 全局地址）；
+    // apiKey 只有用户输入了新值才提交，留空保持已保存的 Key 不变
+    const item: Record<string, unknown> = { id, name: edit.name.trim(), baseUrl: edit.baseUrl.trim() };
+    if (edit.apiKey.trim()) item.apiKey = edit.apiKey.trim();
+    const ok = await saveSettings({ customModels: [item] }, `已保存 ${id} 的模型配置`);
+    if (ok) {
+      updateModelEdit(id, { apiKey: '' });
+      await loadModels(true);
+    }
+  }
+
+  async function clearCustomModelKey(id: string) {
+    // 显式清除该模型的独立 Key（空串语义），回退到全局 Key；其他字段不动
+    const ok = await saveSettings({ customModels: [{ id, apiKey: '' }] }, `已清除 ${id} 的独立 API Key（回退全局 Key）`);
+    if (ok) {
+      updateModelEdit(id, { apiKey: '' });
+    }
+  }
+
+  async function testCustomModel(id: string) {
+    setTesting(true);
+    flash(`正在测试 ${id} 的连接…`);
+    try {
+      const edit = modelEdits[id];
+      const body: Record<string, unknown> = { model: id };
+      // 行内编辑中的值优先（可测未保存的配置）；未填则服务端按该模型已保存配置解析
+      if (edit?.baseUrl.trim()) body.baseUrl = edit.baseUrl.trim();
+      if (edit?.apiKey.trim()) body.apiKey = edit.apiKey.trim();
+      const res = await fetch('/api/model-settings/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        flash(data.warning ? `${id} 连接成功：${data.warning}` : `${id} 连接成功：接口可达，当前可列出 ${data.count} 个模型`);
+      } else {
+        flash(data.error || `${id} 连接失败`, true);
+      }
+    } catch (err) {
+      flash(err instanceof Error ? err.message : '连接失败', true);
+    } finally {
+      setTesting(false);
+    }
+  }
+
   async function setModelCategory(id: string, category: ModelCategory) {
     // 分类为合并语义：只提交当前这一条；both = 取消分类（从 map 中移除该 key）
     const payload: Record<string, unknown> =
@@ -237,33 +327,6 @@ export default function ModelsConfigPage() {
         : { modelCategories: { [id]: category } };
     const ok = await saveSettings(payload, `已将 ${id} 归类为「${CATEGORY_LABEL[category]}」`);
     if (ok) await loadModels(true);
-  }
-
-  async function bulkImportCustomModels() {
-    // 每行一个模型：「模型ID」或「模型ID|展示名」（兼容全角｜、Tab 分隔）
-    const items: CustomModel[] = [];
-    const seen = new Set<string>();
-    for (const line of bulkText.split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const parts = trimmed.split(/[|｜\t]/);
-      const id = (parts[0] || '').trim();
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      const name = (parts[1] || '').trim();
-      items.push(name ? { id, name } : { id });
-    }
-    if (items.length === 0) {
-      flash('没有可导入的模型，请每行填写一个模型 ID（可选「模型ID|展示名」）', true);
-      return;
-    }
-    // 合并导入：只追加/更新这批模型，原有模型保留
-    const ok = await saveSettings({ customModels: items }, `已批量导入 ${items.length} 个模型（原有模型已保留）`);
-    if (ok) {
-      setBulkText('');
-      setBulkOpen(false);
-      await loadModels(true);
-    }
   }
 
   async function toggleDisabled(id: string) {
@@ -492,7 +555,8 @@ export default function ModelsConfigPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="font-bold">自定义模型</h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              网关 /models 未列出的模型 ID 可在此手动加入。加入后按「分类」出现在对应的生成 / 测试模型分组与下拉中。
+              网关 /models 未列出的模型 ID 可在此手动加入。每个模型可配置<strong className="text-slate-600">独立的 API 地址 / API Key</strong>
+              （不同网关的模型互不影响，全局「API 配置」保存不会覆盖这里）；留空则使用全局配置。行内可随时修改 URL / Key / 展示名。
             </p>
 
             <div className="mt-3 flex flex-wrap items-end gap-2">
@@ -518,6 +582,28 @@ export default function ModelsConfigPage() {
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-500 disabled:opacity-60"
                 />
               </label>
+              <label className="block min-w-[200px] flex-1">
+                <span className="mb-1.5 block text-xs font-bold text-slate-500">独立 API 地址（可选）</span>
+                <input
+                  type="text"
+                  value={customBaseUrl}
+                  onChange={(e) => setCustomBaseUrl(e.target.value)}
+                  disabled={!isAdmin || saving}
+                  placeholder="留空使用全局 API 地址"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm outline-none focus:border-blue-500 disabled:opacity-60"
+                />
+              </label>
+              <label className="block min-w-[200px] flex-1">
+                <span className="mb-1.5 block text-xs font-bold text-slate-500">独立 API Key（可选）</span>
+                <input
+                  type="password"
+                  value={customApiKey}
+                  onChange={(e) => setCustomApiKey(e.target.value)}
+                  disabled={!isAdmin || saving}
+                  placeholder="留空使用全局 API Key"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm outline-none focus:border-blue-500 disabled:opacity-60"
+                />
+              </label>
               <label className="block min-w-[150px]">
                 <span className="mb-1.5 block text-xs font-bold text-slate-500">分类</span>
                 <select
@@ -539,70 +625,104 @@ export default function ModelsConfigPage() {
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                 添加
               </button>
-              <button
-                onClick={() => setBulkOpen((v) => !v)}
-                disabled={!isAdmin || saving}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
-              >
-                {bulkOpen ? '收起批量导入' : '批量导入'}
-              </button>
             </div>
 
-            {bulkOpen && (
-              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <p className="text-xs text-slate-500">
-                  每行一个模型：「模型ID」或「模型ID|展示名」。导入为<strong className="text-slate-700">合并模式</strong>——只追加/更新这批模型，不会覆盖之前已有的模型。
-                </p>
-                <textarea
-                  value={bulkText}
-                  onChange={(e) => setBulkText(e.target.value)}
-                  disabled={!isAdmin || saving}
-                  rows={6}
-                  placeholder={'model-glm-5.3|GLM-5.3\nmodel-qwen3.8-max|Qwen3.8-Max\nmodel-deepseek-v4.1-flash'}
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm outline-none focus:border-blue-500 disabled:opacity-60"
-                />
-                <div className="mt-2 flex items-center gap-2">
-                  <button
-                    onClick={bulkImportCustomModels}
-                    disabled={!isAdmin || saving || !bulkText.trim()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
-                  >
-                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                    导入（保留原有模型）
-                  </button>
-                  <button
-                    onClick={() => {
-                      setBulkOpen(false);
-                      setBulkText('');
-                    }}
-                    disabled={saving}
-                    className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
-                  >
-                    取消
-                  </button>
-                </div>
-              </div>
-            )}
-
             {(settings?.customModels?.length || 0) > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {settings?.customModels.map((item) => (
-                  <span
-                    key={item.id}
-                    className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800"
-                  >
-                    <span className="font-mono">{item.id}</span>
-                    {item.name && <span className="text-blue-600">{item.name}</span>}
-                    <button
-                      onClick={() => removeCustomModel(item.id)}
-                      disabled={!isAdmin || saving}
-                      className="rounded p-0.5 text-blue-500 transition hover:bg-blue-100 hover:text-rose-600 disabled:opacity-50"
-                      title="删除"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </span>
-                ))}
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-400">
+                      <th className="px-3 py-2.5">模型 ID</th>
+                      <th className="px-3 py-2.5">展示名</th>
+                      <th className="px-3 py-2.5">独立 API 地址（留空用全局）</th>
+                      <th className="px-3 py-2.5">独立 API Key</th>
+                      <th className="px-3 py-2.5 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {settings?.customModels.map((item) => {
+                      const edit = modelEdits[item.id] || { name: '', baseUrl: '', apiKey: '' };
+                      return (
+                        <tr key={item.id} className="border-b border-slate-100 align-top">
+                          <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-800">{item.id}</td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="text"
+                              value={edit.name}
+                              onChange={(e) => updateModelEdit(item.id, { name: e.target.value })}
+                              disabled={!isAdmin || saving}
+                              placeholder="留空自动推断"
+                              className="w-full min-w-[120px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs outline-none focus:border-blue-500 disabled:opacity-60"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="text"
+                              value={edit.baseUrl}
+                              onChange={(e) => updateModelEdit(item.id, { baseUrl: e.target.value })}
+                              disabled={!isAdmin || saving}
+                              placeholder={item.baseUrl ? item.baseUrl : '使用全局 API 地址'}
+                              className="w-full min-w-[220px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs outline-none focus:border-blue-500 disabled:opacity-60"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="password"
+                              value={edit.apiKey}
+                              onChange={(e) => updateModelEdit(item.id, { apiKey: e.target.value })}
+                              disabled={!isAdmin || saving}
+                              placeholder={
+                                item.hasKey
+                                  ? `已保存 ${item.apiKeyMasked || '****'}（留空不变）`
+                                  : '使用全局 Key（留空）'
+                              }
+                              className="w-full min-w-[180px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs outline-none focus:border-blue-500 disabled:opacity-60"
+                            />
+                            {item.hasKey && (
+                              <button
+                                onClick={() => clearCustomModelKey(item.id)}
+                                disabled={!isAdmin || saving}
+                                className="mt-1 rounded text-[11px] font-bold text-slate-400 transition hover:text-rose-600 disabled:opacity-50"
+                                title="清除已保存的独立 Key，回退全局 Key"
+                              >
+                                清除 Key
+                              </button>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => testCustomModel(item.id)}
+                                disabled={!isAdmin || testing}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+                                title="按该模型的 API 配置测试连接"
+                              >
+                                <Plug className="h-3.5 w-3.5" />
+                                测试
+                              </button>
+                              <button
+                                onClick={() => saveCustomModel(item.id)}
+                                disabled={!isAdmin || saving}
+                                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2 py-1.5 text-xs font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
+                              >
+                                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                                保存
+                              </button>
+                              <button
+                                onClick={() => removeCustomModel(item.id)}
+                                disabled={!isAdmin || saving}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                删除
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>

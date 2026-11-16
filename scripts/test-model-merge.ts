@@ -32,11 +32,11 @@ async function restoreSnapshot(snap: Snapshot) {
   );
 }
 
-async function readModels(): Promise<{ id: string; name?: string }[]> {
+async function readModels(): Promise<{ id: string; name?: string; baseUrl?: string; apiKey?: string }[]> {
   const row = await queryOne<Record<string, unknown>>(
     `select custom_models from jotl97ayswo1_model_settings where key = 'default'`
   );
-  return (row?.custom_models as { id: string; name?: string }[]) ?? [];
+  return (row?.custom_models as { id: string; name?: string; baseUrl?: string; apiKey?: string }[]) ?? [];
 }
 
 let failed = 0;
@@ -49,9 +49,12 @@ async function main() {
   const snap = await loadSnapshot();
   console.log('快照（真实配置）models:', JSON.stringify((snap.customModels as unknown[] | null) ?? []));
   try {
-    // 基线：写入两个已知模型
+    // 基线：写入两个已知模型（merge-a 带独立 API 地址 / Key，验证字段级合并不丢配置）
     await upsertModelSettings({
-      customModels: [{ id: 'merge-a', name: 'A' }, { id: 'merge-b', name: 'B' }],
+      customModels: [
+        { id: 'merge-a', name: 'A', baseUrl: 'https://a.example/v1', apiKey: 'sk-a' },
+        { id: 'merge-b', name: 'B' },
+      ],
       customModelsReplace: true,
       modelCategories: { 'merge-a': 'generator', 'merge-b': 'eval' },
     });
@@ -65,11 +68,27 @@ async function main() {
     check('新模型 merge-c 追加', ids.includes('merge-c'));
     check('旧模型顺序在前', ids[0] === 'merge-a' && ids[1] === 'merge-b' && ids[2] === 'merge-c');
 
-    // 2. 同 id 更新展示名 → 不丢其他模型
+    // 2. 同 id 更新展示名 → 不丢其他模型，且不丢该模型的独立 URL / Key（字段级合并）
     await upsertModelSettings({ customModels: [{ id: 'merge-a', name: 'A改名' }] });
     models = await readModels();
-    check('同 id 更新展示名', models.find((m) => m.id === 'merge-a')?.name === 'A改名');
+    const mergeA = models.find((m) => m.id === 'merge-a');
+    check('同 id 更新展示名', mergeA?.name === 'A改名');
     check('改名不丢其他模型', models.length === 3);
+    check('改名不丢独立 API 地址', mergeA?.baseUrl === 'https://a.example/v1');
+    check('改名不丢独立 API Key', mergeA?.apiKey === 'sk-a');
+
+    // 2b. 只更新独立 URL → Key 与展示名保持不变
+    await upsertModelSettings({ customModels: [{ id: 'merge-a', baseUrl: 'https://b.example/v1' }] });
+    const mergeA2 = (await readModels()).find((m) => m.id === 'merge-a');
+    check('独立 API 地址更新生效', mergeA2?.baseUrl === 'https://b.example/v1');
+    check('改 URL 不丢独立 API Key', mergeA2?.apiKey === 'sk-a');
+    check('改 URL 不丢展示名', mergeA2?.name === 'A改名');
+
+    // 2c. 空串 = 清除该字段：清掉独立 Key（回退全局），URL 仍在
+    await upsertModelSettings({ customModels: [{ id: 'merge-a', apiKey: '' }] });
+    const mergeA3 = (await readModels()).find((m) => m.id === 'merge-a');
+    check('空串清除独立 API Key', mergeA3?.apiKey == null || mergeA3?.apiKey === '');
+    check('清 Key 不丢独立 API 地址', mergeA3?.baseUrl === 'https://b.example/v1');
 
     // 3. 按 id 删除 → 只删目标
     await upsertModelSettings({ customModelsRemove: ['merge-c'] });
