@@ -2,6 +2,16 @@
 const nextConfig = {
   devIndicators: false,
   allowedDevOrigins: ["*.rush.zhenguanyu.com", "*.rush-dev.zhenguanyu.com"],
+  // 「单次调试」已改为「模型配置」，旧地址 HTTP 层 307 跳转
+  async redirects() {
+    return [
+      {
+        source: "/debug",
+        destination: "/models",
+        permanent: false,
+      },
+    ];
+  },
   // 允许外部访问（用于 HMR Bridge）
   async headers() {
     return [

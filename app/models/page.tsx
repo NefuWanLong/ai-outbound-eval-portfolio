@@ -1,0 +1,488 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Cpu,
+  Eye,
+  EyeOff,
+  Loader2,
+  Plug,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { AppSidebar } from '@/components/AppSidebar';
+import { useCurrentUser } from '@/lib/use-current-user';
+
+type CustomModel = { id: string; name?: string };
+
+type Settings = {
+  baseUrl: string;
+  keyMasked: string;
+  hasKey: boolean;
+  keySource: 'db' | 'env' | 'none';
+  customModels: CustomModel[];
+  disabledModels: string[];
+};
+
+type ModelRow = {
+  id: string;
+  name: string;
+  ownedBy?: string;
+};
+
+const KEY_SOURCE_LABEL: Record<Settings['keySource'], string> = {
+  db: '使用已保存的 Key',
+  env: '使用环境变量 Key（MODEL_API_KEY）',
+  none: '未配置 Key',
+};
+
+export default function ModelsConfigPage() {
+  const { isAdmin } = useCurrentUser();
+
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [baseUrlInput, setBaseUrlInput] = useState('');
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [showKey, setShowKey] = useState(false);
+
+  const [models, setModels] = useState<ModelRow[]>([]);
+  const [modelsError, setModelsError] = useState('');
+  const [modelsLoading, setModelsLoading] = useState(true);
+
+  const [customId, setCustomId] = useState('');
+  const [customName, setCustomName] = useState('');
+
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const res = await fetch('/api/model-settings');
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || '读取模型配置失败（需要管理员权限）');
+        return;
+      }
+      setSettings(data);
+      setBaseUrlInput(data.baseUrl || '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '读取模型配置失败');
+    }
+  }, []);
+
+  const loadModels = useCallback(async (force = false) => {
+    setModelsLoading(true);
+    setModelsError('');
+    try {
+      const res = await fetch(`/api/models${force ? '?refresh=1' : ''}`);
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setModelsError(String(data.error || '加载模型列表失败'));
+        setModels([]);
+        return;
+      }
+      setModels(Array.isArray(data.models) ? data.models : []);
+    } catch (err) {
+      setModelsError(err instanceof Error ? err.message : '加载模型列表失败');
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+    loadModels();
+  }, [loadSettings, loadModels]);
+
+  function flash(msg: string, isError = false) {
+    if (isError) {
+      setError(msg);
+      setMessage('');
+    } else {
+      setMessage(msg);
+      setError('');
+    }
+  }
+
+  async function saveSettings(payload: Record<string, unknown>, successMsg: string) {
+    setSaving(true);
+    try {
+      const res = await fetch('/api/model-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || '保存失败');
+      setSettings((prev) => ({
+        baseUrl: data.baseUrl ?? prev?.baseUrl ?? '',
+        keyMasked: data.keyMasked ?? prev?.keyMasked ?? '',
+        hasKey: Boolean(data.hasKey),
+        keySource: data.keySource ?? prev?.keySource ?? 'none',
+        customModels: data.customModels ?? prev?.customModels ?? [],
+        disabledModels: data.disabledModels ?? prev?.disabledModels ?? [],
+      }));
+      flash(successMsg);
+      return true;
+    } catch (err) {
+      flash(err instanceof Error ? err.message : '保存失败', true);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveApiConfig() {
+    const payload: Record<string, unknown> = { baseUrl: baseUrlInput.trim() };
+    if (apiKeyInput.trim()) payload.apiKey = apiKeyInput.trim();
+    const ok = await saveSettings(payload, apiKeyInput.trim() ? 'API 配置已保存（含新 Key）' : 'API 地址已保存');
+    if (ok) {
+      setApiKeyInput('');
+      await loadModels(true);
+    }
+  }
+
+  async function testConnection() {
+    setTesting(true);
+    flash('正在测试连接…');
+    try {
+      const res = await fetch('/api/model-settings/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: baseUrlInput.trim() || undefined,
+          apiKey: apiKeyInput.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        flash(`连接成功：接口可达，当前可列出 ${data.count} 个模型`);
+      } else {
+        flash(data.error || '连接失败', true);
+      }
+    } catch (err) {
+      flash(err instanceof Error ? err.message : '连接失败', true);
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function addCustomModel() {
+    const id = customId.trim();
+    if (!id) {
+      flash('请填写模型 ID', true);
+      return;
+    }
+    if (settings?.customModels.some((item) => item.id === id)) {
+      flash(`自定义模型已存在：${id}`, true);
+      return;
+    }
+    const next: CustomModel[] = [...(settings?.customModels || []), customName.trim() ? { id, name: customName.trim() } : { id }];
+    const ok = await saveSettings({ customModels: next }, `已添加自定义模型 ${id}`);
+    if (ok) {
+      setCustomId('');
+      setCustomName('');
+      await loadModels(true);
+    }
+  }
+
+  async function removeCustomModel(id: string) {
+    const next = (settings?.customModels || []).filter((item) => item.id !== id);
+    const ok = await saveSettings({ customModels: next }, `已删除自定义模型 ${id}`);
+    if (ok) await loadModels(true);
+  }
+
+  async function toggleDisabled(id: string) {
+    const current = settings?.disabledModels || [];
+    const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+    const ok = await saveSettings({ disabledModels: next }, next.includes(id) ? `已隐藏模型 ${id}` : `已启用模型 ${id}`);
+    if (ok) await loadModels(true);
+  }
+
+  const disabledSet = new Set(settings?.disabledModels || []);
+  const customIds = new Set((settings?.customModels || []).map((item) => item.id));
+
+  return (
+    <main className="flex min-h-screen bg-slate-100 text-slate-950">
+      <AppSidebar />
+      <section className="min-w-0 flex-1">
+        <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700">
+                <Cpu className="h-4 w-4" />Model Configuration
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight">模型配置</h1>
+              <p className="mt-1 text-sm text-slate-500">
+                配置模型 API（地址 / Key），管理模型列表（自定义、隐藏）。此处配置优先于环境变量，保存后立即生效。
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => loadModels(true)}
+                disabled={modelsLoading}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+              >
+                {modelsLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                刷新模型列表
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="space-y-5 px-5 py-5 md:px-8">
+          {message && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">
+              {message}
+            </div>
+          )}
+          {error && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
+              {error}
+            </div>
+          )}
+          {!isAdmin && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-700">
+              当前账号不是管理员，只能查看，无法修改模型配置。
+            </div>
+          )}
+
+          {/* ── API 配置 ── */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-bold">API 配置</h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  OpenAI 兼容接口（/chat/completions、/models）。Key 仅保存在服务端数据库，不会下发到浏览器。
+                </p>
+              </div>
+              {settings && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+                    settings.hasKey ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                  }`}
+                >
+                  {settings.hasKey ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
+                  {KEY_SOURCE_LABEL[settings.keySource]}
+                </span>
+              )}
+            </div>
+
+            <div className="grid gap-4 xl:grid-cols-2">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-slate-500">API 地址（Base URL）</span>
+                <input
+                  type="text"
+                  value={baseUrlInput}
+                  onChange={(e) => setBaseUrlInput(e.target.value)}
+                  disabled={!isAdmin || saving}
+                  placeholder="https://model.zhenguanyu.com/v1"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm outline-none focus:border-blue-500 disabled:opacity-60"
+                />
+                <span className="mt-1 block text-[11px] text-slate-400">可省略 /v1 后缀，保存时自动补全</span>
+              </label>
+
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-slate-500">API Key</span>
+                <div className="relative">
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    disabled={!isAdmin || saving}
+                    placeholder={settings?.hasKey ? `当前：${settings.keyMasked}（留空保持不变）` : 'sk-...'}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 pr-10 font-mono text-sm outline-none focus:border-blue-500 disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+                    title={showKey ? '隐藏' : '显示'}
+                  >
+                    {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <span className="mt-1 block text-[11px] text-slate-400">输入新 Key 可替换；留空保持当前 Key 不变</span>
+              </label>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                onClick={saveApiConfig}
+                disabled={!isAdmin || saving}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-60"
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                保存配置
+              </button>
+              <button
+                onClick={testConnection}
+                disabled={testing}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+              >
+                {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plug className="h-4 w-4" />}
+                测试连接
+              </button>
+            </div>
+          </div>
+
+          {/* ── 自定义模型 ── */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="font-bold">自定义模型</h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              网关 /models 未列出的模型 ID 可在此手动加入，会出现在所有模型下拉中（生成 / 评测 / 重测）。
+            </p>
+
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="block min-w-[240px] flex-1">
+                <span className="mb-1.5 block text-xs font-bold text-slate-500">模型 ID（必填）</span>
+                <input
+                  type="text"
+                  value={customId}
+                  onChange={(e) => setCustomId(e.target.value)}
+                  disabled={!isAdmin || saving}
+                  placeholder="如 model-glm-5.3"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm outline-none focus:border-blue-500 disabled:opacity-60"
+                />
+              </label>
+              <label className="block min-w-[180px] flex-1">
+                <span className="mb-1.5 block text-xs font-bold text-slate-500">展示名（可选）</span>
+                <input
+                  type="text"
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  disabled={!isAdmin || saving}
+                  placeholder="留空自动推断"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-500 disabled:opacity-60"
+                />
+              </label>
+              <button
+                onClick={addCustomModel}
+                disabled={!isAdmin || saving}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                添加
+              </button>
+            </div>
+
+            {(settings?.customModels?.length || 0) > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {settings?.customModels.map((item) => (
+                  <span
+                    key={item.id}
+                    className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800"
+                  >
+                    <span className="font-mono">{item.id}</span>
+                    {item.name && <span className="text-blue-600">{item.name}</span>}
+                    <button
+                      onClick={() => removeCustomModel(item.id)}
+                      disabled={!isAdmin || saving}
+                      className="rounded p-0.5 text-blue-500 transition hover:bg-blue-100 hover:text-rose-600 disabled:opacity-50"
+                      title="删除"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* ── 模型列表 ── */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-bold">模型列表</h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  来自模型网关 /models 与自定义模型的合并结果。可隐藏暂时不用的模型（不影响历史运行记录）。
+                </p>
+              </div>
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
+                {models.length} 个模型{disabledSet.size > 0 ? ` · 隐藏 ${disabledSet.size}` : ''}
+              </span>
+            </div>
+
+            {modelsError && (
+              <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
+                {modelsError}
+              </div>
+            )}
+
+            {modelsLoading ? (
+              <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-sm font-semibold text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin" />加载模型列表…
+              </div>
+            ) : models.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">
+                暂无可用模型。请检查 API 配置，或在上方添加自定义模型。
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-400">
+                      <th className="px-3 py-2.5">模型 ID</th>
+                      <th className="px-3 py-2.5">展示名</th>
+                      <th className="px-3 py-2.5">来源</th>
+                      <th className="px-3 py-2.5">状态</th>
+                      <th className="px-3 py-2.5 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {models.map((item) => {
+                      const hidden = disabledSet.has(item.id);
+                      return (
+                        <tr key={item.id} className={`border-b border-slate-100 ${hidden ? 'opacity-50' : ''}`}>
+                          <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-800">{item.id}</td>
+                          <td className="px-3 py-2.5">{item.name}</td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${
+                                customIds.has(item.id)
+                                  ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
+                                  : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'
+                              }`}
+                            >
+                              {customIds.has(item.id) ? '自定义' : '网关'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${
+                                hidden
+                                  ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+                                  : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                              }`}
+                            >
+                              {hidden ? '已隐藏' : '启用中'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <button
+                              onClick={() => toggleDisabled(item.id)}
+                              disabled={!isAdmin || saving}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              {hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                              {hidden ? '启用' : '隐藏'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}

@@ -1,3 +1,5 @@
+import { queryOne } from './db';
+
 export type CaseLabel = 'goodcase' | 'badcase' | 'unknown';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
 
@@ -71,18 +73,95 @@ export function parseCaseLabel(output: string): CaseLabel {
   return 'unknown';
 }
 
-function getApiKey() {
-  const key = process.env.MODEL_API_KEY;
-  if (!key) {
-    throw new Error('MODEL_API_KEY is not configured. 请在 Rush 环境变量面板中配置 MODEL_API_KEY=sk-mg-xxx');
-  }
-  return key;
+// ---------------------------------------------------------------------------
+// 模型 API 配置：DB（jotl97ayswo1_model_settings）优先，环境变量兜底。
+// 可在「模型配置」页（/models）维护 API 地址、API Key、自定义/隐藏模型。
+// ---------------------------------------------------------------------------
+
+export type CustomModel = { id: string; name?: string };
+
+export type ModelApiSettings = {
+  baseUrl: string;
+  apiKey: string;
+  customModels: CustomModel[];
+  disabledModels: string[];
+};
+
+const SETTINGS_CACHE_TTL_MS = 30_000;
+let settingsCache: { at: number; value: ModelApiSettings } | null = null;
+
+function normalizeBaseUrl(configured: string) {
+  const trimmed = (configured || '').trim().replace(/\/$/, '');
+  if (!trimmed) return 'https://model.zhenguanyu.com/v1';
+  return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`;
 }
 
-function getOpenAIBaseUrl() {
-  const configured = process.env.MODEL_BASE_URL || 'https://model.zhenguanyu.com/v1';
-  const trimmed = configured.replace(/\/$/, '');
-  return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`;
+function parseCustomModels(value: unknown): CustomModel[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      const id = String((item as { id?: unknown })?.id || '').trim();
+      if (!id) return null;
+      const name = String((item as { name?: unknown })?.name || '').trim();
+      return name ? { id, name } : { id };
+    })
+    .filter((item): item is CustomModel => item !== null);
+}
+
+function parseDisabledModels(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => String(item).trim()).filter(Boolean);
+}
+
+async function loadModelApiSettings(force = false): Promise<ModelApiSettings> {
+  if (!force && settingsCache && Date.now() - settingsCache.at < SETTINGS_CACHE_TTL_MS) {
+    return settingsCache.value;
+  }
+  // env 兜底
+  let value: ModelApiSettings = {
+    baseUrl: normalizeBaseUrl(process.env.MODEL_BASE_URL || ''),
+    apiKey: (process.env.MODEL_API_KEY || '').trim(),
+    customModels: [],
+    disabledModels: [],
+  };
+  try {
+    const row = await queryOne<Record<string, unknown>>(
+      `select base_url, api_key, custom_models, disabled_models from jotl97ayswo1_model_settings where key = 'default'`
+    );
+    if (row) {
+      const dbKey = String(row.api_key || '').trim();
+      value = {
+        // DB 为配置源；api_key 为空时回退 env（避免空 key 覆盖已有环境变量配置）
+        baseUrl: row.base_url ? normalizeBaseUrl(String(row.base_url)) : value.baseUrl,
+        apiKey: dbKey || value.apiKey,
+        customModels: parseCustomModels(row.custom_models),
+        disabledModels: parseDisabledModels(row.disabled_models),
+      };
+    }
+  } catch {
+    // 表不存在 / DB 不可用 → 沿用 env 兜底
+  }
+  settingsCache = { at: Date.now(), value };
+  return value;
+}
+
+/** 模型配置保存后清掉缓存，让下次请求立即生效 */
+export function resetModelGatewayCache() {
+  settingsCache = null;
+  modelsCache = null;
+}
+
+/** 当前生效的模型 API 配置（含明文 key，仅限 admin 接口内部使用，勿直接下发） */
+export async function getModelApiSettings(force = false): Promise<ModelApiSettings> {
+  return loadModelApiSettings(force);
+}
+
+async function requireApiConfig(): Promise<{ baseUrl: string; apiKey: string }> {
+  const settings = await loadModelApiSettings();
+  if (!settings.apiKey) {
+    throw new Error('模型 API Key 未配置：请到「模型配置」页填写 API Key（或在环境变量 MODEL_API_KEY 中配置）');
+  }
+  return { baseUrl: settings.baseUrl, apiKey: settings.apiKey };
 }
 
 const REQUEST_TIMEOUT_MS = Number(process.env.MODEL_REQUEST_TIMEOUT_MS) || 120_000;
@@ -163,34 +242,59 @@ export function displayModelName(id: string): string {
 }
 
 export async function listAvailableModels(force = false): Promise<AvailableModel[]> {
+  const settings = await loadModelApiSettings(force);
+  let gatewayModels: AvailableModel[] = [];
+  let gatewayError: Error | null = null;
+
   if (!force && modelsCache && Date.now() - modelsCache.at < MODELS_CACHE_TTL_MS) {
-    return modelsCache.models;
+    gatewayModels = modelsCache.models;
+  } else {
+    try {
+      const { baseUrl, apiKey } = await requireApiConfig();
+      const response = await fetchWithTimeout(`${baseUrl}/models`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+
+      if (!response.ok) {
+        const errorText = await readError(response);
+        throw new Error(`模型列表接口 ${response.status}: ${errorText.slice(0, 400)}`);
+      }
+
+      const payload = (await response.json()) as { data?: RawModel[] };
+      gatewayModels = (Array.isArray(payload.data) ? payload.data : [])
+        .filter((item): item is RawModel & { id: string } => Boolean(item?.id))
+        .map((item) => ({
+          id: String(item.id),
+          name: displayModelName(String(item.id)),
+          ownedBy: String(item.owned_by || ''),
+          contextWindow: Number(item.context_window || item.max_input_tokens || 0) || null,
+          maxOutputTokens: Number(item.max_output_tokens || 0) || null,
+        }));
+      modelsCache = { at: Date.now(), models: gatewayModels };
+    } catch (error) {
+      gatewayError = error instanceof Error ? error : new Error(String(error));
+    }
   }
 
-  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/models`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${getApiKey()}` },
-  });
-
-  if (!response.ok) {
-    const errorText = await readError(response);
-    throw new Error(`模型列表接口 ${response.status}: ${errorText.slice(0, 400)}`);
-  }
-
-  const payload = (await response.json()) as { data?: RawModel[] };
-  const models: AvailableModel[] = (Array.isArray(payload.data) ? payload.data : [])
-    .filter((item): item is RawModel & { id: string } => Boolean(item?.id))
-    .map((item) => ({
-      id: String(item.id),
-      name: displayModelName(String(item.id)),
-      ownedBy: String(item.owned_by || ''),
-      contextWindow: Number(item.context_window || item.max_input_tokens || 0) || null,
-      maxOutputTokens: Number(item.max_output_tokens || 0) || null,
-    }))
+  // 自定义模型置顶合并（同 id 以自定义为准），隐藏模型过滤
+  const disabled = new Set(settings.disabledModels);
+  const custom: AvailableModel[] = settings.customModels.map((item) => ({
+    id: item.id,
+    name: item.name?.trim() || displayModelName(item.id),
+    ownedBy: 'custom',
+    contextWindow: null,
+    maxOutputTokens: null,
+  }));
+  const merged = [
+    ...custom,
+    ...gatewayModels.filter((item) => !custom.some((c) => c.id === item.id)),
+  ]
+    .filter((item) => !disabled.has(item.id))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  modelsCache = { at: Date.now(), models };
-  return models;
+  if (merged.length === 0 && gatewayError) throw gatewayError;
+  return merged;
 }
 
 // ---------------------------------------------------------------------------
@@ -200,11 +304,12 @@ export async function listAvailableModels(force = false): Promise<AvailableModel
 async function callChatCompletions(model: string, messages: ChatMessage[], systemPrompt: string | null | undefined, reasoningEffort?: ReasoningEffort) {
   // 空 systemPrompt = zero-shot：不带 system 消息
   const system = String(systemPrompt || '').trim();
-  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/chat/completions`, {
+  const { baseUrl, apiKey } = await requireApiConfig();
+  const response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${getApiKey()}`,
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
       model,
@@ -256,11 +361,12 @@ function chatOutputBudget(effort?: ReasoningEffort) {
 async function chatViaCompletions(input: ChatRequest, model: string) {
   // 空 systemPrompt = zero-shot：不带 system 消息
   const system = String(input.systemPrompt || '').trim();
-  const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/chat/completions`, {
+  const { baseUrl, apiKey } = await requireApiConfig();
+  const response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${getApiKey()}`,
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
       model,
