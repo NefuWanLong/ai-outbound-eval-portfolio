@@ -80,6 +80,16 @@
 - test 连接接口统一走 lib/model-gateway.testModelConnection
 - URL 拼接 10 用例 + mock 网关端到端自测通过（scripts/test-url-normalize.ts、scripts/test-connection-probe.ts）
 
+### Phase 13: 生成模型可见字段开关（防泄漏）- complete
+- 背景：case 中「当前错的输出 original_text」「期望输出 expected_behavior」等标注字段不应被第一步生成模型看到，用户要求每个模块加开关（什么可见什么不可见）
+- 排查结论：buildGeneratorMessages 本来就只收 messages + user_prompt，敏感字段未泄漏；本阶段把隐式构造升级为显式可配置、可见可控
+- 设计：`GeneratorFieldVisibility` 8 模块开关——messages / userPrompt 默认开；originalText / expectedBehavior / problemTypes / severity / labelComment / note 默认关（敏感）；打开才以「case 参考信息」块附进生成输入末尾用户消息
+- 迁移 `20261116210000_generator_field_visibility.sql`：`evaluation_runs.generator_field_visibility jsonb`（记录每次 Run 的可见性配置）
+- run-utils：`buildGeneratorMessages(content, visibility)` 严格按开关构造；`validateGeneratorFieldVisibility`（messages / userPrompt 至少开一个）；`normalizeGeneratorFieldVisibility` 老 run null 按默认解释
+- API：runs POST / runs/matrix / single-case-eval 接受 `generatorFieldVisibility` 并落库；single-case-eval 补查 expected_behavior / problem_types / severity / label_comment / note
+- UI：workbench「生成模型配置（第一步）」内嵌「生成可见的 Case 内容」面板（8 个 switch + 敏感徽章 + 仅核心字段重置）；run 详情展示可见/隐藏清单徽章；RetestPanel 重测沿用本次 Run 的可见性配置
+- 验证：`scripts/test-generator-visibility.ts` 23/23；db:init / tsc / build 通过；页面全 200、dev-server.log 0 报错
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转

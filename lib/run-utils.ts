@@ -1,7 +1,15 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
 import { runEvaluation, type ChatMessage, type ReasoningEffort } from './model-gateway';
-import type { EvaluationRunRecord, EvaluationRunItemRecord, RunScope, DialogueMessage, TargetTurn } from './prompt-eval-types';
+import {
+  normalizeGeneratorFieldVisibility,
+  type EvaluationRunRecord,
+  type EvaluationRunItemRecord,
+  type GeneratorFieldVisibility,
+  type RunScope,
+  type DialogueMessage,
+  type TargetTurn,
+} from './prompt-eval-types';
 
 export function hashPrompt(systemPrompt: string) {
   return crypto.createHash('sha256').update(systemPrompt).digest('hex');
@@ -92,6 +100,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     model: String(row.model),
     generatorModel: row.generator_model ? String(row.generator_model) : null,
     generatorPromptId: row.generator_prompt_id ? String(row.generator_prompt_id) : null,
+    generatorFieldVisibility: normalizeGeneratorFieldVisibility(row.generator_field_visibility),
     runScope: row.run_scope as RunScope,
     concurrency: Number(row.concurrency),
     retryCount: Number(row.retry_count),
@@ -125,6 +134,8 @@ type RunInput = {
   generatorPromptId?: string | null;
   /** 第一步生成模型 system prompt（与 generatorPromptId 对应；空 = zero-shot） */
   generatorSystemPrompt?: string | null;
+  /** 生成模型可见字段开关（不传按默认：只给 messages + user_prompt） */
+  generatorFieldVisibility?: GeneratorFieldVisibility | null;
   /** 第二步评测模型的 system prompt */
   systemPrompt: string;
   runScope: RunScope;
@@ -143,11 +154,61 @@ function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemProm
   return String(input.generatorSystemPrompt || '').trim();
 }
 
-/** 第一步输入：messages + user_prompt（作为最新一轮用户输入） */
-function buildGeneratorMessages(messages: DialogueMessage[], userPrompt: string): ChatMessage[] {
-  const chat: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
-  const prompt = String(userPrompt || '').trim();
-  if (prompt) chat.push({ role: 'user', content: prompt });
+/** 生成模型可见性过滤前的 case 全量内容 */
+export interface GeneratorCaseContent {
+  messages: DialogueMessage[];
+  userPrompt: string;
+  /** 当前错的输出 target_turn.original_text（敏感，默认隐藏） */
+  originalText?: string;
+  /** 期望输出 expected_behavior（敏感，默认隐藏） */
+  expectedBehavior?: string;
+  /** 问题类型 label.problem_types（敏感，默认隐藏） */
+  problemTypes?: string[];
+  /** 严重程度 label.severity（敏感，默认隐藏） */
+  severity?: string | null;
+  /** 标注备注 label.comment（敏感，默认隐藏） */
+  labelComment?: string | null;
+  /** 目标轮备注 target_turn.note（敏感，默认隐藏） */
+  note?: string | null;
+}
+
+/** 校验可见性开关：messages / userPrompt 至少开一个，否则生成模型没有可回答的输入 */
+export function validateGeneratorFieldVisibility(visibility: GeneratorFieldVisibility): string | null {
+  if (!visibility.messages && !visibility.userPrompt) {
+    return '生成模型可见内容配置无效：「历史对话」「用户输入」至少开启一个';
+  }
+  return null;
+}
+
+/**
+ * 第一步输入：严格按可见性开关从 case 各模块构造生成模型输入。
+ * - messages / userPrompt：可见时作为对话历史与本轮用户输入（核心生成输入）
+ * - originalText / expectedBehavior / problemTypes / severity / labelComment / note：
+ *   默认隐藏（防泄漏）；打开开关才以「case 参考信息」块附在末尾用户消息里
+ */
+export function buildGeneratorMessages(content: GeneratorCaseContent, visibility: GeneratorFieldVisibility): ChatMessage[] {
+  const chat: ChatMessage[] = [];
+  if (visibility.messages) {
+    for (const m of content.messages) chat.push({ role: m.role, content: m.content });
+  }
+
+  const userParts: string[] = [];
+  const prompt = String(content.userPrompt || '').trim();
+  if (visibility.userPrompt && prompt) userParts.push(prompt);
+
+  const refs: string[] = [];
+  const text = (value: string | null | undefined) => String(value || '').trim();
+  if (visibility.originalText && text(content.originalText)) refs.push(`【当前错的输出】\n${text(content.originalText)}`);
+  if (visibility.expectedBehavior && text(content.expectedBehavior)) refs.push(`【期望输出】\n${text(content.expectedBehavior)}`);
+  if (visibility.problemTypes && content.problemTypes && content.problemTypes.length > 0) refs.push(`【问题类型】\n${content.problemTypes.join('、')}`);
+  if (visibility.severity && text(content.severity)) refs.push(`【严重程度】\n${text(content.severity)}`);
+  if (visibility.labelComment && text(content.labelComment)) refs.push(`【标注备注】\n${text(content.labelComment)}`);
+  if (visibility.note && text(content.note)) refs.push(`【轮次备注】\n${text(content.note)}`);
+  if (refs.length > 0) {
+    userParts.push(`（以下 case 参考信息，仅按可见性开关提供）\n${refs.join('\n')}`);
+  }
+
+  if (userParts.length > 0) chat.push({ role: 'user', content: userParts.join('\n\n') });
   return chat;
 }
 
@@ -290,14 +351,15 @@ async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'fail
 
 export async function createEvaluationRun(input: RunInput) {
   const promptVersionId = input.promptVersionId || null;
+  const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
   const { allCases, runnable } = await getRunnableCases(input);
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'running',$12,$13,$14,$15,$16::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_field_visibility, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,'running',$13,$14,$15,$16,$17::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, JSON.stringify(fieldVisibility), input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 
@@ -318,12 +380,26 @@ export async function createEvaluationRun(input: RunInput) {
 }
 
 export async function processEvaluationRun(runId: string, input: RunInput, runnable: Record<string, unknown>[]) {
+  const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
   try {
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
       const targetTurn = (item.target_turn || {}) as TargetTurn;
       const originalText = targetTurn.original_text || '';
-      const userPrompt = targetTurn.user_prompt || '';
       const messages = (item.messages || []) as DialogueMessage[];
+      // 生成模型输入严格按可见性开关构造（默认不含 original_text / expected_behavior 等敏感字段）
+      const generatorMessages = buildGeneratorMessages(
+        {
+          messages,
+          userPrompt: targetTurn.user_prompt || '',
+          originalText,
+          expectedBehavior: item.expected_behavior ? String(item.expected_behavior) : '',
+          problemTypes: Array.isArray(item.problem_types) ? (item.problem_types as unknown[]).map(String) : [],
+          severity: item.severity ? String(item.severity) : null,
+          labelComment: item.label_comment ? String(item.label_comment) : null,
+          note: targetTurn.note || '',
+        },
+        fieldVisibility
+      );
       await query(
         `update jotl97ayswo1_evaluation_run_items
          set status = 'running'
@@ -345,7 +421,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         () => runEvaluation({
           model: input.generatorModel,
           systemPrompt: resolveGeneratorSystemPrompt(input),
-          messages: buildGeneratorMessages(messages, userPrompt),
+          messages: generatorMessages,
           reasoningEffort: input.reasoningEffort || undefined,
         }),
         input.retryCount,
@@ -373,7 +449,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         () => runEvaluation({
           model: input.model,
           systemPrompt: input.systemPrompt,
-          messages: [{ role: 'user', content: buildJudgeInput({ messages, userPrompt, generatorOutput }) }],
+          messages: [{ role: 'user', content: buildJudgeInput({ messages, userPrompt: targetTurn.user_prompt || '', generatorOutput }) }],
           reasoningEffort: input.reasoningEffort || undefined,
         }),
         input.retryCount,
@@ -460,11 +536,23 @@ export interface SingleCaseEvaluationInput {
   generatorModel: string;
   /** 第一步生成模型 system prompt（空 = zero-shot 不带 system prompt） */
   generatorSystemPrompt?: string | null;
+  /** 生成模型可见字段开关（不传按默认：只给 messages + user_prompt） */
+  generatorFieldVisibility?: GeneratorFieldVisibility | null;
   /** 第二步评测模型 system prompt */
   systemPrompt: string;
   messages: ChatMessage[];
   userPrompt?: string;
   originalText: string;
+  /** 期望输出（仅在可见性开关打开时提供给生成模型） */
+  expectedBehavior?: string;
+  /** 问题类型（仅在可见性开关打开时提供给生成模型） */
+  problemTypes?: string[];
+  /** 严重程度（仅在可见性开关打开时提供给生成模型） */
+  severity?: string | null;
+  /** 标注备注（仅在可见性开关打开时提供给生成模型） */
+  labelComment?: string | null;
+  /** 目标轮备注（仅在可见性开关打开时提供给生成模型） */
+  note?: string | null;
   reasoningEffort?: ReasoningEffort | null;
   retryCount?: number;
 }
@@ -490,13 +578,26 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   const retryCount = Math.max(0, Math.min(2, input.retryCount ?? 1));
   const dialogueMessages: DialogueMessage[] = input.messages.map((m) => ({ role: m.role as DialogueMessage['role'], content: m.content }));
   const userPrompt = String(input.userPrompt || '');
+  const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
 
-  // ── 第一步：生成（未选生成 Prompt = zero-shot）──
+  // ── 第一步：生成（未选生成 Prompt = zero-shot；输入严格按可见性开关构造）──
   const genRetry = await runWithRetry(
     () => runEvaluation({
       model: input.generatorModel,
       systemPrompt: resolveGeneratorSystemPrompt(input),
-      messages: buildGeneratorMessages(dialogueMessages, userPrompt),
+      messages: buildGeneratorMessages(
+        {
+          messages: dialogueMessages,
+          userPrompt,
+          originalText: input.originalText,
+          expectedBehavior: input.expectedBehavior,
+          problemTypes: input.problemTypes,
+          severity: input.severity,
+          labelComment: input.labelComment,
+          note: input.note,
+        },
+        fieldVisibility
+      ),
       reasoningEffort: input.reasoningEffort || undefined,
     }),
     retryCount

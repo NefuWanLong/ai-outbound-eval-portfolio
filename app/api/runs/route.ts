@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { executeEvaluationRun, toRunRecord } from '@/lib/run-utils';
+import { executeEvaluationRun, toRunRecord, validateGeneratorFieldVisibility } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 import { isReasoningEffort } from '@/lib/model-gateway';
+import { normalizeGeneratorFieldVisibility } from '@/lib/prompt-eval-types';
 
 export async function GET(request: Request) {
   const denied = await guardMember(request);
@@ -66,6 +67,11 @@ export async function POST(request: Request) {
     generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
   }
 
+  // 生成模型可见字段开关（不传按默认：只给 messages + user_prompt）
+  const generatorFieldVisibility = normalizeGeneratorFieldVisibility(body.generatorFieldVisibility);
+  const visibilityError = validateGeneratorFieldVisibility(generatorFieldVisibility);
+  if (visibilityError) return NextResponse.json({ error: visibilityError }, { status: 400 });
+
   const run = await executeEvaluationRun({
     promptId: String(body.promptId),
     datasetId: String(body.datasetId),
@@ -73,6 +79,7 @@ export async function POST(request: Request) {
     generatorModel: String(body.generatorModel || ''),
     generatorPromptId,
     generatorSystemPrompt,
+    generatorFieldVisibility,
     systemPrompt: String(body.systemPrompt),
     runScope: body.runScope || 'single',
     caseIds: Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined,

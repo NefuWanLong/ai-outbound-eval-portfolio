@@ -5,6 +5,12 @@ import Link from 'next/link';
 import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet } from '@/lib/client-cache';
+import {
+  DEFAULT_GENERATOR_FIELD_VISIBILITY,
+  GENERATOR_FIELD_VISIBILITY_META,
+  normalizeGeneratorFieldVisibility,
+  type GeneratorFieldVisibility,
+} from '@/lib/prompt-eval-types';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
@@ -59,6 +65,8 @@ type WorkbenchPrefs = {
   generatorModel?: string;
   /** 第一步生成模型 Prompt（可选，空 = zero-shot） */
   generatorPromptId?: string;
+  /** 生成模型可见字段开关（case 各模块对生成模型可见/隐藏） */
+  generatorFieldVisibility?: Partial<GeneratorFieldVisibility>;
   search?: string;
   statusFilter?: string;
   severityFilter?: string;
@@ -163,6 +171,22 @@ function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?:
   return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${cls}`}>{children}</span>;
 }
 
+/** 生成可见性开关（对生成模型可见 / 隐藏） */
+function VisibilitySwitch({ checked, onChange, label }: { checked: boolean; onChange: (next: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${checked ? 'bg-blue-600' : 'bg-slate-300'}`}
+    >
+      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${checked ? 'left-4' : 'left-0.5'}`} />
+    </button>
+  );
+}
+
 function getCaseStatusMeta(status: string) {
   const map: Record<string, { label: string; tone: 'slate' | 'green' | 'red' | 'amber' | 'blue' }> = {
     ready: { label: '可测试', tone: 'green' },
@@ -189,6 +213,8 @@ export default function WorkbenchPage() {
   const [generatorModel, setGeneratorModel] = useState('');
   /** 第一步生成模型 Prompt（空 = zero-shot 不带 system prompt） */
   const [generatorPromptId, setGeneratorPromptId] = useState('');
+  /** 生成模型可见字段开关（默认：只给历史对话 + 用户输入，敏感字段全隐藏） */
+  const [generatorFieldVisibility, setGeneratorFieldVisibility] = useState<GeneratorFieldVisibility>(DEFAULT_GENERATOR_FIELD_VISIBILITY);
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
@@ -307,6 +333,7 @@ export default function WorkbenchPage() {
     }
     if (prefs.generatorModel) setGeneratorModel(prefs.generatorModel);
     if (prefs.generatorPromptId) setGeneratorPromptId(prefs.generatorPromptId);
+    if (prefs.generatorFieldVisibility) setGeneratorFieldVisibility(normalizeGeneratorFieldVisibility(prefs.generatorFieldVisibility));
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.statusFilter !== undefined) setStatusFilter(prefs.statusFilter);
@@ -376,6 +403,7 @@ export default function WorkbenchPage() {
       selectedModels,
       generatorModel,
       generatorPromptId,
+      generatorFieldVisibility,
       search,
       statusFilter,
       severityFilter,
@@ -383,7 +411,7 @@ export default function WorkbenchPage() {
       retryCount,
       reasoningEffort,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, search, statusFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, search, statusFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -700,6 +728,8 @@ export default function WorkbenchPage() {
           generatorModel,
           // 第一步生成 Prompt 可选：不选 = zero-shot（不带 system prompt）
           generatorPromptId: generatorPromptId || null,
+          // 生成模型可见字段开关（默认只给 messages + user_prompt，防泄漏）
+          generatorFieldVisibility,
           runScope: scope,
           caseIds: ids,
           filters: { status: statusFilter, severity: severityFilter, search },
@@ -1138,6 +1168,40 @@ export default function WorkbenchPage() {
                       </label>
                       <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
                         Prompt：{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot（不带 system prompt）'}
+                      </div>
+
+                      <div className="mt-2.5 border-t border-slate-200 pt-2.5">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">生成可见的 Case 内容</div>
+                          <button
+                            type="button"
+                            onClick={() => setGeneratorFieldVisibility(DEFAULT_GENERATOR_FIELD_VISIBILITY)}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-500 hover:bg-slate-50"
+                          >
+                            仅核心字段
+                          </button>
+                        </div>
+                        <div className="space-y-1">
+                          {GENERATOR_FIELD_VISIBILITY_META.map((meta) => (
+                            <div key={meta.key} className="flex items-center gap-2 rounded-md bg-white px-2 py-1">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
+                                  {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
+                                </div>
+                                <div className="truncate text-[10px] leading-3.5 text-slate-400" title={meta.hint}>{meta.hint}</div>
+                              </div>
+                              <VisibilitySwitch
+                                checked={generatorFieldVisibility[meta.key]}
+                                onChange={(next) => setGeneratorFieldVisibility((current) => ({ ...current, [meta.key]: next }))}
+                                label={`${meta.label}对生成模型${generatorFieldVisibility[meta.key] ? '可见' : '隐藏'}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <div className="mt-1.5 text-[10px] leading-4 text-slate-400">
+                          开启 = 该模块作为「case 参考信息」放进生成输入；关闭 = 完全不发给生成模型。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>，当前错的输出 / 期望输出等敏感内容默认隐藏，防止泄漏答案。
+                        </div>
                       </div>
                     </div>
 

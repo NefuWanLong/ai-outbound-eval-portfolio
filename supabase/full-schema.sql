@@ -152,6 +152,8 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   generator_model text,
   -- 第一步生成模型 Prompt（可空：空 = zero-shot 不带 system prompt）
   generator_prompt_id uuid references jotl97ayswo1_prompts(id) on delete set null,
+  -- 生成模型可见字段开关（case 各模块对第一步生成模型可见/隐藏；默认只给 messages + user_prompt）
+  generator_field_visibility jsonb,
   run_scope text not null default 'single' check (run_scope in ('single', 'all', 'filtered', 'selected')),
   concurrency integer not null default 3,
   retry_count integer not null default 1,
@@ -201,6 +203,8 @@ alter table jotl97ayswo1_evaluation_run_items add column if not exists generator
 alter table jotl97ayswo1_evaluation_run_items add column if not exists generator_matched boolean;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_output text;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_score numeric;
+-- 幂等升级：生成模型可见字段开关（与 supabase/migrations/20261116210000_generator_field_visibility.sql 一致）
+alter table jotl97ayswo1_evaluation_runs add column if not exists generator_field_visibility jsonb;
 
 create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
 create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);

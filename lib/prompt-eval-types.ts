@@ -49,6 +49,73 @@ export interface CaseMeta {
   [key: string]: unknown;
 }
 
+// ── 生成模型可见字段开关 ──
+// case 各模块对第一步生成模型可见（true）或隐藏（false）。
+// 敏感模块（当前错的输出、期望输出、标注等）默认隐藏，避免泄漏答案。
+
+export interface GeneratorFieldVisibility {
+  /** 历史对话 messages */
+  messages: boolean;
+  /** 用户输入 target_turn.user_prompt */
+  userPrompt: boolean;
+  /** 当前错的输出 target_turn.original_text（默认隐藏） */
+  originalText: boolean;
+  /** 期望输出 expected_behavior（默认隐藏） */
+  expectedBehavior: boolean;
+  /** 问题类型 problem_types（默认隐藏） */
+  problemTypes: boolean;
+  /** 严重程度 severity（默认隐藏） */
+  severity: boolean;
+  /** 标注备注 label_comment（默认隐藏） */
+  labelComment: boolean;
+  /** 目标轮备注 target_turn.note（默认隐藏） */
+  note: boolean;
+}
+
+/** 默认可见性：只给生成模型「历史对话 + 用户输入」，敏感字段一律隐藏 */
+export const DEFAULT_GENERATOR_FIELD_VISIBILITY: GeneratorFieldVisibility = {
+  messages: true,
+  userPrompt: true,
+  originalText: false,
+  expectedBehavior: false,
+  problemTypes: false,
+  severity: false,
+  labelComment: false,
+  note: false,
+};
+
+/** 各模块展示名与说明（UI 开关 / Run 详情共用） */
+export const GENERATOR_FIELD_VISIBILITY_META: Array<{ key: keyof GeneratorFieldVisibility; label: string; hint: string; sensitive: boolean }> = [
+  { key: 'messages', label: '历史对话', hint: 'messages 多轮上下文', sensitive: false },
+  { key: 'userPrompt', label: '用户输入', hint: 'target_turn.user_prompt 本轮用户话术', sensitive: false },
+  { key: 'originalText', label: '当前错的输出', hint: 'target_turn.original_text 参考答案，隐藏可防泄漏', sensitive: true },
+  { key: 'expectedBehavior', label: '期望输出', hint: 'expected_behavior 期望行为描述', sensitive: true },
+  { key: 'problemTypes', label: '问题类型', hint: 'label.problem_types 标注的问题类型', sensitive: true },
+  { key: 'severity', label: '严重程度', hint: 'label.severity 高/中/低', sensitive: true },
+  { key: 'labelComment', label: '标注备注', hint: 'label.comment 标注说明', sensitive: true },
+  { key: 'note', label: '轮次备注', hint: 'target_turn.note 目标轮备注', sensitive: true },
+];
+
+/** 归一化可见性配置：缺失/非法字段回退默认值（老 run 的 null 也按默认解释） */
+export function normalizeGeneratorFieldVisibility(input: unknown): GeneratorFieldVisibility {
+  const source = (input && typeof input === 'object' ? (input as Record<string, unknown>) : {});
+  const result: GeneratorFieldVisibility = { ...DEFAULT_GENERATOR_FIELD_VISIBILITY };
+  for (const key of Object.keys(DEFAULT_GENERATOR_FIELD_VISIBILITY) as Array<keyof GeneratorFieldVisibility>) {
+    if (typeof source[key] === 'boolean') result[key] = source[key] as boolean;
+  }
+  return result;
+}
+
+/** 汇总可见/隐藏模块名，用于展示 */
+export function describeGeneratorFieldVisibility(visibility: GeneratorFieldVisibility): { visible: string[]; hidden: string[] } {
+  const visible: string[] = [];
+  const hidden: string[] = [];
+  for (const meta of GENERATOR_FIELD_VISIBILITY_META) {
+    (visibility[meta.key] ? visible : hidden).push(meta.label);
+  }
+  return { visible, hidden };
+}
+
 export interface PromptRecord {
   id: string;
   name: string;
@@ -130,6 +197,8 @@ export interface EvaluationRunRecord {
   generatorModel: string | null;
   /** 第一步生成模型 Prompt（空 = zero-shot 不带 system prompt） */
   generatorPromptId: string | null;
+  /** 本次 Run 生成模型可见的 case 字段（老 run 未记录时按默认解释） */
+  generatorFieldVisibility: GeneratorFieldVisibility;
   runScope: RunScope;
   concurrency: number;
   retryCount: number;

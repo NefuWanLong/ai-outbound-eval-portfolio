@@ -30,3 +30,9 @@
 
 - `run_scope` 语义陷阱：schema 默认 `'single'`、工作台逐 case「运行」按钮也发 `runScope:'single'`（走 /api/runs/matrix 落库），而 /api/analytics 曾按注释「排除即时重测」过滤 `run_scope <> 'single'`——实际「即时重测」走 single-case-eval 不落库，过滤恰好排除了所有正常单 case 运行，导致结果汇总恒为空。
 - 经验：排除类过滤要对准「不落库/临时」数据的来源，而不是按 run_scope 字面值拦截；新两步流水线下 goodcase/badcase 混淆矩阵查询恒为空（expected_label 已改为 original_text 参考文本），遗留视图应随流水线语义同步清理。
+
+## 2026-11-16 生成模型可见性设计
+
+- 防泄漏设计原则：生成模型输入白名单构造（只收明确可见的模块），敏感字段（original_text 参考答案 / expected_behavior / 标注）默认不进输入；「开关打开」表示用户显式同意以「case 参考信息」块注入，且块前标注来源，避免与用户话术混淆。
+- 配置随 Run 落库（generator_field_visibility jsonb）保证可追溯：事后能回答「这次 run 生成模型到底看到了什么」；老 run 的 null 按默认（=历史行为 messages+user_prompt）解释，兼容无缝。
+- 开关语义：messages/userPrompt 是核心生成输入（至少开一个，API 校验拒绝全关）；其余 6 个模块是可选参考信息。文本比对（original_text）和评审（judge）不受此开关影响——开关只管第一步生成模型的输入面。

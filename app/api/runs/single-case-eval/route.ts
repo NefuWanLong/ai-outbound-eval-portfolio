@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
-import { runSingleCaseEvaluation } from '@/lib/run-utils';
+import { runSingleCaseEvaluation, validateGeneratorFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort, type ChatMessage } from '@/lib/model-gateway';
-import type { DialogueMessage, TargetTurn } from '@/lib/prompt-eval-types';
+import { normalizeGeneratorFieldVisibility, type DialogueMessage, type TargetTurn } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
 
 // 单 case 临时重测：只跑模型返回结果，不落库（不产生 evaluation_runs / run_items 记录）。
@@ -43,8 +43,16 @@ export async function POST(request: Request) {
     generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
   }
 
-  const caseRow = await queryOne<{ messages: unknown; target_turn: unknown; testable: boolean }>(
-    `select messages, target_turn, testable
+  const caseRow = await queryOne<{
+    messages: unknown;
+    target_turn: unknown;
+    problem_types: unknown;
+    severity: unknown;
+    label_comment: unknown;
+    expected_behavior: unknown;
+    testable: boolean;
+  }>(
+    `select messages, target_turn, problem_types, severity, label_comment, expected_behavior, testable
      from jotl97ayswo1_cases
      where dataset_id = $1 and sample_id = $2
      order by version_no desc
@@ -54,6 +62,11 @@ export async function POST(request: Request) {
   if (!caseRow) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
   if (caseRow.testable !== true) return NextResponse.json({ error: '该 case 数据不完整，无法测试' }, { status: 400 });
 
+  // 生成模型可见字段开关（不传按默认：只给 messages + user_prompt）
+  const generatorFieldVisibility = normalizeGeneratorFieldVisibility(body.generatorFieldVisibility);
+  const visibilityError = validateGeneratorFieldVisibility(generatorFieldVisibility);
+  if (visibilityError) return NextResponse.json({ error: visibilityError }, { status: 400 });
+
   const messages = (caseRow.messages || []) as DialogueMessage[];
   const targetTurn = (caseRow.target_turn || {}) as TargetTurn;
   const chatMessages: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
@@ -62,10 +75,16 @@ export async function POST(request: Request) {
     model,
     generatorModel,
     generatorSystemPrompt,
+    generatorFieldVisibility,
     systemPrompt: String(prompt.draft_system_prompt || ''),
     messages: chatMessages,
     userPrompt: targetTurn.user_prompt || '',
     originalText: targetTurn.original_text || '',
+    expectedBehavior: caseRow.expected_behavior ? String(caseRow.expected_behavior) : '',
+    problemTypes: Array.isArray(caseRow.problem_types) ? (caseRow.problem_types as unknown[]).map(String) : [],
+    severity: caseRow.severity ? String(caseRow.severity) : null,
+    labelComment: caseRow.label_comment ? String(caseRow.label_comment) : null,
+    note: targetTurn.note || '',
     reasoningEffort,
     retryCount,
   });

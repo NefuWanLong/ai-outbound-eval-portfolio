@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
-import { startEvaluationRun, toRunRecord } from '@/lib/run-utils';
+import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort } from '@/lib/model-gateway';
+import { normalizeGeneratorFieldVisibility } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
 
 type MatrixModelInput = {
@@ -51,6 +52,11 @@ export async function POST(request: Request) {
   const generatorModel = String(body.generatorModel || '').trim();
   if (!generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
+  // 生成模型可见字段开关（不传按默认：只给 messages + user_prompt）
+  const generatorFieldVisibility = normalizeGeneratorFieldVisibility(body.generatorFieldVisibility);
+  const visibilityError = validateGeneratorFieldVisibility(generatorFieldVisibility);
+  if (visibilityError) return NextResponse.json({ error: visibilityError }, { status: 400 });
+
   // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）
   const generatorPromptId = body.generatorPromptId ? String(body.generatorPromptId) : null;
   let generatorSystemPrompt = body.generatorSystemPrompt != null ? String(body.generatorSystemPrompt) : '';
@@ -86,6 +92,7 @@ export async function POST(request: Request) {
         generatorModel,
         generatorPromptId,
         generatorSystemPrompt,
+        generatorFieldVisibility,
         systemPrompt: String(prompt.draft_system_prompt || ''),
         runScope,
         caseIds,
