@@ -11,7 +11,7 @@ function accuracy(matched: number, mismatched: number): number | null {
 // 结果汇总（按批次组织）：
 // 先按「运行批次」分组（batch = coalesce(matrix_batch_id, run id)），
 // 再在批次内按 Prompt / 模型逐条列出每个 run 的表现。
-// 不做跨批次的总数聚合（概览卡片、全局混淆矩阵等）。
+// 不做跨批次的总数聚合（概览卡片、全局指标等）。
 export async function GET(request: Request) {
   const denied = await guardMember(request);
   if (denied) return denied;
@@ -22,11 +22,12 @@ export async function GET(request: Request) {
   const model = searchParams.get('model'); // 模型 ID
   const batchKey = searchParams.get('batchKey'); // 某一次运行/批次：matrix_batch_id 或单次 run id
 
-  // 统一构建过滤条件
-  // 注意：run_scope = 'single' 是「case 结果列表」里针对单个 case 的即时重测，
-  // 结果只在 case 详情内联展示，不计入结果汇总。这里显式排除。
+  // 统一构建过滤条件。
+  // 注：运行详情页的「单 case 临时重测」走 /api/runs/single-case-eval，不落库、
+  // 不产生 evaluation_runs 记录，因此这里无需按 run_scope 过滤——
+  // 所有已落库的 completed run（含工作台的单 case 运行）都应计入结果汇总。
   const params: string[] = [];
-  const conditions: string[] = ["r.status = 'completed'", "r.run_scope <> 'single'"];
+  const conditions: string[] = ["r.status = 'completed'"];
   const add = (build: (i: number) => string, value: string) => {
     params.push(value);
     conditions.push(build(params.length));
@@ -63,43 +64,6 @@ export async function GET(request: Request) {
       params
     );
 
-    // 逐 run 统计混淆矩阵单元格（仅统计已完成、且期望/预测都是 good/bad 的明细）
-    const matrixRows = await queryRows<Record<string, unknown>>(
-      `select i.run_id,
-              i.expected_label,
-              i.predicted_label,
-              count(*)::int as cnt
-       from jotl97ayswo1_evaluation_run_items i
-       join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
-       where ${conditions.join(' and ')}
-         and i.status = 'completed'
-         and i.expected_label in ('goodcase', 'badcase')
-         and i.predicted_label in ('goodcase', 'badcase')
-       group by i.run_id, i.expected_label, i.predicted_label`,
-      params
-    );
-
-    const confusionByRun = new Map<string, { tp: number; fn: number; fp: number; tn: number }>();
-    for (const m of matrixRows) {
-      const runId = String(m.run_id);
-      let cell = confusionByRun.get(runId);
-      if (!cell) {
-        cell = { tp: 0, fn: 0, fp: 0, tn: 0 };
-        confusionByRun.set(runId, cell);
-      }
-      const expected = m.expected_label as string;
-      const predicted = m.predicted_label as string;
-      const cnt = Number(m.cnt);
-      if (expected === 'goodcase' && predicted === 'goodcase') cell.tp += cnt;
-      else if (expected === 'goodcase' && predicted === 'badcase') cell.fn += cnt;
-      else if (expected === 'badcase' && predicted === 'goodcase') cell.fp += cnt;
-      else if (expected === 'badcase' && predicted === 'badcase') cell.tn += cnt;
-    }
-
-    // 二分类混淆矩阵：以 goodcase 为正类。
-    // tp=期望 good 且预测 good；fn=期望 good 预测 bad；fp=期望 bad 预测 good；tn=期望 bad 且预测 bad。
-    type ConfusionMatrix = { tp: number; fn: number; fp: number; tn: number };
-
     type RunRow = {
       runId: string;
       promptId: string;
@@ -112,7 +76,6 @@ export async function GET(request: Request) {
       apiFailed: number;
       actualCases: number;
       accuracy: number | null;
-      confusion: ConfusionMatrix;
       startedAt: string | null;
       finishedAt: string | null;
     };
@@ -165,7 +128,6 @@ export async function GET(request: Request) {
         apiFailed: Number(row.api_failed_cases),
         actualCases: Number(row.actual_run_cases),
         accuracy: accuracy(Number(row.matched_cases), Number(row.mismatched_cases)),
-        confusion: confusionByRun.get(String(row.id)) || { tp: 0, fn: 0, fp: 0, tn: 0 },
         startedAt: row.started_at ? String(row.started_at) : null,
         finishedAt: row.finished_at ? String(row.finished_at) : null,
       });

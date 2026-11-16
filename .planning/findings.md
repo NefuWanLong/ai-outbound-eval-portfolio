@@ -25,3 +25,8 @@
 - 404 根因：Base URL 填了完整端点 `…/v1/chat/completions`，旧 normalizeBaseUrl 又拼 `/v1` + `/models` → 坏 URL `…/v1/chat/completions/v1/models`。
 - 归一化策略：识别端点后缀（/chat/completions、/messages、/completions、/responses、/embeddings）→ 剥后缀得 API 根并原样使用；`/vN` 版本段不追加 /v1；其余按 OpenAI 惯例补 `/v1`。
 - 降级策略：/models 404/405/501 时测试连接改探测 /chat/completions（200/400/422 视为端点可达），提示用户用「自定义模型」手动填模型 ID；模型列表在有自定义模型时直接用自定义列表，不因 /models 失败而整体不可用。
+
+## 2026-11-16 结果汇总取数
+
+- `run_scope` 语义陷阱：schema 默认 `'single'`、工作台逐 case「运行」按钮也发 `runScope:'single'`（走 /api/runs/matrix 落库），而 /api/analytics 曾按注释「排除即时重测」过滤 `run_scope <> 'single'`——实际「即时重测」走 single-case-eval 不落库，过滤恰好排除了所有正常单 case 运行，导致结果汇总恒为空。
+- 经验：排除类过滤要对准「不落库/临时」数据的来源，而不是按 run_scope 字面值拦截；新两步流水线下 goodcase/badcase 混淆矩阵查询恒为空（expected_label 已改为 original_text 参考文本），遗留视图应随流水线语义同步清理。

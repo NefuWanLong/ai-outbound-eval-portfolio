@@ -22,12 +22,9 @@ type RunRow = {
   apiFailed: number;
   actualCases: number;
   accuracy: number | null;
-  confusion: ConfusionMatrix;
   startedAt: string | null;
   finishedAt: string | null;
 };
-
-type ConfusionMatrix = { tp: number; fn: number; fp: number; tn: number };
 
 type Batch = {
   batchKey: string;
@@ -351,54 +348,35 @@ export default function AnalyticsPage() {
   );
 }
 
-// 混淆矩阵：以 goodcase 为正类，展示 2×2（期望 × 预测）
-function ConfusionMatrixView({ cm }: { cm: ConfusionMatrix }) {
-  const total = cm.tp + cm.fn + cm.fp + cm.tn;
+// 结果构成：两步评测（生成 → 评审）下按 命中 / 未命中 / 异常 展示明细构成
+function ResultBreakdown({ run }: { run: RunRow }) {
+  const total = run.matched + run.mismatched + run.parseFailed + run.apiFailed;
   if (total === 0) {
-    return <div className="text-xs text-slate-400">该次运行没有可用于混淆矩阵的有效判定（需期望和预测均为 goodcase / badcase）。</div>;
+    return <div className="text-xs text-slate-400">该次运行没有可统计的评测明细。</div>;
   }
-  const precision = cm.tp + cm.fp > 0 ? cm.tp / (cm.tp + cm.fp) : null;
-  const recall = cm.tp + cm.fn > 0 ? cm.tp / (cm.tp + cm.fn) : null;
-  const cell = (v: number, tone: 'good' | 'bad') => (
-    <td className={`px-3 py-2.5 text-center font-bold tabular-nums ${tone === 'good' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{v}</td>
-  );
+  const segs = [
+    { label: '命中', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
+    { label: '未命中', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
+    { label: '解析异常', value: run.parseFailed, cls: 'bg-amber-400', text: 'text-amber-600' },
+    { label: 'API 异常', value: run.apiFailed, cls: 'bg-slate-400', text: 'text-slate-500' },
+  ].filter((s) => s.value > 0);
   return (
     <div className="flex flex-wrap items-start gap-5">
-      <table className="text-xs">
-        <thead>
-          <tr className="text-slate-400">
-            <th className="px-3 py-1.5" />
-            <th className="px-3 py-1.5" />
-            <th colSpan={2} className="px-3 py-1.5 text-center font-semibold">预测</th>
-          </tr>
-          <tr className="text-slate-500">
-            <th className="px-3 py-1.5" />
-            <th className="px-3 py-1.5" />
-            <th className="px-3 py-1.5 text-center font-semibold">goodcase</th>
-            <th className="px-3 py-1.5 text-center font-semibold">badcase</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <th rowSpan={2} className="px-2 py-1.5 text-center align-middle font-semibold text-slate-500 [writing-mode:vertical-rl]">期望</th>
-            <th className="px-3 py-2.5 text-right font-semibold text-slate-500">goodcase</th>
-            {cell(cm.tp, 'good')}
-            {cell(cm.fn, 'bad')}
-          </tr>
-          <tr>
-            <th className="px-3 py-2.5 text-right font-semibold text-slate-500">badcase</th>
-            {cell(cm.fp, 'bad')}
-            {cell(cm.tn, 'good')}
-          </tr>
-        </tbody>
-      </table>
+      <div className="w-64">
+        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+          {segs.map((s) => (
+            <div key={s.label} className={s.cls} style={{ width: `${(s.value / total) * 100}%` }} title={`${s.label} ${s.value}`} />
+          ))}
+        </div>
+        <div className="mt-2 text-xs text-slate-400">共 {total} 条评测明细</div>
+      </div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs text-slate-500">
-        <div>真阳 TP <b className="text-slate-800">{cm.tp}</b></div>
-        <div>假阴 FN <b className="text-slate-800">{cm.fn}</b></div>
-        <div>假阳 FP <b className="text-slate-800">{cm.fp}</b></div>
-        <div>真阴 TN <b className="text-slate-800">{cm.tn}</b></div>
-        <div>精确率 <b className="text-slate-800">{precision === null ? '-' : formatAccuracy(precision)}</b></div>
-        <div>召回率 <b className="text-slate-800">{recall === null ? '-' : formatAccuracy(recall)}</b></div>
+        {segs.map((s) => (
+          <div key={s.label}>
+            {s.label} <b className={`tabular-nums ${s.text}`}>{s.value}</b>
+            <span className="ml-1 text-slate-400">({Math.round((s.value / total) * 100)}%)</span>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -415,7 +393,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
       return a.model.localeCompare(b.model);
     });
   }, [batch.runs]);
-  // 第一个批次默认展开首行的混淆矩阵
+  // 第一个批次默认展开首行的结果构成
   const [expanded, setExpanded] = useState<Set<string>>(() =>
     expandFirst && rows[0] ? new Set([rows[0].runId]) : new Set()
   );
@@ -470,7 +448,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
                       <button
                         onClick={() => toggle(r.runId)}
                         className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                        aria-label={isOpen ? '收起混淆矩阵' : '展开混淆矩阵'}
+                        aria-label={isOpen ? '收起结果构成' : '展开结果构成'}
                       >
                         {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                       </button>
@@ -501,8 +479,8 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
                       <td colSpan={8} className="px-5 py-4">
-                        <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">混淆矩阵（以 goodcase 为正类）</div>
-                        <ConfusionMatrixView cm={r.confusion} />
+                        <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（生成 → 评审两步评测的明细分布）</div>
+                        <ResultBreakdown run={r} />
                       </td>
                     </tr>
                   ) : null}
