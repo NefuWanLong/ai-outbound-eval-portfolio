@@ -934,6 +934,11 @@ export default function WorkbenchPage() {
                     <div className="mt-1 text-xs text-slate-500">
                       {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}命中 {finishedResult.matched} · 不命中 {finishedResult.mismatched}{anomalies > 0 ? ` · 异常 ${anomalies}（不计权重）` : ''}
                     </div>
+                    {overallAcc === 0 && judgedTotal > 0 && (
+                      <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
+                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有评审结论（JSON score/pass 或 通过/不通过），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字命中。请改用评审类 Prompt（如「通用｜评审模板」分组的「评审模板（输出结论）」），再到运行详情页确认判定来源。
+                      </div>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <Link href={resultHref} prefetch className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700">
@@ -1087,6 +1092,14 @@ export default function WorkbenchPage() {
                         )}
                       </div>
                     </div>
+                    <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
+                      评测 Prompt 必须让模型<b className="text-slate-500">输出评审结论</b>（JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"pass":true/false}'}</code>，或 通过/不通过、goodcase/badcase）；解析不到结论时会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字命中，准确率会长期为 0%。可在「通用｜评审模板」分组选用「评审模板（输出结论）」。
+                    </div>
+                    {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
+                      <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
+                        生成 Prompt 与评测 Prompt 选了同一个：第二步会按生成指令继续作答，评不出结论，最终只能回退文本比对。请把评测 Prompt 换成评审类指令。
+                      </div>
+                    )}
                   </div>
 
                   <label className="block text-xs font-bold text-slate-500">

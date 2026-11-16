@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AppSidebar } from '@/components/AppSidebar';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
+import { JUDGE_PROMPT_TEMPLATE } from '@/lib/prompt-templates';
 import { ChevronDown, ChevronRight, Pencil, Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
@@ -205,7 +206,7 @@ export default function PromptsPage() {
     const res = await fetch('/api/prompts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ groupId: selectedGroupId, name: '新 Prompt', description: '', tags: [], systemPrompt: '请只输出 goodcase 或 badcase。' }),
+      body: JSON.stringify({ groupId: selectedGroupId, name: '新 Prompt', description: '', tags: [], systemPrompt: JUDGE_PROMPT_TEMPLATE }),
     });
     const data = await res.json();
     if (!res.ok) {

@@ -100,6 +100,32 @@ select display, '问题类型「' || display || '」的 Prompt 分组'
 from jotl97ayswo1_problem_type_dict
 on conflict (name) do nothing;
 
+-- 评审 Prompt 模板（第二步评测模型用）：要求输出可解析结论，否则回退文本比对。
+-- 与 supabase/migrations/20261116190000_judge_prompt_template.sql 及 lib/prompt-templates.ts 的 JUDGE_PROMPT_TEMPLATE 保持一致。
+insert into jotl97ayswo1_prompt_groups (name, description)
+values ('通用｜评审模板', '第二步评测模型使用的评审 Prompt 模板分组')
+on conflict (name) do nothing;
+
+insert into jotl97ayswo1_prompts (group_id, name, description, tags, draft_system_prompt)
+select g.id,
+       '评审模板（输出结论）',
+       '通用评审 Prompt 模板：只输出 JSON {"score": 0-10, "pass": true/false} 结论，供系统解析判定命中。',
+       array['评审', '模板'],
+       '你是严格的评测评审员。请评判「模型输出」的质量，「输入」仅供参考，不作为评判对象。
+
+评判要点：
+1. 模型输出是否正确、合理，符合辅导对话场景的要求；
+2. 是否存在知识错误、幻觉、答非所问、重复啰嗦等问题；
+3. 只评判「模型输出」本身，不要评判输入内容。
+
+请只输出如下 JSON（不要输出其他任何内容）：
+{"score": 0到10的整数, "pass": true或false}
+
+说明：score 为 0-10 分；pass 为是否通过（score >= 6 时为 true，否则 false）。'
+from jotl97ayswo1_prompt_groups g
+where g.name = '通用｜评审模板'
+  and not exists (select 1 from jotl97ayswo1_prompts where name = '评审模板（输出结论）');
+
 create table if not exists jotl97ayswo1_import_batches (
   id uuid primary key default gen_random_uuid(),
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,

@@ -136,6 +136,7 @@ type RunInput = {
 };
 
 // ── 两步评测：第一步生成 + 第二步评审 ──
+// 评审 Prompt 模板见 lib/prompt-templates.ts（JUDGE_PROMPT_TEMPLATE，与迁移种子一致）。
 
 /** 第一步生成模型 system prompt 取值：选了 Prompt 用其内容，没选 = zero-shot（空，不带 system 消息） */
 function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemPrompt'>): string {
@@ -170,10 +171,16 @@ function buildJudgeInput(input: { messages: DialogueMessage[]; userPrompt: strin
   return lines.join('\n');
 }
 
-/** 从第二步评审输出里尽力解析结论：score / pass */
+/**
+ * 从第二步评审输出里尽力解析结论：score / pass。
+ * 支：JSON（{"score": N, "pass": true/false}）/ 关键词（通过·不通过、goodcase·badcase、命中·不命中 等）。
+ * 注意：否定词必须先于肯定词匹配（如「未通过」含「通过」、「不命中」含「命中」）。
+ */
 export function parseJudgeVerdict(output: string): { score: number | null; pass: boolean | null } {
   const text = String(output || '');
-  const jsonMatch = text.match(/\{[\s\S]*?\}/);
+  // 优先找包含判定字段的扁平 JSON；非贪婪 \{...\} 会截断嵌套对象，故先按字段定位
+  const verdictJson = text.match(/\{[^{}]*"?(?:score|pass|passed|verdict|result)"?[^{}]*\}/i);
+  const jsonMatch = verdictJson || text.match(/\{[\s\S]*?\}/);
   if (jsonMatch) {
     try {
       const obj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
@@ -181,10 +188,17 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
       if (typeof obj.score === 'number' && Number.isFinite(obj.score)) score = obj.score;
       else if (typeof obj.score === 'string' && obj.score.trim() && !Number.isNaN(Number(obj.score))) score = Number(obj.score);
       let pass: boolean | null = null;
-      if (typeof obj.pass === 'boolean') pass = obj.pass;
-      else if (typeof obj.passed === 'boolean') pass = obj.passed;
-      else if (typeof obj.result === 'boolean') pass = obj.result;
-      else if (typeof obj.verdict === 'string') {
+      const coerceBoolish = (v: unknown): boolean | null => {
+        if (typeof v === 'boolean') return v;
+        if (typeof v === 'string') {
+          const s = v.trim().toLowerCase();
+          if (['true', 'pass', 'passed', 'ok', 'good', 'goodcase', '通过', '合格', '命中', '正确'].includes(s)) return true;
+          if (['false', 'fail', 'failed', 'bad', 'badcase', '不通过', '不合格', '不命中', '不正确'].includes(s)) return false;
+        }
+        return null;
+      };
+      pass = coerceBoolish(obj.pass) ?? coerceBoolish(obj.passed) ?? coerceBoolish(obj.result);
+      if (pass === null && typeof obj.verdict === 'string') {
         const v = obj.verdict.trim().toLowerCase();
         if (['pass', 'passed', 'ok', 'good', '通过', '合格'].includes(v)) pass = true;
         else if (['fail', 'failed', 'bad', '不通过', '不合格'].includes(v)) pass = false;
@@ -195,14 +209,23 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
       // JSON 不完整则回退关键词
     }
   }
-  if (/不通过|不合格|fail(ed)?\b/i.test(text)) return { score: null, pass: false };
-  if (/通过|合格|pass(ed)?\b/i.test(text)) return { score: null, pass: true };
+  // 否定词在前（「未通过」含「通过」、「不命中」含「命中」，顺序不能反）
+  if (/不通过|没通过|未通过|不合格|不命中|不正确|不符合|bad[\s_-]*case|fail(ed)?\b/i.test(text)) return { score: null, pass: false };
+  if (/通过|合格|命中|正确|符合|good[\s_-]*case|pass(ed)?\b/i.test(text)) return { score: null, pass: true };
   return { score: null, pass: null };
 }
 
 // 文本相似度比较（归一化后精确匹配）
+/** 去掉推理块（<THINK>…</THINK> 等），只比对最终回复内容 */
+function stripReasoningBlocks(text: string): string {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, '');
+}
+
 function normalizeText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().toLowerCase();
+  return stripReasoningBlocks(text).replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 function computeTextMatch(generated: string, original: string): boolean {
