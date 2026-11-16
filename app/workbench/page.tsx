@@ -14,9 +14,6 @@ import {
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; versionCount?: number; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
-type PromptVersion = { id: string; promptId: string; versionName: string; systemPrompt: string; note: string | null; versionType: string; contentHash: string; createdAt: string };
-/** 版本切换用的轻量版本信息（仅 id/名称，不缓存 prompt 正文） */
-type PromptVersionLite = { id: string; versionName: string; versionType: string };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; sampleId: string; problemTypes: string[]; severity: string | null; labelComment: string | null; status: string; testable: boolean };
 
@@ -74,8 +71,6 @@ type WorkbenchPrefs = {
   promptId?: string;
   datasetId?: string;
   selectedPromptIds?: string[];
-  /** 评测 Prompt 版本选择（promptId → 'latest' | versionId；缺省/非法 = 最新） */
-  promptVersionChoices?: Record<string, string>;
   selectedModels?: string[];
   generatorModel?: string;
   /** 第一步生成模型 Prompt（可选，空 = zero-shot） */
@@ -214,19 +209,6 @@ function getCaseStatusMeta(status: string) {
   return map[status] || { label: status || '未知', tone: 'slate' };
 }
 
-/** 版本 chip 文案：自动名（run-snapshot-/v-时间戳）缩短展示，手动名原样（超长截断） */
-function formatVersionChipLabel(version: Pick<PromptVersion, 'id' | 'versionName'>): string {
-  const name = String(version.versionName || '');
-  if (name.startsWith('run-snapshot-')) {
-    const ts = name.slice('run-snapshot-'.length);
-    return ts.length >= 8 ? `快照 ${ts.slice(4, 8)}` : '快照';
-  }
-  if (/^v-\d{10,}$/.test(name)) {
-    return `v ${name.slice(4, 8)}`;
-  }
-  return name.length > 14 ? `${name.slice(0, 14)}…` : (name || version.id.slice(0, 8));
-}
-
 export default function WorkbenchPage() {
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [groups, setGroups] = useState<PromptGroup[]>([]);
@@ -242,10 +224,6 @@ export default function WorkbenchPage() {
   const [generatorPromptId, setGeneratorPromptId] = useState('');
   /** 生成模型可见字段开关（默认：只给历史对话 + 用户输入，敏感字段全隐藏） */
   const [generatorFieldVisibility, setGeneratorFieldVisibility] = useState<GeneratorFieldVisibility>(DEFAULT_GENERATOR_FIELD_VISIBILITY);
-  /** 各 Prompt 的可切换版本（仅 id/名称，不缓存 prompt 正文；run_snapshot 运行快照 = 缓存 prompt，不展示） */
-  const [promptVersions, setPromptVersions] = useState<Record<string, PromptVersionLite[]>>({});
-  /** 各 Prompt 选择的版本（'latest' = 最新草稿，或具体 versionId） */
-  const [promptVersionChoices, setPromptVersionChoices] = useState<Record<string, string>>({});
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
@@ -321,27 +299,6 @@ export default function WorkbenchPage() {
         const savedId = String(savedPrefs.generatorPromptId || current || '');
         return savedId && promptList.some((item) => item.id === savedId) ? savedId : '';
       });
-
-      // 拉取版本列表用于切换：只同步展示版本列表里真实存在的版本
-      // （run_snapshot 运行快照属于运行时缓存 prompt，不展示也不缓存；正文不进前端状态）
-      const versionTargets = promptList.filter((item) => (item.versionCount || 0) > 0);
-      const versionEntries = await Promise.all(
-        versionTargets.map(async (item) => {
-          try {
-            const res = await fetch(`/api/prompts/${item.id}/versions`);
-            const data = await res.json();
-            const versions: PromptVersionLite[] = res.ok && Array.isArray(data.versions)
-              ? (data.versions as PromptVersion[])
-                  .filter((version) => version.versionType !== 'run_snapshot')
-                  .map((version) => ({ id: version.id, versionName: version.versionName, versionType: version.versionType }))
-              : [];
-            return [item.id, versions] as const;
-          } catch {
-            return [item.id, [] as PromptVersionLite[]] as const;
-          }
-        })
-      );
-      setPromptVersions(Object.fromEntries(versionEntries));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '加载失败');
     }
@@ -383,7 +340,6 @@ export default function WorkbenchPage() {
     if (prefs.generatorPromptId) setGeneratorPromptId(prefs.generatorPromptId);
     if (prefs.generatorFieldVisibility) setGeneratorFieldVisibility(normalizeGeneratorFieldVisibility(prefs.generatorFieldVisibility));
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
-    if (prefs.promptVersionChoices && typeof prefs.promptVersionChoices === 'object') setPromptVersionChoices(prefs.promptVersionChoices);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.problemTypeFilter !== undefined) setProblemTypeFilter(prefs.problemTypeFilter);
     if (prefs.severityFilter !== undefined) setSeverityFilter(prefs.severityFilter);
@@ -457,7 +413,6 @@ export default function WorkbenchPage() {
       promptId: selectedPromptId,
       datasetId: selectedDatasetId,
       selectedPromptIds,
-      promptVersionChoices,
       selectedModels,
       generatorModel,
       generatorPromptId,
@@ -469,7 +424,7 @@ export default function WorkbenchPage() {
       retryCount,
       reasoningEffort,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, promptVersionChoices, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -728,11 +683,6 @@ export default function WorkbenchPage() {
     }
   }
 
-  /** 切换某个 Prompt 的运行版本（'latest' = 最新草稿） */
-  function setPromptVersionChoice(promptId: string, choice: string) {
-    setPromptVersionChoices((current) => ({ ...current, [promptId]: choice }));
-  }
-
   function toggleMatrixModel(modelValue: string) {
     setSelectedModels((current) => current.includes(modelValue)
       ? current.filter((item) => item !== modelValue)
@@ -794,12 +744,8 @@ export default function WorkbenchPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           datasetId: selectedDatasetId,
-          prompts: matrixPrompts.map((promptId) => {
-            // 版本选择：'latest'/未选 = 最新草稿；钉住版本 = 传 promptVersionId（丢失时回退最新）
-            const choice = promptVersionChoices[promptId] || 'latest';
-            const pinned = choice !== 'latest' && (promptVersions[promptId] || []).some((item) => item.id === choice);
-            return pinned ? { promptId, promptVersionId: choice } : { promptId };
-          }),
+          // 始终使用最新草稿（工作台不再提供历史版本切换）
+          prompts: matrixPrompts.map((promptId) => ({ promptId })),
           models: matrixModels.map((id) => ({ model: id })),
           generatorModel,
           // 第一步生成 Prompt 可选：不选 = zero-shot（不带 system prompt）
@@ -887,18 +833,17 @@ export default function WorkbenchPage() {
               ) : (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {selectedPromptList.map((prompt) => {
-                    const choice = promptVersionChoices[prompt.id] || 'latest';
-                    const pinnedVersion = choice !== 'latest' ? (promptVersions[prompt.id] || []).find((item) => item.id === choice) : undefined;
-                    const versionLabel = pinnedVersion ? formatVersionChipLabel(pinnedVersion) : '最新';
                     const categoryLabel = prompt.groupName || prompt.name;
                     return (
                       <span
                         key={prompt.id}
-                        title={`${categoryLabel}${prompt.groupName ? ` · ${prompt.name}` : ''} · ${versionLabel}`}
+                        title={`${prompt.groupName ? `${prompt.groupName} · ` : ''}${prompt.name}`}
                         className={`max-w-full truncate rounded-lg px-2 py-1 text-xs font-bold ${prompt.id === selectedPromptId ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
                       >
                         {categoryLabel}
-                        <span className={`ml-1 font-medium ${prompt.id === selectedPromptId ? 'text-blue-100' : 'text-slate-400'}`}>· {versionLabel}</span>
+                        {prompt.groupName && (
+                          <span className={`ml-1 font-medium ${prompt.id === selectedPromptId ? 'text-blue-100' : 'text-slate-400'}`}>· {prompt.name}</span>
+                        )}
                       </span>
                     );
                   })}
@@ -1140,7 +1085,7 @@ export default function WorkbenchPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                           <div>
                             <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">按维度选择 Prompt</div>
-                            <div className="mt-0.5 text-[11px] text-slate-400">每个分组 = 一个评测维度；默认用最新版本，点击右侧版本可切换历史版本。</div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">每个分组 = 一个评测维度；左边是大类，右边是子类，勾选参与评测的 Prompt。</div>
                           </div>
                           <button
                             type="button"
@@ -1153,59 +1098,39 @@ export default function WorkbenchPage() {
                         <div className="max-h-80 overflow-auto p-2">
                           {promptsByGroup.map((group) => (
                             <div key={group.id} className="mb-1.5 last:mb-0">
-                              <div className="flex items-center gap-2 px-2 py-1" title={group.description || undefined}>
-                                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{group.name}</span>
-                                <span className="text-[10px] text-slate-400">{group.prompts.length} 个 Prompt</span>
-                              </div>
-                              {group.prompts.length === 0 ? (
-                                <div className="rounded-md border border-dashed border-slate-200 bg-white/60 px-2 py-1.5 text-[11px] text-slate-400">暂无 Prompt</div>
-                              ) : (
-                                group.prompts.map((prompt) => {
-                                  const checked = selectedPromptIds.includes(prompt.id);
-                                  const active = selectedPromptId === prompt.id;
-                                  const versions = promptVersions[prompt.id] || [];
-                                  const choice = promptVersionChoices[prompt.id] || 'latest';
-                                  const activeChoice = choice !== 'latest' && versions.some((item) => item.id === choice) ? choice : 'latest';
-                                  return (
-                                    <div key={prompt.id} className={`mb-1 rounded-md px-2 py-1.5 ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
-                                      <div className="flex min-h-8 items-center gap-2">
-                                        <input
-                                          type="checkbox"
-                                          className="h-3.5 w-3.5 shrink-0"
-                                          checked={checked}
-                                          onChange={() => togglePrompt(prompt.id)}
-                                          aria-label={`选择 ${prompt.name} 参与评测`}
-                                        />
-                                        <button type="button" onClick={() => selectPrompt(prompt.id)} className="min-w-0 flex-1 text-left" title={prompt.name}>
-                                          <span className="block truncate text-xs font-semibold text-slate-800">{prompt.name}</span>
-                                        </button>
-                                        {active && <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">当前</span>}
-                                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-                                          <button
-                                            type="button"
-                                            onClick={() => setPromptVersionChoice(prompt.id, 'latest')}
-                                            title="跟随 Prompt 最新草稿（Prompt 管理中的编辑立即生效）"
-                                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${activeChoice === 'latest' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-                                          >
-                                            最新
-                                          </button>
-                                          {versions.map((version) => (
-                                            <button
-                                              key={version.id}
-                                              type="button"
-                                              onClick={() => setPromptVersionChoice(prompt.id, version.id)}
-                                              title={version.versionName}
-                                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${activeChoice === version.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-                                            >
-                                              {formatVersionChipLabel(version)}
+                              <div className="flex items-start gap-3 px-2 py-1.5" title={group.description || undefined}>
+                                <div className="w-[42%] shrink-0 pt-0.5">
+                                  <div className="truncate text-[11px] font-bold text-slate-600">{group.name}</div>
+                                  <div className="mt-0.5 text-[10px] text-slate-400">{group.prompts.length} 个 Prompt</div>
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  {group.prompts.length === 0 ? (
+                                    <div className="rounded-md border border-dashed border-slate-200 bg-white/60 px-2 py-1.5 text-[11px] text-slate-400">暂无 Prompt</div>
+                                  ) : (
+                                    group.prompts.map((prompt) => {
+                                      const checked = selectedPromptIds.includes(prompt.id);
+                                      const active = selectedPromptId === prompt.id;
+                                      return (
+                                        <div key={prompt.id} className={`mb-1 rounded-md px-2 py-1.5 last:mb-0 ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
+                                          <div className="flex min-h-8 items-center gap-2">
+                                            <input
+                                              type="checkbox"
+                                              className="h-3.5 w-3.5 shrink-0"
+                                              checked={checked}
+                                              onChange={() => togglePrompt(prompt.id)}
+                                              aria-label={`选择 ${group.name} ${prompt.name} 参与评测`}
+                                            />
+                                            <button type="button" onClick={() => selectPrompt(prompt.id)} className="min-w-0 flex-1 text-left" title={prompt.name}>
+                                              <span className="block truncate text-xs font-semibold text-slate-800">{prompt.name}</span>
                                             </button>
-                                          ))}
+                                            {active && <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">当前</span>}
+                                          </div>
                                         </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })
-                              )}
+                                      );
+                                    })
+                                  )}
+                                </div>
+                              </div>
                             </div>
                           ))}
                         </div>

@@ -71,3 +71,11 @@
 - **维度 Prompt 行布局**：由「第一行名字 + 第二行版本 chips」改为单行「左边名字、右边版本」——checkbox + Prompt 名（truncate + title）居左，「当前」徽章与版本 chips（最新 + 历史版本，短名如 1.0/2.3 原样展示）居右紧凑排列；提示文案改为「点击右侧版本可切换历史版本」。
 - **顶部摘要卡**：「评测模型的 Prompt」chips 由 `prompt.name · 版本` 改为 `大类名（groupName，缺省回退 prompt.name）· 版本`，prompt 名与版本收进 title 悬浮提示。
 - **验证**：tsc 通过、build 通过（26 页面正常生成）、/workbench /models /prompts 全 200、dev-server.log 无报错；`jotl97ayswo1_prompt_versions` 实查仅 2 条手动「保存快照」版本、无 run_snapshot 行。浏览器 MCP 不可用，未做客户端运行时验证。
+
+## 2026-11-16（工作台 Prompt 展示纠正：左边大类、右边子类）
+
+- **背景**：用户纠正上一轮布局——「期望是左边大类，右边子类，然后还有一个问题是，那个最新和v2611是什么东西，直接删了吧」。术语澄清：大类 = Prompt 分组（如「05｜死循环」），子类 = Prompt 名（如「1.0」「2.3」）；「v2611」是自动版本名 `v-20261116081033` 被 `formatVersionChipLabel` 的 `slice(4,8)` 截成的「v 2611」，「最新」是默认版本 chip——两者都是版本选择器产物，全部删除。
+- **维度 Prompt 行重排**：改为两列布局——左列 = 大类名（groupName + 「N 个 Prompt」计数，描述进 title），右列 = 子类行（checkbox + Prompt 名 + 当前徽章）；删除「最新」按钮与历史版本 chips（`setPromptVersionChoice` 入口全删）；提示文案改为「左边是大类，右边是子类」。
+- **顶部摘要卡**：「评测模型的 Prompt」chips 改为 `大类名 · 子类名`（groupName · prompt.name，groupName 缺省回退 prompt.name），删除「最新」/版本后缀。
+- **死代码清理**：`formatVersionChipLabel`、`PromptVersion`/`PromptVersionLite` 类型、`promptVersions`/`promptVersionChoices` 状态、loadBase 版本拉取、prefs v3 的 `promptVersionChoices` 字段（存取两侧）全部移除；运行提交简化为 `prompts: [{ promptId }]`（始终最新草稿，API 端 `promptVersionId` 能力保留不动）。
+- **验证**：`tsc --noEmit` 通过、`pnpm run build` 通过、/workbench 200（dev :8000）；dev-server.log 中 `promptVersionChoices is not defined` 为编辑热重载中间态残留（栈帧指向旧 save-effect 行），编辑完成后的请求无新报错。浏览器 MCP 不可用，未做客户端运行时验证。

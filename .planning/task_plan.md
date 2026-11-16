@@ -114,6 +114,14 @@
 - 顶部摘要卡：「评测模型的 Prompt」chips 改为展示 `大类名（groupName）· 版本`，prompt 名收进 title 提示
 - 验证：tsc / build 通过、/workbench /models /prompts 全 200、dev-server.log 无报错、prompt_versions 表确认仅手动版本行
 
+### Phase 17: 工作台 Prompt 展示纠正（左边大类、右边子类，删除版本 chips）- complete
+- 背景：用户纠正 Phase 16 布局——「期望是左边大类，右边子类」，且「最新」和「v2611」版本 chips 令人困惑，直接删掉
+- 术语澄清：大类 = Prompt 分组（如「05｜死循环」）；子类 = Prompt 名（如「1.0」）；「v2611」= 自动版本名 `v-2026...` 被 `formatVersionChipLabel` 截断的产物
+- 维度 Prompt 行重排：两列布局，左列 = 大类名（groupName + 数量），右列 = 子类行（checkbox + Prompt 名 + 当前徽章）；删除「最新」/历史版本按钮
+- 顶部摘要卡 chips：`大类名 · 子类名`（groupName · prompt.name），删除版本后缀「最新」
+- 移除死代码：`formatVersionChipLabel`、`promptVersions`/`promptVersionChoices` 状态、版本拉取、`setPromptVersionChoice`、prefs 字段；运行提交始终 `{ promptId }`（最新草稿）
+- 验证：tsc / build 通过、/workbench 200、编辑完成后的 dev-server.log 无新报错（热重载中途的 promptVersionChoices 引用错误为中间态残留）
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转
