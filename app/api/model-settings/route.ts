@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
 import { guardAdmin } from '@/lib/current-user';
+import { upsertModelSettings } from '@/lib/model-settings-store';
 import {
   getModelApiSettings,
   resetModelGatewayCache,
@@ -87,7 +88,13 @@ export async function GET(request: Request) {
   }
 }
 
-// 保存模型配置。apiKey 传了字符串（含空串）才会覆盖；不传保持不变。
+// 保存模型配置。字段「不传保持不变」：
+// - baseUrl / apiKey：apiKey 传了字符串（含空串）才会覆盖。
+// - customModels：🔴 合并语义——按 id 合入（新模型追加、同 id 更新展示名），绝不删除没提到的旧模型；
+//   要整包替换（如导入完整清单）传 customModelsReplace: true；要删除传 customModelsRemove: [id]。
+//   这样「新加模型」即使只传新数组（直连 API / 脚本导入）也不会把之前的模型顶掉。
+// - modelCategories：合并语义（传入的 key 覆盖同名，未提到的 key 保留）；删除某个分类传 modelCategoriesUnset: [id]。
+// - disabledModels：整包替换语义（隐藏集合，传了就整体生效）。
 export async function PUT(request: Request) {
   const denied = await guardAdmin(request);
   if (denied) return denied;
@@ -96,8 +103,15 @@ export async function PUT(request: Request) {
   const baseUrl = body.baseUrl !== undefined ? String(body.baseUrl || '').trim() : undefined;
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : undefined;
   const customModels = Array.isArray(body.customModels) ? normalizeCustomModels(body.customModels) : undefined;
+  const customModelsReplace = body.customModelsReplace === true;
+  const customModelsRemove = Array.isArray(body.customModelsRemove)
+    ? body.customModelsRemove.map((item: unknown) => String(item).trim()).filter(Boolean)
+    : undefined;
   const disabledModels = Array.isArray(body.disabledModels) ? normalizeDisabledModels(body.disabledModels) : undefined;
   const modelCategories = body.modelCategories !== undefined ? normalizeModelCategories(body.modelCategories) : undefined;
+  const modelCategoriesUnset = Array.isArray(body.modelCategoriesUnset)
+    ? body.modelCategoriesUnset.map((item: unknown) => String(item).trim()).filter(Boolean)
+    : undefined;
 
   if (baseUrl !== undefined && !baseUrl) {
     return NextResponse.json({ error: 'API 地址不能为空' }, { status: 400 });
@@ -122,35 +136,18 @@ export async function PUT(request: Request) {
   }
 
   try {
-    // 注意：PostgreSQL 在 ON CONFLICT 之前会先按 VALUES 构造待插入行，
-    // 显式 NULL 会撞 NOT NULL 约束（ON CONFLICT 只兜唯一键冲突）。
-    // 所以 INSERT 侧必须 coalesce 兜底默认值；ON CONFLICT 侧保持「不传就不改」语义。
-    await queryOne(
-      `insert into jotl97ayswo1_model_settings (key, base_url, api_key, custom_models, disabled_models, model_categories, updated_at)
-       values (
-         'default',
-         coalesce($1, 'https://model.zhenguanyu.com/v1'),
-         coalesce($2, ''),
-         coalesce($3::jsonb, '[]'::jsonb),
-         coalesce($4::jsonb, '[]'::jsonb),
-         coalesce($5::jsonb, '{}'::jsonb),
-         now()
-       )
-       on conflict (key) do update set
-         base_url = coalesce($1, jotl97ayswo1_model_settings.base_url),
-         api_key = coalesce($2, jotl97ayswo1_model_settings.api_key),
-         custom_models = coalesce($3::jsonb, jotl97ayswo1_model_settings.custom_models),
-         disabled_models = coalesce($4::jsonb, jotl97ayswo1_model_settings.disabled_models),
-         model_categories = coalesce($5::jsonb, jotl97ayswo1_model_settings.model_categories),
-         updated_at = now()`,
-      [
-        baseUrl ?? null,
-        apiKey ?? null,
-        customModels ? JSON.stringify(customModels) : null,
-        disabledModels ? JSON.stringify(disabledModels) : null,
-        modelCategories ? JSON.stringify(modelCategories) : null,
-      ]
-    );
+    // 写入层见 lib/model-settings-store.ts：custom_models 在 SQL 内原子合并，
+    // 不依赖前端先读全量再拼——并发 / 只传新数组都不会丢旧模型。
+    await upsertModelSettings({
+      baseUrl,
+      apiKey,
+      customModels,
+      disabledModels,
+      modelCategories,
+      customModelsReplace,
+      customModelsRemove,
+      modelCategoriesUnset,
+    });
     resetModelGatewayCache();
 
     const effective = await getModelApiSettings(true);

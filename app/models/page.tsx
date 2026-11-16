@@ -70,6 +70,8 @@ export default function ModelsConfigPage() {
   const [customId, setCustomId] = useState('');
   const [customName, setCustomName] = useState('');
   const [customCategory, setCustomCategory] = useState<ModelCategory>('both');
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkText, setBulkText] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -204,11 +206,13 @@ export default function ModelsConfigPage() {
       flash(`自定义模型已存在：${id}`, true);
       return;
     }
-    const next: CustomModel[] = [...(settings?.customModels || []), customName.trim() ? { id, name: customName.trim() } : { id }];
-    const payload: Record<string, unknown> = { customModels: next };
+    // 只提交新增的一条：服务端按 id 合并入列表，不会覆盖/丢失已有模型
+    const payload: Record<string, unknown> = {
+      customModels: [customName.trim() ? { id, name: customName.trim() } : { id }],
+    };
     // 新增模型直接带上分类（both 时不写入，保持配置精简）
     if (customCategory !== 'both') {
-      payload.modelCategories = { ...(settings?.modelCategories || {}), [id]: customCategory };
+      payload.modelCategories = { [id]: customCategory };
     }
     const ok = await saveSettings(payload, `已添加自定义模型 ${id}`);
     if (ok) {
@@ -220,21 +224,46 @@ export default function ModelsConfigPage() {
   }
 
   async function removeCustomModel(id: string) {
-    const next = (settings?.customModels || []).filter((item) => item.id !== id);
-    const ok = await saveSettings({ customModels: next }, `已删除自定义模型 ${id}`);
+    // 按 id 删除（服务端原子操作），不依赖本地全量列表，避免并发时误删别的模型
+    const ok = await saveSettings({ customModelsRemove: [id] }, `已删除自定义模型 ${id}`);
     if (ok) await loadModels(true);
   }
 
   async function setModelCategory(id: string, category: ModelCategory) {
-    const current = settings?.modelCategories || {};
-    const next: Record<string, ModelCategory> = { ...current };
-    if (category === 'both') {
-      delete next[id]; // both 为缺省值，不落库
-    } else {
-      next[id] = category;
-    }
-    const ok = await saveSettings({ modelCategories: next }, `已将 ${id} 归类为「${CATEGORY_LABEL[category]}」`);
+    // 分类为合并语义：只提交当前这一条；both = 取消分类（从 map 中移除该 key）
+    const payload: Record<string, unknown> =
+      category === 'both'
+        ? { modelCategoriesUnset: [id] }
+        : { modelCategories: { [id]: category } };
+    const ok = await saveSettings(payload, `已将 ${id} 归类为「${CATEGORY_LABEL[category]}」`);
     if (ok) await loadModels(true);
+  }
+
+  async function bulkImportCustomModels() {
+    // 每行一个模型：「模型ID」或「模型ID|展示名」（兼容全角｜、Tab 分隔）
+    const items: CustomModel[] = [];
+    const seen = new Set<string>();
+    for (const line of bulkText.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.split(/[|｜\t]/);
+      const id = (parts[0] || '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const name = (parts[1] || '').trim();
+      items.push(name ? { id, name } : { id });
+    }
+    if (items.length === 0) {
+      flash('没有可导入的模型，请每行填写一个模型 ID（可选「模型ID|展示名」）', true);
+      return;
+    }
+    // 合并导入：只追加/更新这批模型，原有模型保留
+    const ok = await saveSettings({ customModels: items }, `已批量导入 ${items.length} 个模型（原有模型已保留）`);
+    if (ok) {
+      setBulkText('');
+      setBulkOpen(false);
+      await loadModels(true);
+    }
   }
 
   async function toggleDisabled(id: string) {
@@ -510,7 +539,50 @@ export default function ModelsConfigPage() {
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                 添加
               </button>
+              <button
+                onClick={() => setBulkOpen((v) => !v)}
+                disabled={!isAdmin || saving}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
+              >
+                {bulkOpen ? '收起批量导入' : '批量导入'}
+              </button>
             </div>
+
+            {bulkOpen && (
+              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-xs text-slate-500">
+                  每行一个模型：「模型ID」或「模型ID|展示名」。导入为<strong className="text-slate-700">合并模式</strong>——只追加/更新这批模型，不会覆盖之前已有的模型。
+                </p>
+                <textarea
+                  value={bulkText}
+                  onChange={(e) => setBulkText(e.target.value)}
+                  disabled={!isAdmin || saving}
+                  rows={6}
+                  placeholder={'model-glm-5.3|GLM-5.3\nmodel-qwen3.8-max|Qwen3.8-Max\nmodel-deepseek-v4.1-flash'}
+                  className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm outline-none focus:border-blue-500 disabled:opacity-60"
+                />
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    onClick={bulkImportCustomModels}
+                    disabled={!isAdmin || saving || !bulkText.trim()}
+                    className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                    导入（保留原有模型）
+                  </button>
+                  <button
+                    onClick={() => {
+                      setBulkOpen(false);
+                      setBulkText('');
+                    }}
+                    disabled={saving}
+                    className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
 
             {(settings?.customModels?.length || 0) > 0 && (
               <div className="mt-3 flex flex-wrap gap-2">
