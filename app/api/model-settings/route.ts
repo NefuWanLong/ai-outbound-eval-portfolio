@@ -95,9 +95,19 @@ export async function PUT(request: Request) {
   }
 
   try {
+    // 注意：PostgreSQL 在 ON CONFLICT 之前会先按 VALUES 构造待插入行，
+    // 显式 NULL 会撞 NOT NULL 约束（ON CONFLICT 只兜唯一键冲突）。
+    // 所以 INSERT 侧必须 coalesce 兜底默认值；ON CONFLICT 侧保持「不传就不改」语义。
     await queryOne(
       `insert into jotl97ayswo1_model_settings (key, base_url, api_key, custom_models, disabled_models, updated_at)
-       values ('default', $1, $2, $3::jsonb, $4::jsonb, now())
+       values (
+         'default',
+         coalesce($1, 'https://model.zhenguanyu.com/v1'),
+         coalesce($2, ''),
+         coalesce($3::jsonb, '[]'::jsonb),
+         coalesce($4::jsonb, '[]'::jsonb),
+         now()
+       )
        on conflict (key) do update set
          base_url = coalesce($1, jotl97ayswo1_model_settings.base_url),
          api_key = coalesce($2, jotl97ayswo1_model_settings.api_key),
