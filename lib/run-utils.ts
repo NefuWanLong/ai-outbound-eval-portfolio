@@ -216,7 +216,7 @@ export function buildGeneratorMessages(content: GeneratorCaseContent, visibility
  * 第二步输入：输入（仅供参考）+ 模型输出（唯一评判对象）。
  * 输入仅作为参考写进 prompt，评审只针对输出结果。
  */
-function buildJudgeInput(input: { messages: DialogueMessage[]; userPrompt: string; generatorOutput: string }): string {
+export function buildJudgeInput(input: { messages: DialogueMessage[]; userPrompt: string; generatorOutput: string }): string {
   const lines: string[] = [];
   lines.push('【输入（仅供参考，不作为评判对象）】');
   if (input.messages.length === 0) {
@@ -233,11 +233,11 @@ function buildJudgeInput(input: { messages: DialogueMessage[]; userPrompt: strin
 }
 
 /**
- * 从第二步评审输出里尽力解析结论：score / pass。
- * 支：JSON（{"score": N, "pass": true/false}）/ 关键词（通过·不通过、正确·错误、goodcase·badcase、命中·不命中 等，兼容新旧术语）。
+ * 从第二步评审输出里尽力解析结论：score / pass / reason（原因·理由·说明）。
+ * 支：JSON（{"score": N, "pass": true/false, "reason": "…"}）/ 关键词（通过·不通过、正确·错误、goodcase·badcase、命中·不命中 等，兼容新旧术语）。
  * 注意：否定词必须先于肯定词匹配（如「未通过」含「通过」、「不命中」含「命中」）。
  */
-export function parseJudgeVerdict(output: string): { score: number | null; pass: boolean | null } {
+export function parseJudgeVerdict(output: string): { score: number | null; pass: boolean | null; reason: string | null } {
   const text = String(output || '');
   // 优先找包含判定字段的扁平 JSON；非贪婪 \{...\} 会截断嵌套对象，故先按字段定位
   const verdictJson = text.match(/\{[^{}]*"?(?:score|pass|passed|verdict|result)"?[^{}]*\}/i);
@@ -265,15 +265,54 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
         else if (['fail', 'failed', 'bad', '不通过', '不合格', '错误', '不命中', '不正确'].includes(v)) pass = false;
       }
       if (pass === null && score !== null) pass = score >= 6;
-      return { score, pass };
+      return { score, pass, reason: extractReasonFromObject(obj) ?? extractReasonFromText(text) };
     } catch {
       // JSON 不完整则回退关键词
     }
   }
+  const reason = extractReasonFromText(text);
   // 否定词在前（「未通过」含「通过」、「不命中」含「命中」，顺序不能反）
-  if (/不通过|没通过|未通过|不合格|不命中|不正确|错误|不符合|bad[\s_-]*case|fail(ed)?\b/i.test(text)) return { score: null, pass: false };
-  if (/通过|合格|命中|正确|符合|good[\s_-]*case|pass(ed)?\b/i.test(text)) return { score: null, pass: true };
-  return { score: null, pass: null };
+  if (/不通过|没通过|未通过|不合格|不命中|不正确|错误|不符合|bad[\s_-]*case|fail(ed)?\b/i.test(text)) return { score: null, pass: false, reason };
+  if (/通过|合格|命中|正确|符合|good[\s_-]*case|pass(ed)?\b/i.test(text)) return { score: null, pass: true, reason };
+  return { score: null, pass: null, reason };
+}
+
+/** 从评审 JSON 里提取原因/理由/说明类字段（支持中英文常见键名） */
+function extractReasonFromObject(obj: Record<string, unknown>): string | null {
+  const reasonKeys = [
+    'reason', 'reasoning', 'rationale', 'explanation', 'explain', 'comment', 'feedback', 'cause',
+    '原因', '理由', '说明', '原因说明', '评价', '点评', '分析', '原因分析', '反馈', '评价说明',
+  ];
+  const parts: string[] = [];
+  for (const key of reasonKeys) {
+    const value = obj[key];
+    if (typeof value === 'string' && value.trim()) parts.push(value.trim());
+    else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === 'string' && item.trim()) parts.push(item.trim());
+      }
+    }
+  }
+  const unique = Array.from(new Set(parts));
+  return unique.length > 0 ? unique.join('；') : null;
+}
+
+/** 从评审输出正文里提取「原因：…」「理由：…」等行（JSON 解析不到时的回退） */
+function extractReasonFromText(text: string): string | null {
+  const patterns = [
+    /(?:原因|理由|说明|评价|点评|分析|反馈|备注)\s*[：:]\s*([^\n]+)/g,
+    /(?:reason|reasoning|rationale|explanation|comment|feedback)\s*[：:]\s*([^\n]+)/gi,
+  ];
+  const parts: string[] = [];
+  for (const pattern of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text)) !== null) {
+      const value = match[1].trim();
+      if (value) parts.push(value);
+    }
+  }
+  const unique = Array.from(new Set(parts));
+  return unique.length > 0 ? unique.join('；') : null;
 }
 
 // 文本相似度比较（归一化后精确匹配）
@@ -568,6 +607,10 @@ export interface SingleCaseEvaluationResult {
   generatorMatched: boolean | null;
   judgeOutput: string | null;
   judgeScore: number | null;
+  /** 评审输出里解析出的原因/理由/说明 */
+  judgeReason: string | null;
+  /** 第二步评测模型收到的用户消息（输入） */
+  judgeInput: string | null;
   matched: boolean | null;
   /** 判定来源：judge = 第二步评审结论；text_match = 评审未给出结论，回退与 original_text 的文本精确匹配 */
   matchedBy: 'judge' | 'text_match' | null;
@@ -611,7 +654,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     const message = genRetry.error instanceof Error ? genRetry.error.message : 'Model API failed';
     return {
       status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
-      judgeOutput: null, judgeScore: null, matched: null, matchedBy: null, rawModelOutput: null,
+      judgeOutput: null, judgeScore: null, judgeReason: null, judgeInput: null,
+      matched: null, matchedBy: null, rawModelOutput: null,
       errorMessage: `第一步生成失败: ${message}`, latencyMs: null, retryAttempts: genRetry.attempts,
     };
   }
@@ -620,11 +664,12 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   const generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, input.originalText) : null;
 
   // ── 第二步：评审 ──
+  const judgeInput = buildJudgeInput({ messages: dialogueMessages, userPrompt, generatorOutput });
   const judgeRetry = await runWithRetry(
     () => runEvaluation({
       model: input.model,
       systemPrompt: input.systemPrompt,
-      messages: [{ role: 'user', content: buildJudgeInput({ messages: dialogueMessages, userPrompt, generatorOutput }) }],
+      messages: [{ role: 'user', content: judgeInput }],
       reasoningEffort: input.reasoningEffort || undefined,
     }),
     retryCount
@@ -634,7 +679,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     const message = judgeRetry.error instanceof Error ? judgeRetry.error.message : 'Model API failed';
     return {
       status: 'failed', generatedText: generatorOutput, generatorOutput, generatorMatched,
-      judgeOutput: null, judgeScore: null, matched: generatorMatched, matchedBy: generatorMatched === null ? null : 'text_match',
+      judgeOutput: null, judgeScore: null, judgeReason: null, judgeInput,
+      matched: generatorMatched, matchedBy: generatorMatched === null ? null : 'text_match',
       rawModelOutput: generatorOutput,
       errorMessage: `第二步评测失败: ${message}`, latencyMs: genRetry.value.latencyMs, retryAttempts: genRetry.attempts + judgeRetry.attempts,
     };
@@ -653,6 +699,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     generatorMatched,
     judgeOutput,
     judgeScore: verdict.score,
+    judgeReason: verdict.reason,
+    judgeInput,
     matched,
     matchedBy,
     rawModelOutput: generatorOutput,
@@ -665,10 +713,11 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
 export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
   const judgeOutput = row.judge_output ? String(row.judge_output) : null;
   const matched = row.matched === null ? null : row.matched === true;
+  const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
   // 判定来源：第二步评审给出 pass/fail 结论 → judge；评审未给出结论（prompt 没让模型输出判定）→ 回退文本精确匹配
   let matchedBy: 'judge' | 'text_match' | null = null;
   if (matched !== null) {
-    matchedBy = judgeOutput && parseJudgeVerdict(judgeOutput).pass !== null ? 'judge' : 'text_match';
+    matchedBy = judgeVerdict && judgeVerdict.pass !== null ? 'judge' : 'text_match';
   }
   return {
     id: String(row.id),
@@ -681,6 +730,7 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
     generatorMatched: row.generator_matched === null || row.generator_matched === undefined ? null : row.generator_matched === true,
     judgeOutput,
     judgeScore: row.judge_score === null || row.judge_score === undefined ? null : Number(row.judge_score),
+    judgeReason: judgeVerdict ? judgeVerdict.reason : null,
     predictedLabel: row.predicted_label ? String(row.predicted_label) : null,
     matched,
     matchedBy,

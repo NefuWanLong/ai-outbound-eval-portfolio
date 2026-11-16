@@ -232,6 +232,10 @@ export interface EvaluationRunItemRecord {
   /** 第二步评测模型的评审输出 */
   judgeOutput: string | null;
   judgeScore: number | null;
+  /** 评审输出里解析出的原因/理由/说明 */
+  judgeReason?: string | null;
+  /** 第二步评测模型收到的用户消息输入（读取时按 case 数据重建展示） */
+  judgeInput?: string | null;
   predictedLabel: string | null;
   /** 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配 */
   matched: boolean | null;

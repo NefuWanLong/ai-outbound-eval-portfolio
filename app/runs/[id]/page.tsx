@@ -65,6 +65,10 @@ type RunItem = {
   generatorMatched?: boolean | null;
   judgeOutput?: string | null;
   judgeScore?: number | null;
+  /** 评审输出里解析出的原因/理由/说明 */
+  judgeReason?: string | null;
+  /** 第二步评测模型收到的用户消息输入 */
+  judgeInput?: string | null;
   matched: boolean | null;
   /** 判定来源：judge = 第二步评审结论；text_match = 评审未给出结论，回退与 original_text 的文本精确匹配 */
   matchedBy?: 'judge' | 'text_match' | null;
@@ -291,8 +295,36 @@ function CaseConversation({ item }: { item: RunItem }) {
             <Badge tone="purple">Judge</Badge>
           </div>
         </div>
-        <div className="max-h-72 overflow-auto rounded-lg border border-violet-100 bg-white p-3 leading-6 text-slate-800">
-          <pre className="whitespace-pre-wrap break-words font-sans">{item.judgeOutput || '（本次运行无第二步评审输出，匹配结果取第一步文本比对）'}</pre>
+        {item.judgeOutput && (
+          <div className="mb-3 rounded-lg border border-violet-100 bg-white p-3 text-xs leading-5">
+            <div>
+              <span className="font-bold text-violet-700">评测结论：</span>
+              <span className="font-semibold text-slate-800">
+                {item.matchedBy === 'judge' ? (item.matched ? '通过' : '不通过') : '评审未给出结论'}
+              </span>
+              {typeof item.judgeScore === 'number' && <span className="ml-2 text-slate-600">score {item.judgeScore}</span>}
+            </div>
+            {item.judgeReason && (
+              <div className="mt-1.5 text-slate-700">
+                <span className="font-bold text-violet-700">原因：</span>
+                <span className="whitespace-pre-wrap">{item.judgeReason}</span>
+              </div>
+            )}
+          </div>
+        )}
+        {item.judgeInput && (
+          <div className="mb-3">
+            <div className="mb-1.5 text-xs font-bold text-violet-700">评测模型输入（第二步收到的用户消息）</div>
+            <div className="max-h-64 overflow-auto rounded-lg border border-violet-100 bg-white p-3 leading-6 text-slate-800">
+              <pre className="whitespace-pre-wrap break-words font-sans">{item.judgeInput}</pre>
+            </div>
+          </div>
+        )}
+        <div>
+          <div className="mb-1.5 text-xs font-bold text-violet-700">评测模型输出</div>
+          <div className="max-h-72 overflow-auto rounded-lg border border-violet-100 bg-white p-3 leading-6 text-slate-800">
+            <pre className="whitespace-pre-wrap break-words font-sans">{item.judgeOutput || '（本次运行无第二步评审输出，匹配结果取第一步文本比对）'}</pre>
+          </div>
         </div>
       </div>
       <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs" open={false}>
@@ -397,6 +429,8 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
         generatorMatched: r.generatorMatched ?? null,
         judgeOutput: r.judgeOutput ?? null,
         judgeScore: r.judgeScore ?? null,
+        judgeReason: r.judgeReason ?? null,
+        judgeInput: r.judgeInput ?? null,
         matched: r.matched ?? null,
         matchedBy: r.matchedBy ?? null,
         status: r.status,
@@ -495,8 +529,13 @@ function RetestResult({ item, model, baseline }: { item: RunItem; model: string;
     <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3">
       <div className="mb-1.5 text-xs font-medium text-slate-400">第一步生成输出</div>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-800">{item.generatorOutput || item.rawModelOutput || item.errorMessage || '-'}</pre>
-      {item.judgeOutput && <div className="mt-3 border-t border-slate-100 pt-3">
+      {(item.judgeOutput || item.judgeInput) && <div className="mt-3 border-t border-slate-100 pt-3">
         <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-slate-400">第二步评审输出{typeof item.judgeScore === 'number' ? `（score ${item.judgeScore}）` : ''}</div>
+        {item.judgeReason && <div className="mb-2 rounded-lg bg-violet-50 px-2.5 py-2 text-xs leading-5 text-slate-700"><span className="font-bold text-violet-700">原因：</span>{item.judgeReason}</div>}
+        {item.judgeInput && <details className="mb-2 rounded-lg border border-slate-100 bg-slate-50 p-2 text-xs">
+          <summary className="cursor-pointer font-semibold text-slate-500">评测模型输入</summary>
+          <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words font-sans text-slate-700">{item.judgeInput}</pre>
+        </details>}
         <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-800">{item.judgeOutput}</pre>
       </div>}
     </div>

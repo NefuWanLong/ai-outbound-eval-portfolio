@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { mapRunItem, toRunRecord } from '@/lib/run-utils';
+import { buildJudgeInput, mapRunItem, toRunRecord } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
+import type { DialogueMessage } from '@/lib/prompt-eval-types';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = await guardMember(request);
@@ -72,8 +73,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     },
     items: items.map((row) => {
       const targetTurn = (row.target_turn || {}) as Record<string, unknown>;
+      const generatorOutput = row.generator_output ? String(row.generator_output) : (row.raw_model_output ? String(row.raw_model_output) : '');
+      const messages: DialogueMessage[] = Array.isArray(row.messages) ? (row.messages as DialogueMessage[]) : [];
+      // 重建第二步评测模型的用户消息输入（生成失败时第二步不会发起，给 null）
+      const judgeInput = generatorOutput.trim() || row.judge_output
+        ? buildJudgeInput({ messages, userPrompt: String(targetTurn.user_prompt || ''), generatorOutput })
+        : null;
       return {
         ...mapRunItem(row),
+        judgeInput,
         messages: row.messages ?? null,
         targetTurn: row.target_turn ?? null,
         originalText: targetTurn.original_text ? String(targetTurn.original_text) : null,

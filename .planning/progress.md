@@ -79,3 +79,11 @@
 - **顶部摘要卡**：「评测模型的 Prompt」chips 改为 `大类名 · 子类名`（groupName · prompt.name，groupName 缺省回退 prompt.name），删除「最新」/版本后缀。
 - **死代码清理**：`formatVersionChipLabel`、`PromptVersion`/`PromptVersionLite` 类型、`promptVersions`/`promptVersionChoices` 状态、loadBase 版本拉取、prefs v3 的 `promptVersionChoices` 字段（存取两侧）全部移除；运行提交简化为 `prompts: [{ promptId }]`（始终最新草稿，API 端 `promptVersionId` 能力保留不动）。
 - **验证**：`tsc --noEmit` 通过、`pnpm run build` 通过、/workbench 200（dev :8000）；dev-server.log 中 `promptVersionChoices is not defined` 为编辑热重载中间态残留（栈帧指向旧 save-effect 行），编辑完成后的请求无新报错。浏览器 MCP 不可用，未做客户端运行时验证。
+
+## 2026-11-16（子类 Prompt 小 tag 交互 + 评测模型输入输出与原因展示）
+
+- **背景**：用户要求「1.0 和 2.0 放在同一排、每个 tag 设计小一点；为什么一定要是对勾，点对应版本 tag 就存 1.0、点了高亮一下就好；评测模型只能看到第一个模型的输入和输出 + 原本的 case 信息；评测结果那块，prompt 最后的结果可能还包含了原因之类的信息，那些原因也要展示出来」。
+- **子类 Prompt 小 tag（workbench）**：「评测模型的 Prompt」右列由「每个子类一行 checkbox」改为一行紧凑小 tag（`flex flex-wrap gap-1`，10px chip）；删除 `<input type="checkbox">` 与「当前」徽章；点击 tag = 选中/取消（蓝底高亮 = 已选，再点取消），新选中同时设为当前；「全选维度/清空选择」保留；提示文案改「点击 tag 选中（高亮 = 已选）」。
+- **评测模型输入输出展示（run 详情）**：CaseConversation 第二步区块与 RetestResult 补齐评测模型（judge）的输入和输出——「评测模型输入」为 `buildJudgeInput` 构造的用户消息（`/api/runs/[id]` 读取时按 case 数据重建 `judgeInput`；`/api/runs/single-case-eval` 直接返回运行时真实 `judgeInput`），与「评测模型输出」显式分块，和第一步生成模型的输入（对话上下文）+ 输出对称可见。
+- **原因/理由解析展示**：`parseJudgeVerdict` 扩展返回 `reason`（JSON 键 reason/reasoning/rationale/explanation/comment/feedback/原因/理由/说明/评价/点评/分析 等取值合并；JSON 不完整时回退正文「原因：…」「理由：…」行）；第二步区块顶部新增结构化「评测结论：通过/不通过 · score · 原因」，RetestResult 同步展示原因；`mapRunItem` 透出 `judgeReason`（历史 run 的 judge_output 也能解析出原因）。
+- **验证**：`parseJudgeVerdict` 冒烟 5/5（JSON reason、中文多键「；」合并、关键词行回退、纯结论 reason=null、comment 键）；`tsc --noEmit` / `pnpm run build` 通过；/workbench /runs/[id] /analytics 全 200；dev-server.log 无报错。浏览器 MCP 不可用，未做客户端点击级验证。
