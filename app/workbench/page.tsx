@@ -853,7 +853,7 @@ export default function WorkbenchPage() {
                     <div className="rounded-xl bg-blue-50 px-3 py-2 text-blue-700"><div className="text-lg">{done}</div><div>完成</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700"><div className="text-lg">{progress.running}</div><div>运行中</div></div>
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.pending}</div><div>待运行</div></div>
-                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700"><div className="text-lg">{progress.matched}</div><div>命中</div></div>
+                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700"><div className="text-lg">{progress.matched}</div><div>正确</div></div>
                     <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700"><div className="text-lg">{failureTotal}</div><div>失败</div></div>
                   </div>
                 </div>
@@ -874,8 +874,8 @@ export default function WorkbenchPage() {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
                               {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
-                              <span className="text-emerald-600">命中 {item.matched}</span>
-                              <span className="text-rose-600">不命中 {item.mismatched}</span>
+                              <span className="text-emerald-600">正确 {item.matched}</span>
+                              <span className="text-rose-600">错误 {item.mismatched}</span>
                               {(item.parseFailed + item.failed) > 0 && <span className="text-amber-600">异常 {item.parseFailed + item.failed}（不计权重）</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
                             </div>
@@ -932,11 +932,11 @@ export default function WorkbenchPage() {
                       {finishedResult.totalRuns} 组 Run · {finishedResult.total} 个 case 调用 · 整体准确率 {overallAcc === null ? '—' : `${overallAcc}%`}
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
-                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}命中 {finishedResult.matched} · 不命中 {finishedResult.mismatched}{anomalies > 0 ? ` · 异常 ${anomalies}（不计权重）` : ''}
+                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}正确 {finishedResult.matched} · 错误 {finishedResult.mismatched}{anomalies > 0 ? ` · 异常 ${anomalies}（不计权重）` : ''}
                     </div>
                     {overallAcc === 0 && judgedTotal > 0 && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有评审结论（JSON score/pass 或 通过/不通过），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字命中。请改用评审类 Prompt（如「通用｜评审模板」分组的「评审模板（输出结论）」），再到运行详情页确认判定来源。
+                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有评审结论（JSON score/pass 或 通过/不通过、正确/错误），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字一致判为正确。请改用评审类 Prompt（如「通用｜评审模板」分组的「评审模板（输出结论）」），再到运行详情页确认判定来源。
                       </div>
                     )}
                   </div>
@@ -969,8 +969,8 @@ export default function WorkbenchPage() {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
                               {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
-                              <span className="text-emerald-600">命中 {item.matched}</span>
-                              <span className="text-rose-600">不命中 {item.mismatched}</span>
+                              <span className="text-emerald-600">正确 {item.matched}</span>
+                              <span className="text-rose-600">错误 {item.mismatched}</span>
                               {(item.parseFailed + item.failed) > 0 && <span className="text-amber-600">异常 {item.parseFailed + item.failed}（不计权重）</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
                             </div>
@@ -1093,7 +1093,7 @@ export default function WorkbenchPage() {
                       </div>
                     </div>
                     <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
-                      评测 Prompt 必须让模型<b className="text-slate-500">输出评审结论</b>（JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"pass":true/false}'}</code>，或 通过/不通过、goodcase/badcase）；解析不到结论时会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字命中，准确率会长期为 0%。可在「通用｜评审模板」分组选用「评审模板（输出结论）」。
+                      评测 Prompt 必须让模型<b className="text-slate-500">输出评审结论</b>（JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"pass":true/false}'}</code>，或 通过/不通过、正确/错误、goodcase/badcase）；解析不到结论时会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在「通用｜评审模板」分组选用「评审模板（输出结论）」。
                     </div>
                     {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">

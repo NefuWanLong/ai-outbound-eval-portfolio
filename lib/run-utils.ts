@@ -173,7 +173,7 @@ function buildJudgeInput(input: { messages: DialogueMessage[]; userPrompt: strin
 
 /**
  * 从第二步评审输出里尽力解析结论：score / pass。
- * 支：JSON（{"score": N, "pass": true/false}）/ 关键词（通过·不通过、goodcase·badcase、命中·不命中 等）。
+ * 支：JSON（{"score": N, "pass": true/false}）/ 关键词（通过·不通过、正确·错误、goodcase·badcase、命中·不命中 等，兼容新旧术语）。
  * 注意：否定词必须先于肯定词匹配（如「未通过」含「通过」、「不命中」含「命中」）。
  */
 export function parseJudgeVerdict(output: string): { score: number | null; pass: boolean | null } {
@@ -193,15 +193,15 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
         if (typeof v === 'string') {
           const s = v.trim().toLowerCase();
           if (['true', 'pass', 'passed', 'ok', 'good', 'goodcase', '通过', '合格', '命中', '正确'].includes(s)) return true;
-          if (['false', 'fail', 'failed', 'bad', 'badcase', '不通过', '不合格', '不命中', '不正确'].includes(s)) return false;
+          if (['false', 'fail', 'failed', 'bad', 'badcase', '不通过', '不合格', '不命中', '不正确', '错误'].includes(s)) return false;
         }
         return null;
       };
       pass = coerceBoolish(obj.pass) ?? coerceBoolish(obj.passed) ?? coerceBoolish(obj.result);
       if (pass === null && typeof obj.verdict === 'string') {
         const v = obj.verdict.trim().toLowerCase();
-        if (['pass', 'passed', 'ok', 'good', '通过', '合格'].includes(v)) pass = true;
-        else if (['fail', 'failed', 'bad', '不通过', '不合格'].includes(v)) pass = false;
+        if (['pass', 'passed', 'ok', 'good', '通过', '合格', '正确', '命中'].includes(v)) pass = true;
+        else if (['fail', 'failed', 'bad', '不通过', '不合格', '错误', '不命中', '不正确'].includes(v)) pass = false;
       }
       if (pass === null && score !== null) pass = score >= 6;
       return { score, pass };
@@ -210,7 +210,7 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
     }
   }
   // 否定词在前（「未通过」含「通过」、「不命中」含「命中」，顺序不能反）
-  if (/不通过|没通过|未通过|不合格|不命中|不正确|不符合|bad[\s_-]*case|fail(ed)?\b/i.test(text)) return { score: null, pass: false };
+  if (/不通过|没通过|未通过|不合格|不命中|不正确|错误|不符合|bad[\s_-]*case|fail(ed)?\b/i.test(text)) return { score: null, pass: false };
   if (/通过|合格|命中|正确|符合|good[\s_-]*case|pass(ed)?\b/i.test(text)) return { score: null, pass: true };
   return { score: null, pass: null };
 }

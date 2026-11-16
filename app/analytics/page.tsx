@@ -348,15 +348,15 @@ export default function AnalyticsPage() {
   );
 }
 
-// 结果构成：两步评测（生成 → 评审）下按 命中 / 未命中 / 异常 展示明细构成
+// 结果构成：两步评测（生成 → 评审）下按 正确 / 错误 / 异常 展示明细构成
 function ResultBreakdown({ run }: { run: RunRow }) {
   const total = run.matched + run.mismatched + run.parseFailed + run.apiFailed;
   if (total === 0) {
     return <div className="text-xs text-slate-400">该次运行没有可统计的评测明细。</div>;
   }
   const segs = [
-    { label: '命中', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
-    { label: '未命中', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
+    { label: '正确', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
+    { label: '错误', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
     { label: '解析异常', value: run.parseFailed, cls: 'bg-amber-400', text: 'text-amber-600' },
     { label: 'API 异常', value: run.apiFailed, cls: 'bg-slate-400', text: 'text-slate-500' },
   ].filter((s) => s.value > 0);
@@ -431,8 +431,8 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
               <th className="px-5 py-3">Prompt</th>
               <th className="px-5 py-3">模型</th>
               <th className="px-5 py-3">准确率</th>
-              <th className="px-5 py-3 text-right">命中</th>
-              <th className="px-5 py-3 text-right">未命中</th>
+              <th className="px-5 py-3 text-right">正确</th>
+              <th className="px-5 py-3 text-right">错误</th>
               <th className="px-5 py-3 text-right">异常</th>
               <th className="px-5 py-3 text-right">评测次数</th>
               <th className="px-5 py-3 text-right">操作</th>
