@@ -140,7 +140,7 @@ type RunInput = {
   systemPrompt: string;
   runScope: RunScope;
   caseIds?: string[];
-  filters?: { status?: string; severity?: string; search?: string };
+  filters?: { status?: string; severity?: string; search?: string; problemType?: string };
   concurrency: number;
   retryCount: number;
   reasoningEffort?: ReasoningEffort | null;
@@ -307,6 +307,10 @@ async function getRunnableCases(input: RunInput) {
   if (input.runScope === 'filtered' && input.filters) {
     if (input.filters.status) runnable = runnable.filter((item) => String(item.status) === input.filters?.status);
     if (input.filters.severity) runnable = runnable.filter((item) => String(item.severity) === input.filters?.severity);
+    if (input.filters.problemType) {
+      const pt = input.filters.problemType;
+      runnable = runnable.filter((item) => Array.isArray(item.problem_types) && (item.problem_types as unknown[]).map(String).includes(pt));
+    }
     if (input.filters.search) {
       const search = input.filters.search.toLowerCase();
       runnable = runnable.filter((item) => `${item.sample_id} ${item.label_comment || ''}`.toLowerCase().includes(search));
