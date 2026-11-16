@@ -215,6 +215,8 @@ export type AvailableModel = {
   ownedBy: string;
   contextWindow: number | null;
   maxOutputTokens: number | null;
+  /** 是否处于隐藏状态（仅 includeDisabled=true 的调用会带 true，用于「恢复隐藏」） */
+  disabled?: boolean;
 };
 
 const MODELS_CACHE_TTL_MS = 60_000;
@@ -254,7 +256,7 @@ export function displayModelName(id: string): string {
     .join('-');
 }
 
-export async function listAvailableModels(force = false): Promise<AvailableModel[]> {
+export async function listAvailableModels(force = false, includeDisabled = false): Promise<AvailableModel[]> {
   const settings = await loadModelApiSettings(force);
   let gatewayModels: AvailableModel[] = [];
   let gatewayError: Error | null = null;
@@ -290,7 +292,8 @@ export async function listAvailableModels(force = false): Promise<AvailableModel
     }
   }
 
-  // 自定义模型置顶合并（同 id 以自定义为准），隐藏模型过滤
+  // 自定义模型置顶合并（同 id 以自定义为准）。隐藏模型默认过滤；
+  // includeDisabled=true 时保留隐藏模型并标记 disabled（供「模型配置」页恢复隐藏用）。
   const disabled = new Set(settings.disabledModels);
   const custom: AvailableModel[] = settings.customModels.map((item) => ({
     id: item.id,
@@ -303,7 +306,8 @@ export async function listAvailableModels(force = false): Promise<AvailableModel
     ...custom,
     ...gatewayModels.filter((item) => !custom.some((c) => c.id === item.id)),
   ]
-    .filter((item) => !disabled.has(item.id))
+    .filter((item) => includeDisabled || !disabled.has(item.id))
+    .map((item) => (includeDisabled ? { ...item, disabled: disabled.has(item.id) } : item))
     .sort((a, b) => a.id.localeCompare(b.id));
 
   if (merged.length === 0 && gatewayError) {

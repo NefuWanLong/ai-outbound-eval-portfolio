@@ -79,7 +79,8 @@ export default function ModelsConfigPage() {
     setModelsLoading(true);
     setModelsError('');
     try {
-      const res = await fetch(`/api/models${force ? '?refresh=1' : ''}`);
+      // includeHidden=1：把隐藏模型也列出来（标记 disabled），否则藏了就找不回来
+      const res = await fetch(`/api/models?includeHidden=1${force ? '&refresh=1' : ''}`);
       const data = await res.json();
       if (!res.ok || data.error) {
         setModelsError(String(data.error || '加载模型列表失败'));
@@ -210,6 +211,13 @@ export default function ModelsConfigPage() {
 
   const disabledSet = new Set(settings?.disabledModels || []);
   const customIds = new Set((settings?.customModels || []).map((item) => item.id));
+
+  // 展示列表 = 接口返回的模型 + 隐藏清单里有但列表没有的 ID（兜底，保证隐藏的总能恢复）
+  const modelIds = new Set(models.map((item) => item.id));
+  const orphanHiddenRows: ModelRow[] = (settings?.disabledModels || [])
+    .filter((id) => !modelIds.has(id))
+    .map((id) => ({ id, name: id }));
+  const displayModels = [...models, ...orphanHiddenRows];
 
   return (
     <main className="flex min-h-screen bg-slate-100 text-slate-950">
@@ -404,12 +412,26 @@ export default function ModelsConfigPage() {
               <div>
                 <h2 className="font-bold">模型列表</h2>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  来自模型网关 /models 与自定义模型的合并结果。可隐藏暂时不用的模型（不影响历史运行记录）。
+                  来自模型网关 /models 与自定义模型的合并结果。隐藏的模型会置灰留在列表中，点「启用」即可恢复显示（不影响历史运行记录）。
                 </p>
               </div>
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
-                {models.length} 个模型{disabledSet.size > 0 ? ` · 隐藏 ${disabledSet.size}` : ''}
-              </span>
+              <div className="flex items-center gap-2">
+                {disabledSet.size > 0 && (
+                  <button
+                    onClick={async () => {
+                      const ok = await saveSettings({ disabledModels: [] }, '已恢复全部隐藏模型');
+                      if (ok) await loadModels(true);
+                    }}
+                    disabled={!isAdmin || saving}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    全部启用
+                  </button>
+                )}
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
+                  {displayModels.length} 个模型{disabledSet.size > 0 ? ` · 隐藏 ${disabledSet.size}` : ''}
+                </span>
+              </div>
             </div>
 
             {modelsError && (
@@ -422,7 +444,7 @@ export default function ModelsConfigPage() {
               <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-sm font-semibold text-slate-500">
                 <Loader2 className="h-4 w-4 animate-spin" />加载模型列表…
               </div>
-            ) : models.length === 0 ? (
+            ) : displayModels.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">
                 暂无可用模型。请检查 API 配置，或在上方添加自定义模型。
               </div>
@@ -439,7 +461,7 @@ export default function ModelsConfigPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {models.map((item) => {
+                    {displayModels.map((item) => {
                       const hidden = disabledSet.has(item.id);
                       return (
                         <tr key={item.id} className={`border-b border-slate-100 ${hidden ? 'opacity-50' : ''}`}>
