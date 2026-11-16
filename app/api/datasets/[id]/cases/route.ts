@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { computeCaseState, normalizeSeverity } from '@/lib/case-utils';
+import { computeCaseState, normalizeSeverity, hasTargetTurnContent } from '@/lib/case-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 
 function mapCase(row: Record<string, unknown>, includeDetail = false) {
@@ -93,7 +93,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const targetTurn = body.targetTurn ?? {};
   const state = computeCaseState({
     hasMessages: messages.length > 0,
-    hasTargetTurn: Boolean(targetTurn && Object.keys(targetTurn).length > 0),
+    hasTargetTurn: hasTargetTurnContent(targetTurn),
   });
 
   const existing = await queryOne<Record<string, unknown>>(

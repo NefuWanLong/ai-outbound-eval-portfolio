@@ -51,12 +51,14 @@ export async function POST(request: Request) {
   if (denied) return denied;
   const body = await request.json();
   if (!body.promptId || !body.datasetId || !body.systemPrompt) return NextResponse.json({ error: 'promptId, datasetId and systemPrompt are required' }, { status: 400 });
-  if (!String(body.model || '').trim()) return NextResponse.json({ error: 'model is required：请先选择模型' }, { status: 400 });
+  if (!String(body.model || '').trim()) return NextResponse.json({ error: 'model is required：请先选择第二步评测模型' }, { status: 400 });
+  if (!String(body.generatorModel || '').trim()) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
   const run = await executeEvaluationRun({
     promptId: String(body.promptId),
     datasetId: String(body.datasetId),
     model: String(body.model || ''),
+    generatorModel: String(body.generatorModel || ''),
     systemPrompt: String(body.systemPrompt),
     runScope: body.runScope || 'single',
     caseIds: Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined,

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { parseYamlDataset, computeCaseState, normalizeSeverity, type YamlSample } from '@/lib/case-utils';
+import { parseYamlDataset, computeCaseState, normalizeSeverity, normalizeProblemTypes, parseProblemTypeKey, hasTargetTurnContent, type YamlSample } from '@/lib/case-utils';
 import { guardAdmin } from '@/lib/current-user';
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -44,6 +44,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   let successCount = 0;
   let errorCount = 0;
   const results: Array<{ sampleId: string; action: string; error?: string }> = [];
+  const seenProblemTypes = new Set<string>();
 
   for (const sample of samples) {
     try {
@@ -58,10 +59,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const targetTurn = sample.target_turn ?? {};
       const state = computeCaseState({
         hasMessages: messages.length > 0,
-        hasTargetTurn: Boolean(targetTurn && Object.keys(targetTurn).length > 0),
+        hasTargetTurn: hasTargetTurnContent(targetTurn),
       });
 
-      const problemTypes = sample.label?.problem_types ?? [];
+      const problemTypes = normalizeProblemTypes(sample.label?.problem_types ?? []);
+      for (const item of problemTypes) seenProblemTypes.add(item);
       const severity = normalizeSeverity(sample.label?.severity);
       const labelComment = sample.label?.comment || null;
       const expectedBehavior = sample.label?.expected_behavior || null;
@@ -121,6 +123,29 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     [batch?.id, successCount, errorCount, JSON.stringify({ fileName, parseErrors: errors, results })]
   );
 
+  // 新问题类型自动入字典，并按"一个类型一个分组"建 Prompt 分组
+  for (const display of Array.from(seenProblemTypes)) {
+    const { code, name } = parseProblemTypeKey(display);
+    try {
+      if (code) {
+        await queryOne(
+          `insert into jotl97ayswo1_problem_type_dict (code, name, display, sort_order)
+           values ($1, $2, $3, $4)
+           on conflict (code) do update set name = excluded.name, display = excluded.display`,
+          [code, name, display, Number(code) || 0]
+        );
+      }
+      await queryOne(
+        `insert into jotl97ayswo1_prompt_groups (name, description)
+         values ($1, $2)
+         on conflict (name) do nothing`,
+        [display, `问题类型「${display}」的 Prompt 分组`]
+      );
+    } catch {
+      // 字典 / 分组注册失败不阻塞导入结果
+    }
+  }
+
   return NextResponse.json({
     success: true,
     total: samples.length,
@@ -129,5 +154,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     parseErrors: errors,
     results,
     batchId: batch?.id,
+    problemTypes: Array.from(seenProblemTypes),
   });
 }

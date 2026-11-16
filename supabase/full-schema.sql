@@ -77,6 +77,22 @@ create table if not exists jotl97ayswo1_problem_type_dict (
   created_at timestamptz not null default now()
 );
 
+insert into jotl97ayswo1_problem_type_dict (code, name, display, sort_order) values
+  ('05', '死循环', '05｜死循环', 5),
+  ('06', '家长提问后答非所问', '06｜家长提问后答非所问', 6),
+  ('10', '说明与指引不清晰/不完整', '10｜说明与指引不清晰/不完整', 10),
+  ('13', '无效方法重复/故障恢复不当', '13｜无效方法重复/故障恢复不当', 13),
+  ('16', '应暂停、转接或结束时，仍继续推进', '16｜应暂停、转接或结束时，仍继续推进', 16),
+  ('20', '品牌知识错误', '20｜品牌知识错误', 20),
+  ('99', '其他', '其他', 99)
+on conflict (code) do nothing;
+
+-- 按问题类型建 Prompt 分组（一个类型一个分组）
+insert into jotl97ayswo1_prompt_groups (name, description)
+select display, '问题类型「' || display || '」的 Prompt 分组'
+from jotl97ayswo1_problem_type_dict
+on conflict (name) do nothing;
+
 create table if not exists jotl97ayswo1_import_batches (
   id uuid primary key default gen_random_uuid(),
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
@@ -97,7 +113,10 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
   -- provider 仅作历史兼容，不再区分 Codex / Claude；所有模型统一走 OpenAI 兼容接口。
   provider text not null default 'model',
+  -- 第二步评测模型（judge，配 Prompt 评第一步输出）
   model text not null,
+  -- 第一步生成模型（跑 case 生成 assistant 回复）
+  generator_model text,
   run_scope text not null default 'single' check (run_scope in ('single', 'all', 'filtered', 'selected')),
   concurrency integer not null default 3,
   retry_count integer not null default 1,
@@ -123,8 +142,15 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   case_db_id uuid references jotl97ayswo1_cases(id) on delete set null,
   case_id text not null,
   expected_label text,
+  -- 第一步生成模型输出（与 generator_output 一致，历史兼容）
   raw_model_output text,
+  generator_output text,
+  generator_matched boolean,
+  -- 第二步评测模型的评审输出
+  judge_output text,
+  judge_score numeric,
   predicted_label text,
+  -- 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配
   matched boolean,
   status text not null default 'pending' check (status in ('pending', 'running', 'retrying', 'completed', 'failed', 'parse_failed', 'skipped')),
   latency_ms integer,
@@ -132,6 +158,13 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   retry_attempts integer not null default 0,
   created_at timestamptz not null default now()
 );
+
+-- 幂等升级：两步评测模型拆分（已有库补列；新库上为 no-op）
+alter table jotl97ayswo1_evaluation_runs add column if not exists generator_model text;
+alter table jotl97ayswo1_evaluation_run_items add column if not exists generator_output text;
+alter table jotl97ayswo1_evaluation_run_items add column if not exists generator_matched boolean;
+alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_output text;
+alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_score numeric;
 
 create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
 create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);

@@ -90,6 +90,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     matrixBatchId: row.matrix_batch_id ? String(row.matrix_batch_id) : null,
     datasetId: String(row.dataset_id),
     model: String(row.model),
+    generatorModel: row.generator_model ? String(row.generator_model) : null,
     runScope: row.run_scope as RunScope,
     concurrency: Number(row.concurrency),
     retryCount: Number(row.retry_count),
@@ -115,7 +116,10 @@ type RunInput = {
   promptVersionId?: string | null;
   matrixBatchId?: string | null;
   datasetId: string;
+  /** 第二步评测模型（judge，配 Prompt 评第一步输出） */
   model: string;
+  /** 第一步生成模型（跑 case 生成 assistant 回复） */
+  generatorModel: string;
   systemPrompt: string;
   runScope: RunScope;
   caseIds?: string[];
@@ -124,6 +128,69 @@ type RunInput = {
   retryCount: number;
   reasoningEffort?: ReasoningEffort | null;
 };
+
+// ── 两步评测：第一步生成 + 第二步评审 ──
+
+/** 第一步生成模型的默认 system prompt：把 messages(+user_prompt) 喂给模型生成本轮 assistant 回复 */
+const DEFAULT_GENERATOR_SYSTEM_PROMPT = '你是一名电话外呼对话助手。请根据对话上下文与用户最新输入，生成本轮 assistant 的回复。只输出回复内容本身，不要输出任何解释或前缀。';
+
+/** 第一步输入：messages + user_prompt（作为最新一轮用户输入） */
+function buildGeneratorMessages(messages: DialogueMessage[], userPrompt: string): ChatMessage[] {
+  const chat: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
+  const prompt = String(userPrompt || '').trim();
+  if (prompt) chat.push({ role: 'user', content: prompt });
+  return chat;
+}
+
+/**
+ * 第二步输入：输入（仅供参考）+ 模型输出（唯一评判对象）。
+ * 输入仅作为参考写进 prompt，评审只针对输出结果。
+ */
+function buildJudgeInput(input: { messages: DialogueMessage[]; userPrompt: string; generatorOutput: string }): string {
+  const lines: string[] = [];
+  lines.push('【输入（仅供参考，不作为评判对象）】');
+  if (input.messages.length === 0) {
+    lines.push('（无历史对话）');
+  } else {
+    for (const m of input.messages) lines.push(`[${m.role}] ${m.content}`);
+  }
+  const prompt = String(input.userPrompt || '').trim();
+  if (prompt) lines.push(`[user_prompt] ${prompt}`);
+  lines.push('');
+  lines.push('【模型输出（唯一评判对象）】');
+  lines.push(input.generatorOutput || '（空）');
+  return lines.join('\n');
+}
+
+/** 从第二步评审输出里尽力解析结论：score / pass */
+export function parseJudgeVerdict(output: string): { score: number | null; pass: boolean | null } {
+  const text = String(output || '');
+  const jsonMatch = text.match(/\{[\s\S]*?\}/);
+  if (jsonMatch) {
+    try {
+      const obj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+      let score: number | null = null;
+      if (typeof obj.score === 'number' && Number.isFinite(obj.score)) score = obj.score;
+      else if (typeof obj.score === 'string' && obj.score.trim() && !Number.isNaN(Number(obj.score))) score = Number(obj.score);
+      let pass: boolean | null = null;
+      if (typeof obj.pass === 'boolean') pass = obj.pass;
+      else if (typeof obj.passed === 'boolean') pass = obj.passed;
+      else if (typeof obj.result === 'boolean') pass = obj.result;
+      else if (typeof obj.verdict === 'string') {
+        const v = obj.verdict.trim().toLowerCase();
+        if (['pass', 'passed', 'ok', 'good', '通过', '合格'].includes(v)) pass = true;
+        else if (['fail', 'failed', 'bad', '不通过', '不合格'].includes(v)) pass = false;
+      }
+      if (pass === null && score !== null) pass = score >= 6;
+      return { score, pass };
+    } catch {
+      // JSON 不完整则回退关键词
+    }
+  }
+  if (/不通过|不合格|fail(ed)?\b/i.test(text)) return { score: null, pass: false };
+  if (/通过|合格|pass(ed)?\b/i.test(text)) return { score: null, pass: true };
+  return { score: null, pass: null };
+}
 
 // 文本相似度比较（归一化后精确匹配）
 function normalizeText(text: string): string {
@@ -196,10 +263,10 @@ export async function createEvaluationRun(input: RunInput) {
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'running',$10,$11,$12,$13,$14::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,$15::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 
@@ -224,8 +291,8 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
       const targetTurn = (item.target_turn || {}) as TargetTurn;
       const originalText = targetTurn.original_text || '';
+      const userPrompt = targetTurn.user_prompt || '';
       const messages = (item.messages || []) as DialogueMessage[];
-      const chatMessages: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
       await query(
         `update jotl97ayswo1_evaluation_run_items
          set status = 'running'
@@ -233,44 +300,100 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         [runId, item.id]
       );
 
-      const retryResult = await runWithRetry(
-        () => runEvaluation({ model: input.model, systemPrompt: input.systemPrompt, messages: chatMessages, reasoningEffort: input.reasoningEffort || undefined }),
+      const onRetry = async (attempt: number) => {
+        await query(
+          `update jotl97ayswo1_evaluation_run_items
+           set status = 'retrying', retry_attempts = $3
+           where run_id = $1 and case_db_id = $2`,
+          [runId, item.id, attempt]
+        );
+      };
+
+      // ── 第一步：生成模型跑 case，生成本轮 assistant 回复 ──
+      const genRetry = await runWithRetry(
+        () => runEvaluation({
+          model: input.generatorModel,
+          systemPrompt: DEFAULT_GENERATOR_SYSTEM_PROMPT,
+          messages: buildGeneratorMessages(messages, userPrompt),
+          reasoningEffort: input.reasoningEffort || undefined,
+        }),
         input.retryCount,
-        async (attempt) => {
-          await query(
-            `update jotl97ayswo1_evaluation_run_items
-             set status = 'retrying', retry_attempts = $3
-             where run_id = $1 and case_db_id = $2`,
-            [runId, item.id, attempt]
-          );
-        }
+        onRetry
       );
 
-      if (!retryResult.ok) {
-        const message = retryResult.error instanceof Error ? retryResult.error.message : 'Model API failed';
+      if (!genRetry.ok) {
+        const message = genRetry.error instanceof Error ? genRetry.error.message : 'Generator model API failed';
         await query(
           `update jotl97ayswo1_evaluation_run_items
            set status = 'failed', error_message = $3, retry_attempts = $4
            where run_id = $1 and case_db_id = $2`,
-          [runId, item.id, message, retryResult.attempts]
+          [runId, item.id, `第一步生成失败: ${message}`, genRetry.attempts]
         );
         await refreshRunCounts(runId);
         return;
       }
 
-      const result = retryResult.value;
-      const isParseFailed = !result.rawModelOutput || !result.rawModelOutput.trim();
-      const matched = isParseFailed ? null : computeTextMatch(result.rawModelOutput, originalText);
+      const generatorOutput = genRetry.value.rawModelOutput || '';
+      const generatorLatency = genRetry.value.latencyMs || 0;
+      const generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, originalText) : null;
+
+      // ── 第二步：Prompt + 评测模型，只评第一步输出（输入仅作参考）──
+      const judgeRetry = await runWithRetry(
+        () => runEvaluation({
+          model: input.model,
+          systemPrompt: input.systemPrompt,
+          messages: [{ role: 'user', content: buildJudgeInput({ messages, userPrompt, generatorOutput }) }],
+          reasoningEffort: input.reasoningEffort || undefined,
+        }),
+        input.retryCount,
+        onRetry
+      );
+
+      if (!judgeRetry.ok) {
+        const message = judgeRetry.error instanceof Error ? judgeRetry.error.message : 'Judge model API failed';
+        await query(
+          `update jotl97ayswo1_evaluation_run_items
+           set status = 'failed', error_message = $3, retry_attempts = $4,
+               generator_output = $5, raw_model_output = $5, predicted_label = $5, generator_matched = $6
+           where run_id = $1 and case_db_id = $2`,
+          [runId, item.id, `第二步评测失败: ${message}`, genRetry.attempts + judgeRetry.attempts, generatorOutput, generatorMatched]
+        );
+        await refreshRunCounts(runId);
+        return;
+      }
+
+      const judgeOutput = judgeRetry.value.rawModelOutput || '';
+      const verdict = parseJudgeVerdict(judgeOutput);
+      const isParseFailed = !generatorOutput.trim();
+      // 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配
+      const matched = verdict.pass ?? generatorMatched;
+
       await query(
         `update jotl97ayswo1_evaluation_run_items
          set raw_model_output = $3,
-             predicted_label = $4,
-             matched = $5,
-             status = $6,
-             latency_ms = $7,
-             retry_attempts = $8
+             generator_output = $3,
+             generator_matched = $4,
+             judge_output = $5,
+             judge_score = $6,
+             predicted_label = $7,
+             matched = $8,
+             status = $9,
+             latency_ms = $10,
+             retry_attempts = $11
          where run_id = $1 and case_db_id = $2`,
-        [runId, item.id, result.rawModelOutput, result.rawModelOutput, matched, isParseFailed ? 'parse_failed' : 'completed', result.latencyMs, retryResult.attempts]
+        [
+          runId,
+          item.id,
+          generatorOutput,
+          generatorMatched,
+          judgeOutput,
+          verdict.score,
+          generatorOutput,
+          matched,
+          isParseFailed ? 'parse_failed' : 'completed',
+          generatorLatency + (judgeRetry.value.latencyMs || 0),
+          genRetry.attempts + judgeRetry.attempts,
+        ]
       );
       await refreshRunCounts(runId);
     });
@@ -300,9 +423,13 @@ export async function executeEvaluationRun(input: RunInput) {
 }
 
 export interface SingleCaseEvaluationInput {
+  /** 第二步评测模型（judge） */
   model: string;
+  /** 第一步生成模型 */
+  generatorModel: string;
   systemPrompt: string;
   messages: ChatMessage[];
+  userPrompt?: string;
   originalText: string;
   reasoningEffort?: ReasoningEffort | null;
   retryCount?: number;
@@ -311,6 +438,10 @@ export interface SingleCaseEvaluationInput {
 export interface SingleCaseEvaluationResult {
   status: 'completed' | 'parse_failed' | 'failed';
   generatedText: string | null;
+  generatorOutput: string | null;
+  generatorMatched: boolean | null;
+  judgeOutput: string | null;
+  judgeScore: number | null;
   matched: boolean | null;
   rawModelOutput: string | null;
   errorMessage: string | null;
@@ -318,30 +449,72 @@ export interface SingleCaseEvaluationResult {
   retryAttempts: number;
 }
 
-// 临时单 case 评测：只跑模型、算文本匹配，不写任何数据库记录。
+// 临时单 case 评测（两步）：第一步生成、第二步评审，不写任何数据库记录。
 export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput): Promise<SingleCaseEvaluationResult> {
   const retryCount = Math.max(0, Math.min(2, input.retryCount ?? 1));
-  const retryResult = await runWithRetry(
-    () => runEvaluation({ model: input.model, systemPrompt: input.systemPrompt, messages: input.messages, reasoningEffort: input.reasoningEffort || undefined }),
+  const dialogueMessages: DialogueMessage[] = input.messages.map((m) => ({ role: m.role as DialogueMessage['role'], content: m.content }));
+  const userPrompt = String(input.userPrompt || '');
+
+  // ── 第一步：生成 ──
+  const genRetry = await runWithRetry(
+    () => runEvaluation({
+      model: input.generatorModel,
+      systemPrompt: DEFAULT_GENERATOR_SYSTEM_PROMPT,
+      messages: buildGeneratorMessages(dialogueMessages, userPrompt),
+      reasoningEffort: input.reasoningEffort || undefined,
+    }),
     retryCount
   );
 
-  if (!retryResult.ok) {
-    const message = retryResult.error instanceof Error ? retryResult.error.message : 'Model API failed';
-    return { status: 'failed', generatedText: null, matched: null, rawModelOutput: null, errorMessage: message, latencyMs: null, retryAttempts: retryResult.attempts };
+  if (!genRetry.ok) {
+    const message = genRetry.error instanceof Error ? genRetry.error.message : 'Model API failed';
+    return {
+      status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
+      judgeOutput: null, judgeScore: null, matched: null, rawModelOutput: null,
+      errorMessage: `第一步生成失败: ${message}`, latencyMs: null, retryAttempts: genRetry.attempts,
+    };
   }
 
-  const result = retryResult.value;
-  const isParseFailed = !result.rawModelOutput || !result.rawModelOutput.trim();
-  const matched = isParseFailed ? null : computeTextMatch(result.rawModelOutput, input.originalText);
+  const generatorOutput = genRetry.value.rawModelOutput || '';
+  const generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, input.originalText) : null;
+
+  // ── 第二步：评审 ──
+  const judgeRetry = await runWithRetry(
+    () => runEvaluation({
+      model: input.model,
+      systemPrompt: input.systemPrompt,
+      messages: [{ role: 'user', content: buildJudgeInput({ messages: dialogueMessages, userPrompt, generatorOutput }) }],
+      reasoningEffort: input.reasoningEffort || undefined,
+    }),
+    retryCount
+  );
+
+  if (!judgeRetry.ok) {
+    const message = judgeRetry.error instanceof Error ? judgeRetry.error.message : 'Model API failed';
+    return {
+      status: 'failed', generatedText: generatorOutput, generatorOutput, generatorMatched,
+      judgeOutput: null, judgeScore: null, matched: generatorMatched, rawModelOutput: generatorOutput,
+      errorMessage: `第二步评测失败: ${message}`, latencyMs: genRetry.value.latencyMs, retryAttempts: genRetry.attempts + judgeRetry.attempts,
+    };
+  }
+
+  const judgeOutput = judgeRetry.value.rawModelOutput || '';
+  const verdict = parseJudgeVerdict(judgeOutput);
+  const isParseFailed = !generatorOutput.trim();
+  const matched = verdict.pass ?? generatorMatched;
+
   return {
     status: isParseFailed ? 'parse_failed' : 'completed',
-    generatedText: result.rawModelOutput,
+    generatedText: generatorOutput,
+    generatorOutput,
+    generatorMatched,
+    judgeOutput,
+    judgeScore: verdict.score,
     matched,
-    rawModelOutput: result.rawModelOutput,
+    rawModelOutput: generatorOutput,
     errorMessage: null,
-    latencyMs: result.latencyMs,
-    retryAttempts: retryResult.attempts,
+    latencyMs: (genRetry.value.latencyMs || 0) + (judgeRetry.value.latencyMs || 0),
+    retryAttempts: genRetry.attempts + judgeRetry.attempts,
   };
 }
 
@@ -353,6 +526,10 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
     caseId: String(row.case_id),
     expectedLabel: row.expected_label ? String(row.expected_label) : null,
     rawModelOutput: row.raw_model_output ? String(row.raw_model_output) : null,
+    generatorOutput: row.generator_output ? String(row.generator_output) : (row.raw_model_output ? String(row.raw_model_output) : null),
+    generatorMatched: row.generator_matched === null || row.generator_matched === undefined ? null : row.generator_matched === true,
+    judgeOutput: row.judge_output ? String(row.judge_output) : null,
+    judgeScore: row.judge_score === null || row.judge_score === undefined ? null : Number(row.judge_score),
     predictedLabel: row.predicted_label ? String(row.predicted_label) : null,
     matched: row.matched === null ? null : row.matched === true,
     status: row.status as EvaluationRunItemRecord['status'],

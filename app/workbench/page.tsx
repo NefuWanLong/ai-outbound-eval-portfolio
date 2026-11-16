@@ -56,6 +56,7 @@ type WorkbenchPrefs = {
   datasetId?: string;
   selectedPromptIds?: string[];
   selectedModels?: string[];
+  generatorModel?: string;
   search?: string;
   statusFilter?: string;
   severityFilter?: string;
@@ -184,6 +185,7 @@ export default function WorkbenchPage() {
   const [selectedDatasetId, setSelectedDatasetId] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
+  const [generatorModel, setGeneratorModel] = useState('');
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
@@ -302,6 +304,7 @@ export default function WorkbenchPage() {
     if (Array.isArray(prefs.selectedModels)) {
       setSelectedModels(prefs.selectedModels.filter((item): item is string => typeof item === 'string' && Boolean(item)));
     }
+    if (prefs.generatorModel) setGeneratorModel(prefs.generatorModel);
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.statusFilter !== undefined) setStatusFilter(prefs.statusFilter);
@@ -346,6 +349,8 @@ export default function WorkbenchPage() {
       const list: AvailableModel[] = Array.isArray(data.models) ? data.models : [];
       setAvailableModels(list);
       setSelectedModels((current) => current.filter((id) => list.some((item) => item.id === id)));
+      // 第一步生成模型：保留仍可用的选择，否则默认第一个
+      setGeneratorModel((current) => (current && list.some((item) => item.id === current) ? current : (list[0]?.id || '')));
     } catch (error) {
       setModelsError(error instanceof Error ? error.message : '加载模型列表失败');
     } finally {
@@ -364,6 +369,7 @@ export default function WorkbenchPage() {
       datasetId: selectedDatasetId,
       selectedPromptIds,
       selectedModels,
+      generatorModel,
       search,
       statusFilter,
       severityFilter,
@@ -372,7 +378,7 @@ export default function WorkbenchPage() {
       reasoningEffort,
       systemPrompt,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, search, statusFilter, severityFilter, concurrency, retryCount, reasoningEffort, systemPrompt]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, search, statusFilter, severityFilter, concurrency, retryCount, reasoningEffort, systemPrompt]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -677,7 +683,11 @@ export default function WorkbenchPage() {
     }
     const matrixModels = selectedModels;
     if (matrixModels.length === 0) {
-      setMessage('请先在模型配置中选择至少一个模型');
+      setMessage('请先在模型配置中选择至少一个第二步评测模型');
+      return;
+    }
+    if (!generatorModel) {
+      setMessage('请先在模型配置中选择第一步生成模型');
       return;
     }
     const estimatedTotal = scope === 'single'
@@ -705,6 +715,7 @@ export default function WorkbenchPage() {
           datasetId: selectedDatasetId,
           prompts: matrixPrompts.map((promptId) => ({ promptId })),
           models: matrixModels.map((id) => ({ model: id })),
+          generatorModel,
           runScope: scope,
           caseIds: ids,
           filters: { status: statusFilter, severity: severityFilter, search },
@@ -1082,14 +1093,29 @@ export default function WorkbenchPage() {
 
                   <div className="rounded-xl border border-slate-200 bg-white p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <div className="text-xs font-bold text-slate-500">模型配置</div>
+                      <div className="text-xs font-bold text-slate-500">模型配置（两步评测）</div>
                       <Badge tone="blue">{selectedModels.length} 已选</Badge>
                     </div>
+
+                    <label className="mb-2 block text-[11px] font-bold text-slate-500">
+                      第一步生成模型（跑 case 生成回复）
+                      <select
+                        value={generatorModel}
+                        onChange={(e) => setGeneratorModel(e.target.value)}
+                        disabled={modelsLoading || availableModels.length === 0}
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700"
+                      >
+                        <option value="">{modelsLoading ? '加载中…' : '请选择生成模型'}</option>
+                        {availableModels.map((item) => (
+                          <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>
+                        ))}
+                      </select>
+                    </label>
 
                     <div className="rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                          可用模型 {availableModels.length > 0 ? `(${availableModels.length})` : ''}
+                          第二步评测模型（配 Prompt 评输出）{availableModels.length > 0 ? ` (${availableModels.length})` : ''}
                         </span>
                         <div className="flex items-center gap-1">
                           <button
@@ -1140,8 +1166,8 @@ export default function WorkbenchPage() {
                     </div>
                     <div className="mt-2 text-[11px] leading-4 text-slate-500">
                       {selectedModels.length === 0
-                        ? '尚未选择模型，请勾选要参与评测的模型。'
-                        : '将按 Prompt × 模型生成多次 Run。'}
+                        ? '尚未选择评测模型，请勾选第二步要参与评测的模型。'
+                        : `第一步生成模型：${generatorModel || '未选'}；将按 Prompt × 评测模型生成多次 Run。`}
                     </div>
                   </div>
 

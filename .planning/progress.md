@@ -30,3 +30,12 @@
 - **前端页面更新**：workbench（severity 筛选替代 label 筛选）、runs/[id]（展示 target_turn/messages/originalText）、debug（messages 数组替代 caseJson）。
 - **删除旧路由**：import-json/import-csv 已删除（全新替换）。
 - **Build 验证**：`pnpm run build` 编译通过，26 个页面正常生成，无 TypeScript 错误。
+
+## 2026-11-16
+
+- **YAML 导入优化（对齐 evalset.yaml）**：`lib/case-utils.ts` 重写自定义解析器——支持无 `---` 分隔的多 case（按顶格 `sample_id:` 边界切块）、`messages: []` 空消息、块标量 `|-`、引号数字/ISO 时间戳/`<THINK>` 内容等边界；`normalizeProblemType(s)` 统一 `NN｜name`（全角｜）格式，`其他`↔99；`computeCaseState` 允许空 messages 只要有 target_turn 即可测；`serializeYamlSample` 输出与 evalset.yaml 同构（数字/布尔不加引号、数值字符串加引号，往返无损，14/14 样本验证通过，`scripts/test-yaml-parse.ts` 保留作回归工具）。
+- **复制功能优化**：`app/runs/[id]/page.tsx` case 详情新增「复制 YAML」（buildSampleYaml → serializeYamlSample）；`app/datasets/page.tsx` case 详情弹窗新增「复制 YAML」按钮 + YAML 预览区，粘贴导入弹窗提示支持无分隔符多 sample。
+- **按问题类型建 Prompt 分组（一类一组）**：迁移 `20261113120000_problem_type_groups_and_two_step_eval.sql` 补字典 16/20 两个新类型，并按字典 display 批量建 7 个 Prompt 分组；`import-yaml/route.ts` 对导入遇到的新问题类型自动入字典 + 建分组（on conflict do nothing）。
+- **两步评测模型拆分**：Step1 `generator_model` 跑 case 生成回复（DEFAULT_GENERATOR_SYSTEM_PROMPT + buildGeneratorMessages），Step2 `model`（judge）+ Prompt 只评输出（buildJudgeInput 输入仅作参考），`matched` 优先 `parseJudgeVerdict` 评审结论、未判定回退第一步文本比对；runs/matrix、runs POST、single-case-eval 均要求 generatorModel；run_items 新增 generator_output/generator_matched/judge_output/judge_score。
+- **前端两步展示**：workbench「模型配置（两步评测）」拆为第一步生成模型 + 第二步评测模型多选；runs/[id] 头部显示「第一步生成模型 / 第二步评测模型」，详情为生成面板 + 评审面板，RetestPanel 三列（Prompt/生成模型/评测模型）。
+- **验证**：`pnpm run db:init` 成功（full-schema 补幂等 alter table add column，已有库升级出 5 个新列），DB 实查 7 个问题类型分组 + 字典 16/20 就位；`pnpm run build` 通过（修复 import-yaml Set 迭代需 Array.from 的 TS 报错）；dev-server.log 无应用报错（仅 3 次热编译瞬态 Manifest 空告警，随后请求均 200）。

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
-import { computeCaseState, normalizeSeverity } from '@/lib/case-utils';
+import { computeCaseState, normalizeSeverity, hasTargetTurnContent } from '@/lib/case-utils';
 import { guardAdmin } from '@/lib/current-user';
 
 function mapCase(row: Record<string, unknown>) {
@@ -45,7 +45,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const targetTurn = body.targetTurn !== undefined ? body.targetTurn : existing.target_turn;
   const state = computeCaseState({
     hasMessages: Array.isArray(messages) && messages.length > 0,
-    hasTargetTurn: Boolean(targetTurn && typeof targetTurn === 'object' && Object.keys(targetTurn).length > 0),
+    hasTargetTurn: hasTargetTurnContent(targetTurn),
   });
 
   const sampleId = body.sampleId !== undefined ? String(body.sampleId).trim() : existing.sample_id;

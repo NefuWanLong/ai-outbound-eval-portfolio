@@ -48,6 +48,8 @@ export async function POST(request: Request) {
   const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined;
   const filters = body.filters || undefined;
   const matrixBatchId = crypto.randomUUID();
+  const generatorModel = String(body.generatorModel || '').trim();
+  if (!generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
   const runs = [];
   for (const promptInput of normalizedPrompts) {
@@ -69,6 +71,7 @@ export async function POST(request: Request) {
         matrixBatchId,
         datasetId,
         model: modelInput.model,
+        generatorModel,
         systemPrompt: String(prompt.draft_system_prompt || ''),
         runScope,
         caseIds,

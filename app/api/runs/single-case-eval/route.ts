@@ -15,13 +15,15 @@ export async function POST(request: Request) {
   const promptId = String(body.promptId || '');
   const caseId = String(body.caseId || '');
   const model = String(body.model || '').trim();
+  const generatorModel = String(body.generatorModel || '').trim();
   const retryCount = Math.max(0, Math.min(2, Number(body.retryCount ?? 1)));
   const reasoningEffort = isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : null;
 
   if (!datasetId) return NextResponse.json({ error: 'datasetId is required' }, { status: 400 });
   if (!promptId) return NextResponse.json({ error: 'promptId is required' }, { status: 400 });
   if (!caseId) return NextResponse.json({ error: 'caseId is required' }, { status: 400 });
-  if (!model) return NextResponse.json({ error: 'model is required' }, { status: 400 });
+  if (!model) return NextResponse.json({ error: 'model is required：请先选择第二步评测模型' }, { status: 400 });
+  if (!generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
   const prompt = await queryOne<{ draft_system_prompt: string | null }>(
     'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
@@ -46,8 +48,10 @@ export async function POST(request: Request) {
 
   const result = await runSingleCaseEvaluation({
     model,
+    generatorModel,
     systemPrompt: String(prompt.draft_system_prompt || ''),
     messages: chatMessages,
+    userPrompt: targetTurn.user_prompt || '',
     originalText: targetTurn.original_text || '',
     reasoningEffort,
     retryCount,

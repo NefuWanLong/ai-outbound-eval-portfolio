@@ -124,7 +124,10 @@ export interface EvaluationRunRecord {
   promptVersionId: string | null;
   matrixBatchId: string | null;
   datasetId: string;
+  /** 第二步评测模型（judge，配 Prompt 评第一步输出） */
   model: string;
+  /** 第一步生成模型（跑 case 生成 assistant 回复） */
+  generatorModel: string | null;
   runScope: RunScope;
   concurrency: number;
   retryCount: number;
@@ -150,8 +153,16 @@ export interface EvaluationRunItemRecord {
   caseDbId: string | null;
   caseId: string;
   expectedLabel: string | null;
+  /** 第一步生成模型输出（与 generatorOutput 一致，历史兼容） */
   rawModelOutput: string | null;
+  generatorOutput: string | null;
+  /** 第一步输出与 original_text 的文本匹配 */
+  generatorMatched: boolean | null;
+  /** 第二步评测模型的评审输出 */
+  judgeOutput: string | null;
+  judgeScore: number | null;
   predictedLabel: string | null;
+  /** 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配 */
   matched: boolean | null;
   status: RunItemStatus;
   latencyMs: number | null;

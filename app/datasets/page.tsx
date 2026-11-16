@@ -4,8 +4,10 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 're
 import {
   BarChart3,
   AlertTriangle,
+  Check,
   CheckCircle2,
   ClipboardPaste,
+  Copy,
   Database,
   FileText,
   PanelLeftClose,
@@ -22,6 +24,7 @@ import {
 import { AppSidebar } from '@/components/AppSidebar';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
+import { serializeYamlSample } from '@/lib/case-utils';
 
 type Dataset = {
   id: string;
@@ -119,6 +122,65 @@ function ReviewBadge({ review }: { review: string | null }) {
   if (!review) return <span className="text-slate-400">-</span>;
   const cls = review === 'approved' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600';
   return <span className={`inline-flex rounded-md border px-2 py-1 text-xs font-semibold ${cls}`}>{review}</span>;
+}
+
+function CopyButton({ text, label = '复制', className = '' }: { text: string; label?: string; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleCopy(); }}
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${copied ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700'} ${className}`}
+    >
+      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      {copied ? '已复制' : label}
+    </button>
+  );
+}
+
+function buildCaseYaml(item: CaseItem) {
+  return serializeYamlSample({
+    sample_id: item.sampleId,
+    messages: (item.messages || []).map((m) => ({
+      role: (String(m.role || 'user').toLowerCase() as 'user' | 'assistant' | 'system') || 'user',
+      content: String(m.content ?? ''),
+    })),
+    target_turn: {
+      turn: Number(item.targetTurn?.turn || 0),
+      role: String(item.targetTurn?.role || 'assistant'),
+      original_text: String(item.targetTurn?.original_text ?? ''),
+      user_prompt: String(item.targetTurn?.user_prompt ?? ''),
+      note: String(item.targetTurn?.note ?? ''),
+    },
+    label: {
+      problem_types: item.problemTypes || [],
+      severity: item.severity || null,
+      comment: item.labelComment || '',
+      expected_behavior: item.expectedBehavior || '',
+    },
+    context_range: { mode: item.contextMode || 'full' },
+    meta: item.meta || {},
+  });
 }
 
 export default function DatasetsPage() {
@@ -675,7 +737,7 @@ export default function DatasetsPage() {
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
             <div className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl">
               <h2 className="text-lg font-bold">粘贴 YAML 文本导入</h2>
-              <p className="mt-1 text-sm text-slate-500">粘贴 YAML 内容，支持单个或多个 sample（用 --- 分隔）。</p>
+              <p className="mt-1 text-sm text-slate-500">粘贴 YAML 内容，支持单个或多个 sample（可用 --- 分隔，或多个 sample_id 顶格连续排列，如 evalset.yaml）。</p>
               <textarea value={yamlText} onChange={(e) => setYamlText(e.target.value)} className="mt-4 h-96 w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-5 text-slate-100" placeholder={'sample_id: case_001_1\nmessages:\n  - role: assistant\n    content: ...\ntarget_turn:\n  turn: 1\n  ...'} />
               <div className="mt-4 flex justify-end gap-2">
                 <button onClick={() => setYamlTextOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold">取消</button>
@@ -760,7 +822,10 @@ export default function DatasetsPage() {
               <div className="border-b border-slate-200 bg-slate-50 px-6 py-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xl font-bold">Case 详情 <span className="font-mono text-blue-700">{detailCase.sampleId}</span></h2>
-                  <button onClick={() => setDetailCase(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700">关闭</button>
+                  <div className="flex items-center gap-2">
+                    <CopyButton text={buildCaseYaml(detailCase)} label="复制 YAML" />
+                    <button onClick={() => setDetailCase(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700">关闭</button>
+                  </div>
                 </div>
               </div>
               <div className="flex-1 space-y-4 overflow-y-auto p-6 text-sm">
@@ -792,6 +857,13 @@ export default function DatasetsPage() {
                     <div className="mt-2"><div className="text-[10px] text-slate-400">user_prompt</div><div>{detailCase.targetTurn?.user_prompt}</div></div>
                     {detailCase.targetTurn?.note && <div className="mt-2"><div className="text-[10px] text-slate-400">note</div><div>{detailCase.targetTurn.note}</div></div>}
                   </div>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs text-slate-400">完整 case（YAML，与 evalset.yaml 同构，可直接复制）</div>
+                    <CopyButton text={buildCaseYaml(detailCase)} label="复制 YAML" />
+                  </div>
+                  <pre className="mt-1 max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-5 text-slate-100">{buildCaseYaml(detailCase)}</pre>
                 </div>
               </div>
             </div>
