@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
+import { createOrReusePromptVersion } from '@/lib/run-utils';
 import { normalizeTags } from '@/lib/case-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 
@@ -33,6 +34,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const { id } = await params;
   const body = await request.json();
   const groupId = body.groupId === undefined ? null : body.groupId;
+  const draftContent = body.draftSystemPrompt ?? body.systemPrompt;
   const prompt = await queryOne<Record<string, unknown>>(
     `update jotl97ayswo1_prompts set
       group_id = coalesce($2, group_id),
@@ -42,9 +44,19 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       draft_system_prompt = coalesce($6, draft_system_prompt),
       updated_at = now()
      where id = $1 returning *`,
-    [id, groupId, body.name ? String(body.name).trim() : null, body.description ? String(body.description) : null, normalizeTags(body.tags), body.draftSystemPrompt ?? body.systemPrompt]
+    [id, groupId, body.name ? String(body.name).trim() : null, body.description ? String(body.description) : null, normalizeTags(body.tags), draftContent]
   );
   if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
+
+  // 保存即沉淀版本（内容哈希去重：内容不变不会产生新版本），供工作台版本切换与运行追溯
+  if (draftContent != null && String(draftContent).trim()) {
+    await createOrReusePromptVersion({
+      promptId: id,
+      systemPrompt: String(draftContent),
+      note: '保存快照',
+      versionType: 'manual',
+    });
+  }
   return NextResponse.json({ prompt: mapPrompt(prompt) });
 }
 

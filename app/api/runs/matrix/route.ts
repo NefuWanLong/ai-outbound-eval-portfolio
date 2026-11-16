@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
-import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility } from '@/lib/run-utils';
+import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, createOrReusePromptVersion } from '@/lib/run-utils';
 import { isReasoningEffort } from '@/lib/model-gateway';
 import { normalizeGeneratorFieldVisibility } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
@@ -12,6 +12,8 @@ type MatrixModelInput = {
 
 type PromptInput = {
   promptId: string;
+  /** 钉住的 Prompt 版本（空 = 最新草稿，并沉淀 run_snapshot 供追溯） */
+  promptVersionId?: string | null;
 };
 
 export async function POST(request: Request) {
@@ -27,7 +29,10 @@ export async function POST(request: Request) {
   if (models.length === 0) return NextResponse.json({ error: 'models is required' }, { status: 400 });
 
   const normalizedPrompts = prompts
-    .map((item) => ({ promptId: String(item.promptId || '') }))
+    .map((item) => ({
+      promptId: String(item.promptId || ''),
+      promptVersionId: item.promptVersionId ? String(item.promptVersionId) : null,
+    }))
     .filter((item) => item.promptId);
   // 兼容两种入参：["model-a"] 或 [{ model: "model-a" }]
   const normalizedModels: MatrixModelInput[] = models
@@ -82,10 +87,33 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Prompt not found: ${promptInput.promptId}` }, { status: 404 });
     }
 
+    // 解析本次运行的 Prompt 版本：
+    // - 钉住版本：用该版本的 system_prompt，并把 prompt_version_id 记到 run 上
+    // - 最新（缺省）：用 draft_system_prompt，并沉淀 run_snapshot（内容哈希去重），保证每个 run 可追溯
+    let systemPrompt = String(prompt.draft_system_prompt || '');
+    let promptVersionId: string | null = null;
+    if (promptInput.promptVersionId) {
+      const version = await queryOne<Record<string, unknown>>(
+        'select id, system_prompt from jotl97ayswo1_prompt_versions where id = $1 and prompt_id = $2',
+        [promptInput.promptVersionId, promptInput.promptId]
+      );
+      if (!version) {
+        return NextResponse.json({ error: `Prompt 版本 not found: ${promptInput.promptVersionId}` }, { status: 404 });
+      }
+      systemPrompt = String(version.system_prompt || '');
+      promptVersionId = String(version.id);
+    } else if (systemPrompt.trim()) {
+      promptVersionId = await createOrReusePromptVersion({
+        promptId: promptInput.promptId,
+        systemPrompt,
+        versionType: 'run_snapshot',
+      });
+    }
+
     for (const modelInput of normalizedModels) {
       const run = await startEvaluationRun({
         promptId: promptInput.promptId,
-        promptVersionId: null,
+        promptVersionId,
         matrixBatchId,
         datasetId,
         model: modelInput.model,
@@ -93,7 +121,7 @@ export async function POST(request: Request) {
         generatorPromptId,
         generatorSystemPrompt,
         generatorFieldVisibility,
-        systemPrompt: String(prompt.draft_system_prompt || ''),
+        systemPrompt,
         runScope,
         caseIds,
         filters,

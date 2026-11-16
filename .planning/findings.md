@@ -36,3 +36,10 @@
 - 防泄漏设计原则：生成模型输入白名单构造（只收明确可见的模块），敏感字段（original_text 参考答案 / expected_behavior / 标注）默认不进输入；「开关打开」表示用户显式同意以「case 参考信息」块注入，且块前标注来源，避免与用户话术混淆。
 - 配置随 Run 落库（generator_field_visibility jsonb）保证可追溯：事后能回答「这次 run 生成模型到底看到了什么」；老 run 的 null 按默认（=历史行为 messages+user_prompt）解释，兼容无缝。
 - 开关语义：messages/userPrompt 是核心生成输入（至少开一个，API 校验拒绝全关）；其余 6 个模块是可选参考信息。文本比对（original_text）和评审（judge）不受此开关影响——开关只管第一步生成模型的输入面。
+
+## 2026-11-16 Prompt 版本语义（工作台版本切换）
+
+- 「最新」必须解析到 `draft_system_prompt` 而不是「最新版本行」：draft 是可编辑真源，若解析到版本行，（a）编辑 draft 后不落版本就运行会用旧内容，（b）内容回退再保存会复用旧哈希行、使「最新版本行」时间序错乱。版本行只是历史快照（保存快照 / run-snapshot），不承载「最新」语义。
+- 版本按 `unique(prompt_id, content_hash)` 去重复用：重复保存同内容不产生新版本；run_snapshot 与 manual 同内容也会复用同一行——`prompt_version_id` 指向「该内容」的版本即达到追溯目的。
+- 版本选择状态（promptId → 'latest' | versionId）持久化后需容错：版本被删/换设备不同步时，UI 高亮与提交都按「查无此版本 → 回退最新」处理，不阻塞运行。
+- 分组=维度的全维度评测布局：维度行竖排 + 每行版本 chips 把「选哪个维度」和「用哪个版本」两个决策合并到一处；空维度灰显保留（提示该维度缺 Prompt），避免全维度评测时漏维度而不自知。

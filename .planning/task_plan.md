@@ -90,6 +90,15 @@
 - UI：workbench「生成模型配置（第一步）」内嵌「生成可见的 Case 内容」面板（8 个 switch + 敏感徽章 + 仅核心字段重置）；run 详情展示可见/隐藏清单徽章；RetestPanel 重测沿用本次 Run 的可见性配置
 - 验证：`scripts/test-generator-visibility.ts` 23/23；db:init / tsc / build 通过；页面全 200、dev-server.log 0 报错
 
+### Phase 14: 工作台 Prompt 维度列表与版本切换 - complete
+- 背景：后续要按「Prompt 分组 = 评测维度」做全维度评测；用户要求竖排展示所有维度、默认用最新版本、行内可点选历史版本
+- UI：workbench「评测模型的 Prompt」由「分组下拉 + 单组复选」改为竖排维度列表——所有分组（维度）依次展示，空分组灰显「暂无 Prompt」；每行 = 复选框（多选保留）+ Prompt 名（点击设为当前）+ 版本 chips（「最新」默认 + 历史版本，点击即切换）；「全选维度/清空选择」全组切换；汇总卡片 chips 显示所选版本
+- 版本语义：「最新」= draft_system_prompt（Prompt 管理的编辑立即生效，不依赖版本行）；钉住版本 = 该版本 system_prompt；版本丢失自动回退「最新」
+- 持久化：WorkbenchPrefs v3 增量字段 `promptVersionChoices`（promptId → 'latest' | versionId）
+- 版本沉淀：PUT /api/prompts/[id] 保存草稿时调用 `createOrReusePromptVersion`（内容哈希去重，`note='保存快照'`，versionType=manual）——内容不变不产生新版本
+- matrix API：`PromptInput` 增加 `promptVersionId?`；钉住版本校验归属后用该版本内容并记 `prompt_version_id`；缺省（最新）用 draft 并沉淀 `run_snapshot`（空内容不沉淀）保证每个 run 可追溯
+- 验证：tsc 通过、build 通过、/workbench 200；DB 冒烟 4/4（哈希去重复用同版本、新内容新版本、v-/run-snapshot- 自动命名、版本归属校验）后清理
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转

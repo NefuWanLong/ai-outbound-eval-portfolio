@@ -13,7 +13,8 @@ import {
 } from '@/lib/prompt-eval-types';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
-type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
+type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; versionCount?: number; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
+type PromptVersion = { id: string; promptId: string; versionName: string; systemPrompt: string; note: string | null; versionType: string; contentHash: string; createdAt: string };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; sampleId: string; problemTypes: string[]; severity: string | null; labelComment: string | null; status: string; testable: boolean };
 
@@ -71,6 +72,8 @@ type WorkbenchPrefs = {
   promptId?: string;
   datasetId?: string;
   selectedPromptIds?: string[];
+  /** 评测 Prompt 版本选择（promptId → 'latest' | versionId；缺省/非法 = 最新） */
+  promptVersionChoices?: Record<string, string>;
   selectedModels?: string[];
   generatorModel?: string;
   /** 第一步生成模型 Prompt（可选，空 = zero-shot） */
@@ -209,6 +212,19 @@ function getCaseStatusMeta(status: string) {
   return map[status] || { label: status || '未知', tone: 'slate' };
 }
 
+/** 版本 chip 文案：自动名（run-snapshot-/v-时间戳）缩短展示，手动名原样（超长截断） */
+function formatVersionChipLabel(version: Pick<PromptVersion, 'id' | 'versionName'>): string {
+  const name = String(version.versionName || '');
+  if (name.startsWith('run-snapshot-')) {
+    const ts = name.slice('run-snapshot-'.length);
+    return ts.length >= 8 ? `快照 ${ts.slice(4, 8)}` : '快照';
+  }
+  if (/^v-\d{10,}$/.test(name)) {
+    return `v ${name.slice(4, 8)}`;
+  }
+  return name.length > 14 ? `${name.slice(0, 14)}…` : (name || version.id.slice(0, 8));
+}
+
 export default function WorkbenchPage() {
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [groups, setGroups] = useState<PromptGroup[]>([]);
@@ -216,7 +232,6 @@ export default function WorkbenchPage() {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [cases, setCases] = useState<CaseItem[]>([]);
   const [selectedPromptId, setSelectedPromptId] = useState('');
-  const [selectedGroupId, setSelectedGroupId] = useState('');
   const [selectedDatasetId, setSelectedDatasetId] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
@@ -225,6 +240,10 @@ export default function WorkbenchPage() {
   const [generatorPromptId, setGeneratorPromptId] = useState('');
   /** 生成模型可见字段开关（默认：只给历史对话 + 用户输入，敏感字段全隐藏） */
   const [generatorFieldVisibility, setGeneratorFieldVisibility] = useState<GeneratorFieldVisibility>(DEFAULT_GENERATOR_FIELD_VISIBILITY);
+  /** 各 Prompt 的版本列表（版本切换 chips 用） */
+  const [promptVersions, setPromptVersions] = useState<Record<string, PromptVersion[]>>({});
+  /** 各 Prompt 选择的版本（'latest' = 最新草稿，或具体 versionId） */
+  const [promptVersionChoices, setPromptVersionChoices] = useState<Record<string, string>>({});
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
@@ -284,14 +303,9 @@ export default function WorkbenchPage() {
       const savedPrefs = readWorkbenchPrefs();
       const promptId = promptList.some((item) => item.id === (savedPrefs.promptId || '')) ? String(savedPrefs.promptId || '') : selectedPromptId;
       const datasetId = datasetList.some((item) => item.id === (savedPrefs.datasetId || '')) ? String(savedPrefs.datasetId || '') : selectedDatasetId;
-      const prompt = promptList.find((item) => item.id === promptId);
-      const groupId = prompt?.groupId && groupList.some((item) => item.id === prompt.groupId)
-        ? prompt.groupId
-        : groupList[0]?.id || '';
-      const nextPromptId = prompt?.groupId === groupId
+      const nextPromptId = promptList.some((item) => item.id === promptId)
         ? promptId
-        : promptList.find((item) => item.groupId === groupId)?.id || promptList[0]?.id || '';
-      setSelectedGroupId(groupId);
+        : promptList[0]?.id || '';
       setSelectedPromptId(nextPromptId);
       setSelectedPromptIds((current) => {
         const savedIds = Array.isArray(savedPrefs.selectedPromptIds) ? savedPrefs.selectedPromptIds : current;
@@ -305,6 +319,21 @@ export default function WorkbenchPage() {
         const savedId = String(savedPrefs.generatorPromptId || current || '');
         return savedId && promptList.some((item) => item.id === savedId) ? savedId : '';
       });
+
+      // 拉取有版本历史的 Prompt 版本列表（版本切换 chips 用）
+      const versionTargets = promptList.filter((item) => (item.versionCount || 0) > 0);
+      const versionEntries = await Promise.all(
+        versionTargets.map(async (item) => {
+          try {
+            const res = await fetch(`/api/prompts/${item.id}/versions`);
+            const data = await res.json();
+            return [item.id, res.ok && Array.isArray(data.versions) ? (data.versions as PromptVersion[]) : []] as const;
+          } catch {
+            return [item.id, [] as PromptVersion[]] as const;
+          }
+        })
+      );
+      setPromptVersions(Object.fromEntries(versionEntries));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '加载失败');
     }
@@ -346,6 +375,7 @@ export default function WorkbenchPage() {
     if (prefs.generatorPromptId) setGeneratorPromptId(prefs.generatorPromptId);
     if (prefs.generatorFieldVisibility) setGeneratorFieldVisibility(normalizeGeneratorFieldVisibility(prefs.generatorFieldVisibility));
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
+    if (prefs.promptVersionChoices && typeof prefs.promptVersionChoices === 'object') setPromptVersionChoices(prefs.promptVersionChoices);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.problemTypeFilter !== undefined) setProblemTypeFilter(prefs.problemTypeFilter);
     if (prefs.severityFilter !== undefined) setSeverityFilter(prefs.severityFilter);
@@ -419,6 +449,7 @@ export default function WorkbenchPage() {
       promptId: selectedPromptId,
       datasetId: selectedDatasetId,
       selectedPromptIds,
+      promptVersionChoices,
       selectedModels,
       generatorModel,
       generatorPromptId,
@@ -430,7 +461,7 @@ export default function WorkbenchPage() {
       retryCount,
       reasoningEffort,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, promptVersionChoices, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -650,8 +681,7 @@ export default function WorkbenchPage() {
       prompts: prompts.filter((prompt) => prompt.groupId === group.id),
     }));
   }, [groups, prompts]);
-  const selectedPromptGroup = selectedGroupId || selectedPrompt?.groupId || groups[0]?.id || '';
-  const selectedGroup = groups.find((group) => group.id === selectedPromptGroup);
+  const allPromptsChecked = prompts.length > 0 && prompts.every((item) => selectedPromptIds.includes(item.id));
   const stats = useMemo(
     () => ({
       total: selectedDataset?.totalCases || cases.length,
@@ -663,8 +693,6 @@ export default function WorkbenchPage() {
   function selectPrompt(promptId: string) {
     setSelectedPromptId(promptId);
     setSelectedPromptIds((current) => current.includes(promptId) ? current : [...current, promptId]);
-    const prompt = prompts.find((item) => item.id === promptId);
-    if (prompt && prompt.groupId) setSelectedGroupId(prompt.groupId);
   }
 
   function togglePrompt(promptId: string) {
@@ -679,6 +707,22 @@ export default function WorkbenchPage() {
       }
       return [...current, promptId];
     });
+  }
+
+  /** 全维度勾选/清空（分组 = 维度） */
+  function toggleAllPrompts() {
+    const allIds = prompts.map((item) => item.id);
+    setSelectedPromptIds(allPromptsChecked ? [] : allIds);
+    if (allPromptsChecked) {
+      setSelectedPromptId('');
+    } else if (allIds.length > 0 && !allIds.includes(selectedPromptId)) {
+      setSelectedPromptId(allIds[0]);
+    }
+  }
+
+  /** 切换某个 Prompt 的运行版本（'latest' = 最新草稿） */
+  function setPromptVersionChoice(promptId: string, choice: string) {
+    setPromptVersionChoices((current) => ({ ...current, [promptId]: choice }));
   }
 
   function toggleMatrixModel(modelValue: string) {
@@ -742,7 +786,12 @@ export default function WorkbenchPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           datasetId: selectedDatasetId,
-          prompts: matrixPrompts.map((promptId) => ({ promptId })),
+          prompts: matrixPrompts.map((promptId) => {
+            // 版本选择：'latest'/未选 = 最新草稿；钉住版本 = 传 promptVersionId（丢失时回退最新）
+            const choice = promptVersionChoices[promptId] || 'latest';
+            const pinned = choice !== 'latest' && (promptVersions[promptId] || []).some((item) => item.id === choice);
+            return pinned ? { promptId, promptVersionId: choice } : { promptId };
+          }),
           models: matrixModels.map((id) => ({ model: id })),
           generatorModel,
           // 第一步生成 Prompt 可选：不选 = zero-shot（不带 system prompt）
@@ -829,15 +878,21 @@ export default function WorkbenchPage() {
                 <div className="mt-2 text-xl font-black text-slate-950">未选择</div>
               ) : (
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {selectedPromptList.map((prompt) => (
-                    <span
-                      key={prompt.id}
-                      title={prompt.name}
-                      className={`max-w-full truncate rounded-lg px-2 py-1 text-xs font-bold ${prompt.id === selectedPromptId ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
-                    >
-                      {prompt.name}
-                    </span>
-                  ))}
+                  {selectedPromptList.map((prompt) => {
+                    const choice = promptVersionChoices[prompt.id] || 'latest';
+                    const pinnedVersion = choice !== 'latest' ? (promptVersions[prompt.id] || []).find((item) => item.id === choice) : undefined;
+                    const versionLabel = pinnedVersion ? formatVersionChipLabel(pinnedVersion) : '最新';
+                    return (
+                      <span
+                        key={prompt.id}
+                        title={`${prompt.name} · ${versionLabel}`}
+                        className={`max-w-full truncate rounded-lg px-2 py-1 text-xs font-bold ${prompt.id === selectedPromptId ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
+                      >
+                        {prompt.name}
+                        <span className={`ml-1 font-medium ${prompt.id === selectedPromptId ? 'text-blue-100' : 'text-slate-400'}`}>· {versionLabel}</span>
+                      </span>
+                    );
+                  })}
                 </div>
               )}
               <div className="mt-2 text-xs text-slate-500">生成 Prompt：{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot（不带 system prompt）'}</div>
@@ -1067,80 +1122,86 @@ export default function WorkbenchPage() {
                   <div>
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">评测模型的 Prompt</div>
-                      <Badge tone="blue">{selectedPrompt ? selectedGroup?.name || selectedPrompt.groupName || '未分组' : '未选择'}</Badge>
+                      <Badge tone="blue">已选 {selectedPromptIds.length} 个</Badge>
                     </div>
                     {groups.length === 0 ? (
                       <div className="rounded-lg bg-slate-100 px-2 py-2 text-xs text-slate-500">暂无 Prompt 分组，请先到 Prompt 管理中新建分组。</div>
                     ) : (
-                      <select
-                        value={selectedPromptGroup}
-                        onChange={(e) => {
-                          const groupId = e.target.value;
-                          setSelectedGroupId(groupId);
-                          const firstPrompt = promptsByGroup.find((item) => item.id === groupId)?.prompts[0];
-                          if (firstPrompt) selectPrompt(firstPrompt.id);
-                        }}
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"
-                      >
-                        {groups.map((group) => {
-                          const count = promptsByGroup.find((item) => item.id === group.id)?.prompts.length || 0;
-                          return (
-                            <option key={group.id} value={group.id}>
-                              {group.name}（{count} 个 Prompt）
-                            </option>
-                          );
-                        })}
-                      </select>
-                    )}
-                    {selectedGroup?.description && (
-                      <div className="mt-1.5 truncate text-[11px] text-slate-400" title={selectedGroup.description}>{selectedGroup.description}</div>
-                    )}
-
-                    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
-                        <div>
-                          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">选择评测 Prompt</div>
-                          <div className="mt-0.5 text-[11px] text-slate-400">第二步评审用，可多选做矩阵对比。</div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
+                          <div>
+                            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">按维度选择 Prompt</div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">每个分组 = 一个评测维度；默认用最新版本，点击版本 chip 可切换历史版本。</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={toggleAllPrompts}
+                            className="rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
+                          >
+                            {allPromptsChecked ? '清空选择' : '全选维度'}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const groupPrompts = promptsByGroup.find((group) => group.id === selectedPromptGroup)?.prompts || [];
-                            const allChecked = groupPrompts.length > 0 && groupPrompts.every((prompt) => selectedPromptIds.includes(prompt.id));
-                            setSelectedPromptIds((current) => allChecked
-                              ? current.filter((id) => !groupPrompts.some((prompt) => prompt.id === id))
-                              : Array.from(new Set([...current, ...groupPrompts.map((prompt) => prompt.id)])));
-                          }}
-                          className="rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
-                        >
-                          切换全选
-                        </button>
-                      </div>
-                      <div className="max-h-40 overflow-auto p-2">
-                        {promptsByGroup.find((group) => group.id === selectedPromptGroup)?.prompts.map((prompt) => {
-                          const checked = selectedPromptIds.includes(prompt.id);
-                          const active = selectedPromptId === prompt.id;
-                          return (
-                            <div key={prompt.id} className={`flex min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
-                              <input
-                                type="checkbox"
-                                className="h-3.5 w-3.5"
-                                checked={checked}
-                                onChange={() => togglePrompt(prompt.id)}
-                                aria-label={`选择 ${prompt.name} 参与评测`}
-                              />
-                              <button type="button" onClick={() => selectPrompt(prompt.id)} className="min-w-0 flex-1 text-left">
-                                <span className="block truncate font-semibold text-slate-800">{prompt.name}</span>
-                                <span className="block truncate text-[10px] text-slate-400">{active ? '当前' : '点击设为当前'}</span>
-                              </button>
+                        <div className="max-h-80 overflow-auto p-2">
+                          {promptsByGroup.map((group) => (
+                            <div key={group.id} className="mb-1.5 last:mb-0">
+                              <div className="flex items-center gap-2 px-2 py-1" title={group.description || undefined}>
+                                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{group.name}</span>
+                                <span className="text-[10px] text-slate-400">{group.prompts.length} 个 Prompt</span>
+                              </div>
+                              {group.prompts.length === 0 ? (
+                                <div className="rounded-md border border-dashed border-slate-200 bg-white/60 px-2 py-1.5 text-[11px] text-slate-400">暂无 Prompt</div>
+                              ) : (
+                                group.prompts.map((prompt) => {
+                                  const checked = selectedPromptIds.includes(prompt.id);
+                                  const active = selectedPromptId === prompt.id;
+                                  const versions = promptVersions[prompt.id] || [];
+                                  const choice = promptVersionChoices[prompt.id] || 'latest';
+                                  const activeChoice = choice !== 'latest' && versions.some((item) => item.id === choice) ? choice : 'latest';
+                                  return (
+                                    <div key={prompt.id} className={`mb-1 rounded-md px-2 py-1.5 ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}>
+                                      <div className="flex min-h-8 items-center gap-2">
+                                        <input
+                                          type="checkbox"
+                                          className="h-3.5 w-3.5"
+                                          checked={checked}
+                                          onChange={() => togglePrompt(prompt.id)}
+                                          aria-label={`选择 ${prompt.name} 参与评测`}
+                                        />
+                                        <button type="button" onClick={() => selectPrompt(prompt.id)} className="min-w-0 flex-1 text-left">
+                                          <span className="block truncate text-xs font-semibold text-slate-800">{prompt.name}</span>
+                                        </button>
+                                        {active && <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">当前</span>}
+                                      </div>
+                                      <div className="mt-1 flex flex-wrap items-center gap-1 pl-6">
+                                        <button
+                                          type="button"
+                                          onClick={() => setPromptVersionChoice(prompt.id, 'latest')}
+                                          title="跟随 Prompt 最新草稿（Prompt 管理中的编辑立即生效）"
+                                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${activeChoice === 'latest' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                                        >
+                                          最新
+                                        </button>
+                                        {versions.map((version) => (
+                                          <button
+                                            key={version.id}
+                                            type="button"
+                                            onClick={() => setPromptVersionChoice(prompt.id, version.id)}
+                                            title={`${version.versionName}${version.versionType === 'run_snapshot' ? '（运行快照）' : ''}`}
+                                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${activeChoice === version.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                                          >
+                                            {formatVersionChipLabel(version)}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })
+                              )}
                             </div>
-                          );
-                        })}
-                        {(promptsByGroup.find((group) => group.id === selectedPromptGroup)?.prompts.length || 0) === 0 && (
-                          <div className="rounded-lg border border-dashed border-slate-200 bg-white p-3 text-xs text-slate-500">该分组暂无 Prompt。</div>
-                        )}
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    )}
                     <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
                       评测 Prompt 必须让模型<b className="text-slate-500">输出评审结论</b>（JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"pass":true/false}'}</code>，或 通过/不通过、正确/错误、goodcase/badcase）；解析不到结论时会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在「通用｜评审模板」分组选用「评审模板（输出结论）」。
                     </div>
