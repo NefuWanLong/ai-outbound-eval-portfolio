@@ -338,15 +338,25 @@ export default function DatasetsPage() {
     setDetailCase(full);
   }
 
-  function openEditCase(item: CaseItem) {
-    setEditCaseItem(item);
-    setEditSampleId(item.sampleId);
-    setEditProblemTypes(item.problemTypes || []);
-    setEditSeverity(item.severity || '');
-    setEditLabelComment(item.labelComment || '');
-    setEditExpectedBehavior(item.expectedBehavior || '');
-    setEditMessagesJson(item.messages ? JSON.stringify(item.messages, null, 2) : '[]');
-    setEditTargetTurnJson(item.targetTurn ? JSON.stringify(item.targetTurn, null, 2) : '{}');
+  async function openEditCase(item: CaseItem) {
+    // 列表接口默认不返回 messages/targetTurn（瘦身），编辑前先拉完整数据，
+    // 否则表单里是 [] / {}，直接保存会把真实对话数据覆盖成空。
+    let full = item;
+    try {
+      const res = await fetch(`/api/datasets/${selectedId}/cases?includeDetail=1&search=${encodeURIComponent(item.sampleId)}`);
+      const data = await res.json();
+      full = (data.cases || []).find((c: CaseItem) => c.id === item.id) || item;
+    } catch {
+      // 拉取失败时退回列表数据（可能为空），不阻塞弹窗打开
+    }
+    setEditCaseItem(full);
+    setEditSampleId(full.sampleId);
+    setEditProblemTypes(full.problemTypes || []);
+    setEditSeverity(full.severity || '');
+    setEditLabelComment(full.labelComment || '');
+    setEditExpectedBehavior(full.expectedBehavior || '');
+    setEditMessagesJson(full.messages ? JSON.stringify(full.messages, null, 2) : '[]');
+    setEditTargetTurnJson(full.targetTurn ? JSON.stringify(full.targetTurn, null, 2) : '{}');
   }
 
   async function saveCase(event?: FormEvent) {
