@@ -128,6 +128,8 @@ export interface EvaluationRunRecord {
   model: string;
   /** 第一步生成模型（跑 case 生成 assistant 回复） */
   generatorModel: string | null;
+  /** 第一步生成模型 Prompt（空 = zero-shot 不带 system prompt） */
+  generatorPromptId: string | null;
   runScope: RunScope;
   concurrency: number;
   retryCount: number;

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { queryRows } from '@/lib/db';
+import { queryOne, queryRows } from '@/lib/db';
 import { executeEvaluationRun, toRunRecord } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 import { isReasoningEffort } from '@/lib/model-gateway';
@@ -54,11 +54,25 @@ export async function POST(request: Request) {
   if (!String(body.model || '').trim()) return NextResponse.json({ error: 'model is required：请先选择第二步评测模型' }, { status: 400 });
   if (!String(body.generatorModel || '').trim()) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
+  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）
+  const generatorPromptId = body.generatorPromptId ? String(body.generatorPromptId) : null;
+  let generatorSystemPrompt = body.generatorSystemPrompt != null ? String(body.generatorSystemPrompt) : '';
+  if (generatorPromptId && !generatorSystemPrompt) {
+    const generatorPrompt = await queryOne<{ draft_system_prompt: string | null }>(
+      'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+      [generatorPromptId]
+    );
+    if (!generatorPrompt) return NextResponse.json({ error: '生成 Prompt not found' }, { status: 404 });
+    generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+  }
+
   const run = await executeEvaluationRun({
     promptId: String(body.promptId),
     datasetId: String(body.datasetId),
     model: String(body.model || ''),
     generatorModel: String(body.generatorModel || ''),
+    generatorPromptId,
+    generatorSystemPrompt,
     systemPrompt: String(body.systemPrompt),
     runScope: body.runScope || 'single',
     caseIds: Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined,

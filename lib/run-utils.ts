@@ -91,6 +91,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     datasetId: String(row.dataset_id),
     model: String(row.model),
     generatorModel: row.generator_model ? String(row.generator_model) : null,
+    generatorPromptId: row.generator_prompt_id ? String(row.generator_prompt_id) : null,
     runScope: row.run_scope as RunScope,
     concurrency: Number(row.concurrency),
     retryCount: Number(row.retry_count),
@@ -120,6 +121,11 @@ type RunInput = {
   model: string;
   /** 第一步生成模型（跑 case 生成 assistant 回复） */
   generatorModel: string;
+  /** 第一步生成模型 Prompt（可空：空 = zero-shot 不带 system prompt） */
+  generatorPromptId?: string | null;
+  /** 第一步生成模型 system prompt（与 generatorPromptId 对应；空 = zero-shot） */
+  generatorSystemPrompt?: string | null;
+  /** 第二步评测模型的 system prompt */
   systemPrompt: string;
   runScope: RunScope;
   caseIds?: string[];
@@ -131,8 +137,10 @@ type RunInput = {
 
 // ── 两步评测：第一步生成 + 第二步评审 ──
 
-/** 第一步生成模型的默认 system prompt：把 messages(+user_prompt) 喂给模型生成本轮 assistant 回复 */
-const DEFAULT_GENERATOR_SYSTEM_PROMPT = '你是一名电话外呼对话助手。请根据对话上下文与用户最新输入，生成本轮 assistant 的回复。只输出回复内容本身，不要输出任何解释或前缀。';
+/** 第一步生成模型 system prompt 取值：选了 Prompt 用其内容，没选 = zero-shot（空，不带 system 消息） */
+function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemPrompt'>): string {
+  return String(input.generatorSystemPrompt || '').trim();
+}
 
 /** 第一步输入：messages + user_prompt（作为最新一轮用户输入） */
 function buildGeneratorMessages(messages: DialogueMessage[], userPrompt: string): ChatMessage[] {
@@ -263,10 +271,10 @@ export async function createEvaluationRun(input: RunInput) {
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,$15::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'running',$12,$13,$14,$15,$16::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 
@@ -309,11 +317,11 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         );
       };
 
-      // ── 第一步：生成模型跑 case，生成本轮 assistant 回复 ──
+      // ── 第一步：生成模型跑 case，生成本轮 assistant 回复（未选生成 Prompt = zero-shot）──
       const genRetry = await runWithRetry(
         () => runEvaluation({
           model: input.generatorModel,
-          systemPrompt: DEFAULT_GENERATOR_SYSTEM_PROMPT,
+          systemPrompt: resolveGeneratorSystemPrompt(input),
           messages: buildGeneratorMessages(messages, userPrompt),
           reasoningEffort: input.reasoningEffort || undefined,
         }),
@@ -427,6 +435,9 @@ export interface SingleCaseEvaluationInput {
   model: string;
   /** 第一步生成模型 */
   generatorModel: string;
+  /** 第一步生成模型 system prompt（空 = zero-shot 不带 system prompt） */
+  generatorSystemPrompt?: string | null;
+  /** 第二步评测模型 system prompt */
   systemPrompt: string;
   messages: ChatMessage[];
   userPrompt?: string;
@@ -455,11 +466,11 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   const dialogueMessages: DialogueMessage[] = input.messages.map((m) => ({ role: m.role as DialogueMessage['role'], content: m.content }));
   const userPrompt = String(input.userPrompt || '');
 
-  // ── 第一步：生成 ──
+  // ── 第一步：生成（未选生成 Prompt = zero-shot）──
   const genRetry = await runWithRetry(
     () => runEvaluation({
       model: input.generatorModel,
-      systemPrompt: DEFAULT_GENERATOR_SYSTEM_PROMPT,
+      systemPrompt: resolveGeneratorSystemPrompt(input),
       messages: buildGeneratorMessages(dialogueMessages, userPrompt),
       reasoningEffort: input.reasoningEffort || undefined,
     }),

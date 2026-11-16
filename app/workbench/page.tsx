@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
-import { cachedGet, invalidateCache } from '@/lib/client-cache';
+import { cachedGet } from '@/lib/client-cache';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
 type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
@@ -29,7 +29,7 @@ type FinishedResult = {
   promptProgress: PromptProgress[];
 };
 
-const defaultSystemPrompt = '你是一个对话助手。请根据对话上下文和用户消息，生成合适的回复。';
+const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
 
 type AvailableModel = {
   id: string;
@@ -49,21 +49,20 @@ const REASONING_EFFORT_OPTIONS: Array<{ id: ReasoningEffort; label: string; note
   { id: 'high', label: 'High', note: '深度思考，最慢最贵' },
 ];
 
-const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
-
 type WorkbenchPrefs = {
   promptId?: string;
   datasetId?: string;
   selectedPromptIds?: string[];
   selectedModels?: string[];
   generatorModel?: string;
+  /** 第一步生成模型 Prompt（可选，空 = zero-shot） */
+  generatorPromptId?: string;
   search?: string;
   statusFilter?: string;
   severityFilter?: string;
   concurrency?: number;
   retryCount?: number;
   reasoningEffort?: ReasoningEffort;
-  systemPrompt?: string;
 };
 
 function readWorkbenchPrefs(): WorkbenchPrefs {
@@ -186,10 +185,11 @@ export default function WorkbenchPage() {
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [generatorModel, setGeneratorModel] = useState('');
+  /** 第一步生成模型 Prompt（空 = zero-shot 不带 system prompt） */
+  const [generatorPromptId, setGeneratorPromptId] = useState('');
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
-  const [systemPrompt, setSystemPrompt] = useState(defaultSystemPrompt);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [severityFilter, setSeverityFilter] = useState('');
@@ -199,7 +199,6 @@ export default function WorkbenchPage() {
   const [retryCount, setRetryCount] = useState(1);
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('default');
   const [running, setRunning] = useState(false);
-  const [savingPrompt, setSavingPrompt] = useState(false);
   const [message, setMessage] = useState('');
   const [currentRun, setCurrentRun] = useState<Run | null>(null);
   const [currentBatchId, setCurrentBatchId] = useState<string | null>(null);
@@ -262,11 +261,11 @@ export default function WorkbenchPage() {
       });
       setSelectedDatasetId(datasetId);
 
-      const selected = promptList.find((item) => item.id === nextPromptId);
-      const canKeepSavedSystemPrompt = Boolean(savedPrefs.systemPrompt && savedPrefs.promptId && savedPrefs.promptId === nextPromptId);
-      if (selected && !canKeepSavedSystemPrompt) {
-        setSystemPrompt(selected.draftSystemPrompt || defaultSystemPrompt);
-      }
+      // 第一步生成 Prompt：可选（空 = zero-shot），仅在仍有效时恢复
+      setGeneratorPromptId((current) => {
+        const savedId = String(savedPrefs.generatorPromptId || current || '');
+        return savedId && promptList.some((item) => item.id === savedId) ? savedId : '';
+      });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '加载失败');
     }
@@ -305,6 +304,7 @@ export default function WorkbenchPage() {
       setSelectedModels(prefs.selectedModels.filter((item): item is string => typeof item === 'string' && Boolean(item)));
     }
     if (prefs.generatorModel) setGeneratorModel(prefs.generatorModel);
+    if (prefs.generatorPromptId) setGeneratorPromptId(prefs.generatorPromptId);
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.statusFilter !== undefined) setStatusFilter(prefs.statusFilter);
@@ -312,7 +312,6 @@ export default function WorkbenchPage() {
     if (prefs.concurrency) setConcurrency(prefs.concurrency);
     if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
     if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
-    if (prefs.systemPrompt) setSystemPrompt(prefs.systemPrompt);
 
     // 恢复上一次未结束的运行进度（切换页面返回后继续轮询）
     const runState = readWorkbenchRun();
@@ -370,15 +369,15 @@ export default function WorkbenchPage() {
       selectedPromptIds,
       selectedModels,
       generatorModel,
+      generatorPromptId,
       search,
       statusFilter,
       severityFilter,
       concurrency,
       retryCount,
       reasoningEffort,
-      systemPrompt,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, search, statusFilter, severityFilter, concurrency, retryCount, reasoningEffort, systemPrompt]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, search, statusFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -603,37 +602,7 @@ export default function WorkbenchPage() {
     setSelectedPromptId(promptId);
     setSelectedPromptIds((current) => current.includes(promptId) ? current : [...current, promptId]);
     const prompt = prompts.find((item) => item.id === promptId);
-    if (prompt) {
-      if (prompt.groupId) setSelectedGroupId(prompt.groupId);
-      setSystemPrompt(prompt.draftSystemPrompt || defaultSystemPrompt);
-    }
-  }
-
-  async function savePrompt() {
-    if (!selectedPromptId) {
-      setMessage('请先在左侧选择要编辑的 Prompt');
-      return;
-    }
-    setSavingPrompt(true);
-    setMessage('');
-    try {
-      const res = await fetch(`/api/prompts/${selectedPromptId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ draftSystemPrompt: systemPrompt }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || '保存失败');
-      }
-      setPrompts((current) => current.map((item) => item.id === selectedPromptId ? { ...item, draftSystemPrompt: systemPrompt } : item));
-      invalidateCache('/api/prompts');
-      setMessage(`已保存到 Prompt「${selectedPrompt?.name || ''}」`);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '保存失败');
-    } finally {
-      setSavingPrompt(false);
-    }
+    if (prompt && prompt.groupId) setSelectedGroupId(prompt.groupId);
   }
 
   function togglePrompt(promptId: string) {
@@ -643,8 +612,6 @@ export default function WorkbenchPage() {
         if (selectedPromptId === promptId) {
           const fallback = next[0] || prompts.find((item) => item.id !== promptId)?.id || '';
           setSelectedPromptId(fallback);
-          const fallbackPrompt = prompts.find((item) => item.id === fallback);
-          if (fallbackPrompt) setSystemPrompt(fallbackPrompt.draftSystemPrompt || defaultSystemPrompt);
         }
         return next;
       }
@@ -673,7 +640,7 @@ export default function WorkbenchPage() {
       ? selectedPromptIds.filter((id) => prompts.some((item) => item.id === id))
       : selectedPromptId ? [selectedPromptId] : [];
     if (matrixPrompts.length === 0) {
-      setMessage('请先选择至少一个 Prompt');
+      setMessage('请先选择至少一个评测 Prompt');
       return;
     }
     const ids = caseId ? [caseId] : selectedCaseIds;
@@ -716,6 +683,8 @@ export default function WorkbenchPage() {
           prompts: matrixPrompts.map((promptId) => ({ promptId })),
           models: matrixModels.map((id) => ({ model: id })),
           generatorModel,
+          // 第一步生成 Prompt 可选：不选 = zero-shot（不带 system prompt）
+          generatorPromptId: generatorPromptId || null,
           runScope: scope,
           caseIds: ids,
           filters: { status: statusFilter, severity: severityFilter, search },
@@ -789,7 +758,7 @@ export default function WorkbenchPage() {
           <section className="mb-5 grid gap-4 lg:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
               <div className="flex items-center justify-between">
-                <div className="text-xs font-bold text-slate-500">选中的 Prompt</div>
+                <div className="text-xs font-bold text-slate-500">评测模型的 Prompt</div>
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">{selectedPromptList.length} 个</span>
               </div>
               {selectedPromptList.length === 0 ? (
@@ -807,7 +776,7 @@ export default function WorkbenchPage() {
                   ))}
                 </div>
               )}
-              <div className="mt-2 text-xs text-slate-500">当前编辑：{selectedPrompt?.name || '未选择'}</div>
+              <div className="mt-2 text-xs text-slate-500">生成 Prompt：{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot（不带 system prompt）'}</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
               <div className="text-xs font-bold text-slate-500">当前 Dataset</div>
@@ -1002,7 +971,33 @@ export default function WorkbenchPage() {
                 <div className="space-y-4">
                   <div>
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Prompt</div>
+                      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">生成模型的 Prompt（可选）</div>
+                      <Badge tone={generatorPromptId ? 'blue' : 'slate'}>{generatorPromptId ? '已选' : 'zero-shot'}</Badge>
+                    </div>
+                    <select
+                      value={generatorPromptId}
+                      onChange={(e) => setGeneratorPromptId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"
+                    >
+                      <option value="">不使用 Prompt（zero-shot 测试模型原始能力）</option>
+                      {promptsByGroup.map((group) => (
+                        group.prompts.length > 0 && (
+                          <optgroup key={group.id} label={group.name}>
+                            {group.prompts.map((prompt) => (
+                              <option key={prompt.id} value={prompt.id}>{prompt.name}</option>
+                            ))}
+                          </optgroup>
+                        )
+                      ))}
+                    </select>
+                    <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
+                      第一步生成模型的 system prompt；不选 = 不带 system prompt，直接测模型 zero-shot 能力。
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">评测模型的 Prompt</div>
                       <Badge tone="blue">{selectedPrompt ? selectedGroup?.name || selectedPrompt.groupName || '未分组' : '未选择'}</Badge>
                     </div>
                     {groups.length === 0 ? (
@@ -1035,8 +1030,8 @@ export default function WorkbenchPage() {
                     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                         <div>
-                          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">选择 Prompt</div>
-                          <div className="mt-0.5 text-[11px] text-slate-400">每个 Prompt 就是一个版本，可多选做矩阵对比。</div>
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">选择评测 Prompt</div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">第二步评审用，可多选做矩阵对比。</div>
                         </div>
                         <button
                           type="button"
@@ -1067,7 +1062,7 @@ export default function WorkbenchPage() {
                               />
                               <button type="button" onClick={() => selectPrompt(prompt.id)} className="min-w-0 flex-1 text-left">
                                 <span className="block truncate font-semibold text-slate-800">{prompt.name}</span>
-                                <span className="block truncate text-[10px] text-slate-400">{active ? '当前编辑' : '点击切换到编辑区'}</span>
+                                <span className="block truncate text-[10px] text-slate-400">{active ? '当前' : '点击设为当前'}</span>
                               </button>
                             </div>
                           );
@@ -1092,30 +1087,36 @@ export default function WorkbenchPage() {
                   </label>
 
                   <div className="rounded-xl border border-slate-200 bg-white p-3">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <div className="text-xs font-bold text-slate-500">模型配置（两步评测）</div>
-                      <Badge tone="blue">{selectedModels.length} 已选</Badge>
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-500">模型配置</div>
+                      <Badge tone="blue">生成 1 · 评测 {selectedModels.length}</Badge>
                     </div>
 
-                    <label className="mb-2 block text-[11px] font-bold text-slate-500">
-                      第一步生成模型（跑 case 生成回复）
-                      <select
-                        value={generatorModel}
-                        onChange={(e) => setGeneratorModel(e.target.value)}
-                        disabled={modelsLoading || availableModels.length === 0}
-                        className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700"
-                      >
-                        <option value="">{modelsLoading ? '加载中…' : '请选择生成模型'}</option>
-                        {availableModels.map((item) => (
-                          <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>
-                        ))}
-                      </select>
-                    </label>
+                    <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                      <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">生成模型配置（第一步）</div>
+                      <label className="block text-[11px] font-bold text-slate-500">
+                        生成模型（跑 case 生成回复）
+                        <select
+                          value={generatorModel}
+                          onChange={(e) => setGeneratorModel(e.target.value)}
+                          disabled={modelsLoading || availableModels.length === 0}
+                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
+                        >
+                          <option value="">{modelsLoading ? '加载中…' : '请选择生成模型'}</option>
+                          {availableModels.map((item) => (
+                            <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
+                        Prompt：{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot（不带 system prompt）'}
+                      </div>
+                    </div>
 
                     <div className="rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                          第二步评测模型（配 Prompt 评输出）{availableModels.length > 0 ? ` (${availableModels.length})` : ''}
+                          评测模型配置（第二步）{availableModels.length > 0 ? ` (${availableModels.length})` : ''}
                         </span>
                         <div className="flex items-center gap-1">
                           <button
@@ -1212,27 +1213,6 @@ export default function WorkbenchPage() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h2 className="font-bold">System Prompt</h2>
-                  <div className="flex items-center gap-2">
-                    {selectedPrompt && systemPrompt !== (selectedPrompt.draftSystemPrompt || defaultSystemPrompt) && <Badge tone="amber">未保存</Badge>}
-                    <Badge tone="blue">{selectedPrompt ? selectedPrompt.name : '未选择'}</Badge>
-                    <span className="rounded-lg bg-slate-100 px-2 py-1 font-mono text-xs font-bold text-slate-500">{systemPrompt.length.toLocaleString()} 字符</span>
-                  </div>
-                </div>
-                <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} className="h-56 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500" />
-                <div className="mt-3 flex items-center justify-between gap-2">
-                  <a href={selectedPromptId ? `/prompts?promptId=${selectedPromptId}` : '/prompts'} className="text-xs font-bold text-blue-600 hover:text-blue-700">在 Prompt 管理中编辑 →</a>
-                  <button
-                    onClick={() => savePrompt()}
-                    disabled={!selectedPromptId || savingPrompt}
-                    className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {savingPrompt ? '保存中…' : '保存到该 Prompt'}
-                  </button>
-                </div>
-              </div>
             </aside>
 
             <section className="space-y-5">

@@ -80,10 +80,17 @@ create table if not exists jotl97ayswo1_problem_type_dict (
 insert into jotl97ayswo1_problem_type_dict (code, name, display, sort_order) values
   ('05', '死循环', '05｜死循环', 5),
   ('06', '家长提问后答非所问', '06｜家长提问后答非所问', 6),
+  ('07', '操作进度未对齐/过早推进', '07｜操作进度未对齐/过早推进', 7),
+  ('08', '未针对家长的问题进行有效回应', '08｜未针对家长的问题进行有效回应', 8),
+  ('09', '操作故障定位不足', '09｜操作故障定位不足', 9),
   ('10', '说明与指引不清晰/不完整', '10｜说明与指引不清晰/不完整', 10),
   ('13', '无效方法重复/故障恢复不当', '13｜无效方法重复/故障恢复不当', 13),
   ('16', '应暂停、转接或结束时，仍继续推进', '16｜应暂停、转接或结束时，仍继续推进', 16),
+  ('18', '被打断后重复原话', '18｜被打断后重复原话', 18),
+  ('19', '自身身份前后不一致', '19｜自身身份前后不一致', 19),
   ('20', '品牌知识错误', '20｜品牌知识错误', 20),
+  ('21', '用户纠正年级后仍说错', '21｜用户纠正年级后仍说错', 21),
+  ('22', '读出思考过程', '22｜读出思考过程', 22),
   ('99', '其他', '其他', 99)
 on conflict (code) do nothing;
 
@@ -117,6 +124,8 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   model text not null,
   -- 第一步生成模型（跑 case 生成 assistant 回复）
   generator_model text,
+  -- 第一步生成模型 Prompt（可空：空 = zero-shot 不带 system prompt）
+  generator_prompt_id uuid references jotl97ayswo1_prompts(id) on delete set null,
   run_scope text not null default 'single' check (run_scope in ('single', 'all', 'filtered', 'selected')),
   concurrency integer not null default 3,
   retry_count integer not null default 1,
@@ -161,6 +170,7 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
 
 -- 幂等升级：两步评测模型拆分（已有库补列；新库上为 no-op）
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_model text;
+alter table jotl97ayswo1_evaluation_runs add column if not exists generator_prompt_id uuid references jotl97ayswo1_prompts(id) on delete set null;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists generator_output text;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists generator_matched boolean;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_output text;

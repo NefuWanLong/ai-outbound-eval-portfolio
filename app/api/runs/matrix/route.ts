@@ -51,6 +51,18 @@ export async function POST(request: Request) {
   const generatorModel = String(body.generatorModel || '').trim();
   if (!generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
+  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）
+  const generatorPromptId = body.generatorPromptId ? String(body.generatorPromptId) : null;
+  let generatorSystemPrompt = body.generatorSystemPrompt != null ? String(body.generatorSystemPrompt) : '';
+  if (generatorPromptId && !generatorSystemPrompt) {
+    const generatorPrompt = await queryOne<Record<string, unknown>>(
+      'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+      [generatorPromptId]
+    );
+    if (!generatorPrompt) return NextResponse.json({ error: `生成 Prompt not found: ${generatorPromptId}` }, { status: 404 });
+    generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+  }
+
   const runs = [];
   for (const promptInput of normalizedPrompts) {
     const prompt = await queryOne<Record<string, unknown>>(
@@ -72,6 +84,8 @@ export async function POST(request: Request) {
         datasetId,
         model: modelInput.model,
         generatorModel,
+        generatorPromptId,
+        generatorSystemPrompt,
         systemPrompt: String(prompt.draft_system_prompt || ''),
         runScope,
         caseIds,

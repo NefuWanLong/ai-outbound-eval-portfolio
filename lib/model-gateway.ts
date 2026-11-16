@@ -36,7 +36,8 @@ function outputTokenBudget(effort?: ReasoningEffort) {
 
 export interface EvaluateRequest {
   model: string;
-  systemPrompt: string;
+  /** 为空 = zero-shot（不带 system 消息） */
+  systemPrompt?: string | null;
   messages: ChatMessage[];
   reasoningEffort?: ReasoningEffort;
 }
@@ -196,7 +197,9 @@ export async function listAvailableModels(force = false): Promise<AvailableModel
 // 调用：所有模型统一走 OpenAI 兼容的 /chat/completions
 // ---------------------------------------------------------------------------
 
-async function callChatCompletions(model: string, messages: ChatMessage[], systemPrompt: string, reasoningEffort?: ReasoningEffort) {
+async function callChatCompletions(model: string, messages: ChatMessage[], systemPrompt: string | null | undefined, reasoningEffort?: ReasoningEffort) {
+  // 空 systemPrompt = zero-shot：不带 system 消息
+  const system = String(systemPrompt || '').trim();
   const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -206,7 +209,7 @@ async function callChatCompletions(model: string, messages: ChatMessage[], syste
     body: JSON.stringify({
       model,
       messages: [
-        { role: 'system', content: systemPrompt },
+        ...(system ? [{ role: 'system', content: system }] : []),
         ...messages.map((m) => ({ role: m.role, content: m.content })),
       ],
       temperature: 0,
@@ -226,7 +229,8 @@ async function callChatCompletions(model: string, messages: ChatMessage[], syste
 
 export interface ChatRequest {
   model: string;
-  systemPrompt: string;
+  /** 为空 = zero-shot（不带 system 消息） */
+  systemPrompt?: string | null;
   messages: ChatMessage[];
   reasoningEffort?: ReasoningEffort;
 }
@@ -250,6 +254,8 @@ function chatOutputBudget(effort?: ReasoningEffort) {
 }
 
 async function chatViaCompletions(input: ChatRequest, model: string) {
+  // 空 systemPrompt = zero-shot：不带 system 消息
+  const system = String(input.systemPrompt || '').trim();
   const response = await fetchWithTimeout(`${getOpenAIBaseUrl()}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -259,7 +265,7 @@ async function chatViaCompletions(input: ChatRequest, model: string) {
     body: JSON.stringify({
       model,
       messages: [
-        { role: 'system', content: input.systemPrompt },
+        ...(system ? [{ role: 'system', content: system }] : []),
         ...input.messages.map((m) => ({ role: m.role, content: m.content })),
       ],
       temperature: 0,

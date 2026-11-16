@@ -31,6 +31,18 @@ export async function POST(request: Request) {
   );
   if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
 
+  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）
+  const generatorPromptId = body.generatorPromptId ? String(body.generatorPromptId) : null;
+  let generatorSystemPrompt = body.generatorSystemPrompt != null ? String(body.generatorSystemPrompt) : '';
+  if (generatorPromptId && !generatorSystemPrompt) {
+    const generatorPrompt = await queryOne<{ draft_system_prompt: string | null }>(
+      'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+      [generatorPromptId]
+    );
+    if (!generatorPrompt) return NextResponse.json({ error: '生成 Prompt not found' }, { status: 404 });
+    generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+  }
+
   const caseRow = await queryOne<{ messages: unknown; target_turn: unknown; testable: boolean }>(
     `select messages, target_turn, testable
      from jotl97ayswo1_cases
@@ -49,6 +61,7 @@ export async function POST(request: Request) {
   const result = await runSingleCaseEvaluation({
     model,
     generatorModel,
+    generatorSystemPrompt,
     systemPrompt: String(prompt.draft_system_prompt || ''),
     messages: chatMessages,
     userPrompt: targetTurn.user_prompt || '',
