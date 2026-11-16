@@ -161,7 +161,11 @@ export default function ModelsConfigPage() {
       });
       const data = await res.json();
       if (data.ok) {
-        flash(`连接成功：接口可达，当前可列出 ${data.count} 个模型`);
+        if (data.warning) {
+          flash(`连接成功：${data.warning}`);
+        } else {
+          flash(`连接成功：接口可达，当前可列出 ${data.count} 个模型`);
+        }
       } else {
         flash(data.error || '连接失败', true);
       }
@@ -258,7 +262,7 @@ export default function ModelsConfigPage() {
               <div>
                 <h2 className="font-bold">API 配置</h2>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  OpenAI 兼容接口（/chat/completions、/models）。Key 仅保存在服务端数据库，不会下发到浏览器。
+                  OpenAI 兼容接口（/chat/completions）。Key 仅保存在服务端数据库，不会下发到浏览器。非标准网关可直接填完整端点（如 …/v1/chat/completions）；不支持 /models 列表时请在下方添加自定义模型。
                 </p>
               </div>
               {settings && (
@@ -284,7 +288,7 @@ export default function ModelsConfigPage() {
                   placeholder="https://model.zhenguanyu.com/v1"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm outline-none focus:border-blue-500 disabled:opacity-60"
                 />
-                <span className="mt-1 block text-[11px] text-slate-400">可省略 /v1 后缀，保存时自动补全</span>
+                <span className="mt-1 block text-[11px] text-slate-400">可省略 /v1 后缀（自动补全），也可直接填完整端点（…/chat/completions，自动识别）</span>
               </label>
 
               <label className="block">

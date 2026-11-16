@@ -18,3 +18,10 @@
 - 用户决策：problem_types 用 text[] 自由存储 + 字典管理（problem_type_dict 表）。
 - 用户决策：导入方式同时支持 YAML 文件上传和文本粘贴。
 - cases 表关键字段：sample_id(替代 case_id) / messages(jsonb) / target_turn(jsonb) / problem_types(text[]) / severity / label_comment / expected_behavior / context_mode / meta(jsonb) + 提取列(session_id/annotator/review_status)。
+
+## 2026-11-16 非 OpenAI 网关接入
+
+- 用户接入自建网关（如 `https://host/api/nlp-llm-pro-vision-server/v1/chat/completions`），非 OpenAI 标准形态：往往没有 `GET /models` 列表接口。
+- 404 根因：Base URL 填了完整端点 `…/v1/chat/completions`，旧 normalizeBaseUrl 又拼 `/v1` + `/models` → 坏 URL `…/v1/chat/completions/v1/models`。
+- 归一化策略：识别端点后缀（/chat/completions、/messages、/completions、/responses、/embeddings）→ 剥后缀得 API 根并原样使用；`/vN` 版本段不追加 /v1；其余按 OpenAI 惯例补 `/v1`。
+- 降级策略：/models 404/405/501 时测试连接改探测 /chat/completions（200/400/422 视为端点可达），提示用户用「自定义模型」手动填模型 ID；模型列表在有自定义模型时直接用自定义列表，不因 /models 失败而整体不可用。

@@ -90,10 +90,23 @@ export type ModelApiSettings = {
 const SETTINGS_CACHE_TTL_MS = 30_000;
 let settingsCache: { at: number; value: ModelApiSettings } | null = null;
 
-function normalizeBaseUrl(configured: string) {
-  const trimmed = (configured || '').trim().replace(/\/$/, '');
+// 用户可能把完整端点（如 …/v1/chat/completions）填进 Base URL：先剥掉端点后缀得到 API 根，
+// 避免在端点后面再盲拼 /v1/models 导致 404。剥出的根原样使用（有的网关版本段不是 /v1）。
+const ENDPOINT_SUFFIXES = ['/chat/completions', '/messages', '/completions', '/responses', '/embeddings'];
+
+export function normalizeBaseUrl(configured: string) {
+  const trimmed = (configured || '').trim().replace(/\/+$/, '');
   if (!trimmed) return 'https://model.zhenguanyu.com/v1';
-  return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`;
+  const lower = trimmed.toLowerCase();
+  for (const suffix of ENDPOINT_SUFFIXES) {
+    if (lower.endsWith(suffix)) {
+      const root = trimmed.slice(0, trimmed.length - suffix.length).replace(/\/+$/, '');
+      return root || 'https://model.zhenguanyu.com/v1';
+    }
+  }
+  // 已带版本段（/v1、/v2…）→ 原样使用；否则按 OpenAI 惯例补 /v1
+  if (/\/v\d+$/i.test(trimmed)) return trimmed;
+  return `${trimmed}/v1`;
 }
 
 function parseCustomModels(value: unknown): CustomModel[] {
@@ -166,14 +179,14 @@ async function requireApiConfig(): Promise<{ baseUrl: string; apiKey: string }> 
 
 const REQUEST_TIMEOUT_MS = Number(process.env.MODEL_REQUEST_TIMEOUT_MS) || 120_000;
 
-async function fetchWithTimeout(url: string, init: RequestInit) {
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error(`Model API 请求超时（超过 ${Math.round(REQUEST_TIMEOUT_MS / 1000)}s 无响应）`);
+      throw new Error(`Model API 请求超时（超过 ${Math.round(timeoutMs / 1000)}s 无响应）`);
     }
     throw error;
   } finally {
@@ -293,8 +306,126 @@ export async function listAvailableModels(force = false): Promise<AvailableModel
     .filter((item) => !disabled.has(item.id))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  if (merged.length === 0 && gatewayError) throw gatewayError;
+  if (merged.length === 0 && gatewayError) {
+    // 非 OpenAI 网关往往没有 GET /models：引导到自定义模型，而不是只丢一句 404
+    if (/模型列表接口 (404|405|501)\b/.test(gatewayError.message)) {
+      throw new Error(
+        `${gatewayError.message}。该网关可能不支持 /models 模型列表接口，请到「模型配置」页在「自定义模型」中手动填写模型 ID 后使用。`
+      );
+    }
+    throw gatewayError;
+  }
   return merged;
+}
+
+// ---------------------------------------------------------------------------
+// 连通性测试：优先 GET /models；非 OpenAI 网关无 /models 时改测 /chat/completions。
+// ---------------------------------------------------------------------------
+
+export type ModelConnectionTestResult =
+  | { ok: true; count: number; baseUrl: string; warning?: string }
+  | { ok: false; error: string };
+
+const TEST_TIMEOUT_MS = 15_000;
+
+export async function testModelConnection(override?: { baseUrl?: string; apiKey?: string }): Promise<ModelConnectionTestResult> {
+  try {
+    let baseUrl: string;
+    let apiKey: string;
+
+    if (override?.baseUrl !== undefined || override?.apiKey !== undefined) {
+      // 有待测的临时配置：与已保存配置合并，不落库
+      const current = await getModelApiSettings(true);
+      baseUrl = normalizeBaseUrl(override?.baseUrl !== undefined ? override.baseUrl : current.baseUrl);
+      apiKey = override?.apiKey !== undefined ? override.apiKey : current.apiKey;
+    } else {
+      // 测当前生效配置：强制刷新缓存
+      resetModelGatewayCache();
+      const settings = await getModelApiSettings(true);
+      baseUrl = settings.baseUrl;
+      apiKey = settings.apiKey;
+    }
+
+    if (!apiKey) {
+      return { ok: false, error: 'API Key 为空，无法测试连接' };
+    }
+
+    // 1) 优先测 /models（OpenAI 兼容网关的标准能力）
+    const modelsUrl = `${baseUrl}/models`;
+    const response = await fetchWithTimeout(
+      modelsUrl,
+      { method: 'GET', headers: { Authorization: `Bearer ${apiKey}` } },
+      TEST_TIMEOUT_MS
+    );
+    if (response.ok) {
+      const text = await response.text();
+      let count = 0;
+      try {
+        const payload = JSON.parse(text) as { data?: unknown[] };
+        count = Array.isArray(payload.data) ? payload.data.length : 0;
+      } catch {
+        // 非 JSON 也视为连通
+      }
+      return { ok: true, count, baseUrl };
+    }
+
+    const modelsErrorText = await response.text();
+    if (response.status === 401 || response.status === 403) {
+      return { ok: false, error: `模型接口 ${response.status}: ${modelsErrorText.slice(0, 300)}` };
+    }
+
+    const modelsMissing = response.status === 404 || response.status === 405 || response.status === 501;
+
+    // 2) /models 不可用（非 OpenAI 网关常见）→ 探测 /chat/completions 是否可达
+    const chatUrl = `${baseUrl}/chat/completions`;
+    try {
+      const chatResponse = await fetchWithTimeout(
+        chatUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          // 故意不带有效模型 ID：只验证端点与鉴权是否可达，正常会返回 200 / 400 / 422
+          body: JSON.stringify({
+            model: '__connectivity_test__',
+            messages: [{ role: 'user', content: 'hi' }],
+            max_tokens: 1,
+          }),
+        },
+        TEST_TIMEOUT_MS
+      );
+
+      if (chatResponse.ok || chatResponse.status === 400 || chatResponse.status === 422) {
+        return {
+          ok: true,
+          count: 0,
+          baseUrl,
+          warning: 'chat/completions 可用，但该接口不支持 /models 模型列表。请在「自定义模型」中手动填写模型 ID 后使用。',
+        };
+      }
+
+      const chatText = await chatResponse.text().catch(() => '');
+      return {
+        ok: false,
+        error:
+          `模型接口不可用：${modelsUrl} 返回 ${response.status}；聊天接口 ${chatUrl} 返回 ${chatResponse.status}：` +
+          `${chatText.slice(0, 200) || modelsErrorText.slice(0, 200)}。` +
+          `请检查 API 地址：可填 Base URL（如 https://xxx/v1）或完整端点（…/chat/completions）。`,
+      };
+    } catch (chatError) {
+      return {
+        ok: false,
+        error:
+          `模型接口 ${response.status}（${modelsMissing ? '无 /models 列表' : modelsErrorText.slice(0, 150)}），` +
+          `聊天接口探测也失败：${chatError instanceof Error ? chatError.message : String(chatError)}。` +
+          `请检查 API 地址是否为 Base URL（如 https://xxx/v1）或完整端点（…/chat/completions）。`,
+      };
+    }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : '连接测试失败' };
+  }
 }
 
 // ---------------------------------------------------------------------------

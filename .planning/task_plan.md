@@ -56,7 +56,7 @@
 - 优先复用已保存 Run，不重复发起模型调用
 - 在导航和运行结果页增加对比入口
 
-### Phase 10: Case 存储结构改造（YAML 对话标注格式）- in_progress
+### Phase 10: Case 存储结构改造（YAML 对话标注格式）- complete
 - 全新替换旧 case 结构（goodcase/badcase 二分类），改为对话标注数据集格式
 - 数据来源：YAML 格式（sample_id / messages / target_turn / label / meta）
 - 修改 cases 表：移除 csv_* 字段，新增 messages/target_turn/problem_types/severity 等
@@ -67,6 +67,18 @@
 - 更新前端 Datasets 页面
 - 更新 full-schema.sql
 - Build 验证
+
+### Phase 11: 模型配置页（/models）- complete
+- 「单次调试」改为「模型配置」页（/debug 307 重定向到 /models）
+- DB 表 jotl97ayswo1_model_settings 保存 API 地址 / API Key / 自定义模型 / 隐藏模型，env 兜底
+- API Key 脱敏下发（maskKey），仅 admin 可改
+- 自定义模型置顶合并、隐藏模型过滤、连接测试接口
+
+### Phase 12: 非 OpenAI 网关兼容（模型接口 404 修复）- complete
+- 修复 normalizeBaseUrl：完整端点（…/v1/chat/completions）剥后缀得 API 根，不再盲拼 /v1；/vN 版本段原样使用
+- /models 404/405/501 优雅降级：改测 /chat/completions 探测连通性，引导添加自定义模型
+- test 连接接口统一走 lib/model-gateway.testModelConnection
+- URL 拼接 10 用例 + mock 网关端到端自测通过（scripts/test-url-normalize.ts、scripts/test-connection-probe.ts）
 
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
