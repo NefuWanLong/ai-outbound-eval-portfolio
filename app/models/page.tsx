@@ -19,6 +19,19 @@ import { useCurrentUser } from '@/lib/use-current-user';
 
 type CustomModel = { id: string; name?: string };
 
+type ModelCategory = 'generator' | 'eval' | 'both';
+
+const CATEGORY_LABEL: Record<ModelCategory, string> = {
+  generator: '仅生成',
+  eval: '仅测试',
+  both: '生成+测试',
+};
+
+/** 与 lib/model-gateway 的 categoryAllows 保持一致（client 端不引入 db 依赖，本地实现） */
+function categoryAllows(category: ModelCategory, role: 'generator' | 'eval'): boolean {
+  return category === 'both' || category === role;
+}
+
 type Settings = {
   baseUrl: string;
   keyMasked: string;
@@ -26,12 +39,14 @@ type Settings = {
   keySource: 'db' | 'env' | 'none';
   customModels: CustomModel[];
   disabledModels: string[];
+  modelCategories: Record<string, ModelCategory>;
 };
 
 type ModelRow = {
   id: string;
   name: string;
   ownedBy?: string;
+  category?: ModelCategory;
 };
 
 const KEY_SOURCE_LABEL: Record<Settings['keySource'], string> = {
@@ -54,6 +69,7 @@ export default function ModelsConfigPage() {
 
   const [customId, setCustomId] = useState('');
   const [customName, setCustomName] = useState('');
+  const [customCategory, setCustomCategory] = useState<ModelCategory>('both');
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -127,6 +143,7 @@ export default function ModelsConfigPage() {
         keySource: data.keySource ?? prev?.keySource ?? 'none',
         customModels: data.customModels ?? prev?.customModels ?? [],
         disabledModels: data.disabledModels ?? prev?.disabledModels ?? [],
+        modelCategories: data.modelCategories ?? prev?.modelCategories ?? {},
       }));
       flash(successMsg);
       return true;
@@ -188,10 +205,16 @@ export default function ModelsConfigPage() {
       return;
     }
     const next: CustomModel[] = [...(settings?.customModels || []), customName.trim() ? { id, name: customName.trim() } : { id }];
-    const ok = await saveSettings({ customModels: next }, `已添加自定义模型 ${id}`);
+    const payload: Record<string, unknown> = { customModels: next };
+    // 新增模型直接带上分类（both 时不写入，保持配置精简）
+    if (customCategory !== 'both') {
+      payload.modelCategories = { ...(settings?.modelCategories || {}), [id]: customCategory };
+    }
+    const ok = await saveSettings(payload, `已添加自定义模型 ${id}`);
     if (ok) {
       setCustomId('');
       setCustomName('');
+      setCustomCategory('both');
       await loadModels(true);
     }
   }
@@ -199,6 +222,18 @@ export default function ModelsConfigPage() {
   async function removeCustomModel(id: string) {
     const next = (settings?.customModels || []).filter((item) => item.id !== id);
     const ok = await saveSettings({ customModels: next }, `已删除自定义模型 ${id}`);
+    if (ok) await loadModels(true);
+  }
+
+  async function setModelCategory(id: string, category: ModelCategory) {
+    const current = settings?.modelCategories || {};
+    const next: Record<string, ModelCategory> = { ...current };
+    if (category === 'both') {
+      delete next[id]; // both 为缺省值，不落库
+    } else {
+      next[id] = category;
+    }
+    const ok = await saveSettings({ modelCategories: next }, `已将 ${id} 归类为「${CATEGORY_LABEL[category]}」`);
     if (ok) await loadModels(true);
   }
 
@@ -211,6 +246,7 @@ export default function ModelsConfigPage() {
 
   const disabledSet = new Set(settings?.disabledModels || []);
   const customIds = new Set((settings?.customModels || []).map((item) => item.id));
+  const categoryOf = (id: string): ModelCategory => settings?.modelCategories?.[id] || 'both';
 
   // 展示列表 = 接口返回的模型 + 隐藏清单里有但列表没有的 ID（兜底，保证隐藏的总能恢复）
   const modelIds = new Set(models.map((item) => item.id));
@@ -218,6 +254,86 @@ export default function ModelsConfigPage() {
     .filter((id) => !modelIds.has(id))
     .map((id) => ({ id, name: id }));
   const displayModels = [...models, ...orphanHiddenRows];
+
+  // 两步评测分组：生成模型（第一步跑 Case）/ 测试模型（第二步评审）。both 同时出现在两组。
+  const generatorModels = displayModels.filter((item) => categoryAllows(categoryOf(item.id), 'generator'));
+  const evalModels = displayModels.filter((item) => categoryAllows(categoryOf(item.id), 'eval'));
+
+  function renderModelTable(rows: ModelRow[], role: 'generator' | 'eval') {
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-400">
+              <th className="px-3 py-2.5">模型 ID</th>
+              <th className="px-3 py-2.5">展示名</th>
+              <th className="px-3 py-2.5">来源</th>
+              <th className="px-3 py-2.5">分类</th>
+              <th className="px-3 py-2.5">状态</th>
+              <th className="px-3 py-2.5 text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((item) => {
+              const hidden = disabledSet.has(item.id);
+              const category = categoryOf(item.id);
+              return (
+                <tr key={`${role}-${item.id}`} className={`border-b border-slate-100 ${hidden ? 'opacity-50' : ''}`}>
+                  <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-800">{item.id}</td>
+                  <td className="px-3 py-2.5">{item.name}</td>
+                  <td className="px-3 py-2.5">
+                    <span
+                      className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${
+                        customIds.has(item.id)
+                          ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
+                          : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'
+                      }`}
+                    >
+                      {customIds.has(item.id) ? '自定义' : '网关'}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <select
+                      value={category}
+                      onChange={(e) => setModelCategory(item.id, e.target.value as ModelCategory)}
+                      disabled={!isAdmin || saving}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-60"
+                      title="该模型出现在哪些步骤的模型下拉中"
+                    >
+                      <option value="both">生成+测试</option>
+                      <option value="generator">仅生成</option>
+                      <option value="eval">仅测试</option>
+                    </select>
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <span
+                      className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${
+                        hidden
+                          ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+                          : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                      }`}
+                    >
+                      {hidden ? '已隐藏' : '启用中'}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 text-right">
+                    <button
+                      onClick={() => toggleDisabled(item.id)}
+                      disabled={!isAdmin || saving}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                      {hidden ? '启用' : '隐藏'}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
 
   return (
     <main className="flex min-h-screen bg-slate-100 text-slate-950">
@@ -231,7 +347,7 @@ export default function ModelsConfigPage() {
               </div>
               <h1 className="text-2xl font-bold tracking-tight">模型配置</h1>
               <p className="mt-1 text-sm text-slate-500">
-                配置模型 API（地址 / Key），管理模型列表（自定义、隐藏）。此处配置优先于环境变量，保存后立即生效。
+                配置模型 API（地址 / Key），管理模型列表（自定义、隐藏、生成/测试分类）。此处配置优先于环境变量，保存后立即生效。
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -347,7 +463,7 @@ export default function ModelsConfigPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="font-bold">自定义模型</h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              网关 /models 未列出的模型 ID 可在此手动加入，会出现在所有模型下拉中（生成 / 评测 / 重测）。
+              网关 /models 未列出的模型 ID 可在此手动加入。加入后按「分类」出现在对应的生成 / 测试模型分组与下拉中。
             </p>
 
             <div className="mt-3 flex flex-wrap items-end gap-2">
@@ -372,6 +488,19 @@ export default function ModelsConfigPage() {
                   placeholder="留空自动推断"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-500 disabled:opacity-60"
                 />
+              </label>
+              <label className="block min-w-[150px]">
+                <span className="mb-1.5 block text-xs font-bold text-slate-500">分类</span>
+                <select
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value as ModelCategory)}
+                  disabled={!isAdmin || saving}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-500 disabled:opacity-60"
+                >
+                  <option value="both">生成+测试</option>
+                  <option value="generator">仅生成</option>
+                  <option value="eval">仅测试</option>
+                </select>
               </label>
               <button
                 onClick={addCustomModel}
@@ -406,13 +535,14 @@ export default function ModelsConfigPage() {
             )}
           </div>
 
-          {/* ── 模型列表 ── */}
+          {/* ── 模型列表：按两步评测拆成「生成模型 / 测试模型」两组 ── */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-3">
               <div>
-                <h2 className="font-bold">模型列表</h2>
+                <h2 className="font-bold">模型分组</h2>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  来自模型网关 /models 与自定义模型的合并结果。隐藏的模型会置灰留在列表中，点「启用」即可恢复显示（不影响历史运行记录）。
+                  来自模型网关 /models 与自定义模型的合并结果，按两步评测拆成「生成模型」（第一步跑 Case）与「测试模型」（第二步评审）。
+                  分类可在行内切换：「生成+测试」表示两组都出现。隐藏的模型置灰留在列表中，点「启用」即可恢复（不影响历史运行记录）。
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -449,61 +579,46 @@ export default function ModelsConfigPage() {
                 暂无可用模型。请检查 API 配置，或在上方添加自定义模型。
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-400">
-                      <th className="px-3 py-2.5">模型 ID</th>
-                      <th className="px-3 py-2.5">展示名</th>
-                      <th className="px-3 py-2.5">来源</th>
-                      <th className="px-3 py-2.5">状态</th>
-                      <th className="px-3 py-2.5 text-right">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {displayModels.map((item) => {
-                      const hidden = disabledSet.has(item.id);
-                      return (
-                        <tr key={item.id} className={`border-b border-slate-100 ${hidden ? 'opacity-50' : ''}`}>
-                          <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-800">{item.id}</td>
-                          <td className="px-3 py-2.5">{item.name}</td>
-                          <td className="px-3 py-2.5">
-                            <span
-                              className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${
-                                customIds.has(item.id)
-                                  ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
-                                  : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'
-                              }`}
-                            >
-                              {customIds.has(item.id) ? '自定义' : '网关'}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <span
-                              className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${
-                                hidden
-                                  ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
-                                  : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                              }`}
-                            >
-                              {hidden ? '已隐藏' : '启用中'}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            <button
-                              onClick={() => toggleDisabled(item.id)}
-                              disabled={!isAdmin || saving}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
-                            >
-                              {hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                              {hidden ? '启用' : '隐藏'}
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+              <div className="space-y-5">
+                {/* 生成模型（第一步） */}
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/40">
+                  <div className="flex items-center justify-between gap-3 border-b border-emerald-200 px-4 py-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-emerald-800">生成模型（第一步 · 跑 Case）</h3>
+                      <p className="mt-0.5 text-xs text-emerald-700/70">工作台「生成模型配置」下拉只显示本组模型，用于对 Case 产出回答。</p>
+                    </div>
+                    <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-700">{generatorModels.length} 个</span>
+                  </div>
+                  <div className="p-3">
+                    {generatorModels.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-emerald-200 bg-white p-6 text-center text-sm text-emerald-700">
+                        暂无生成模型。可在下方列表把模型分类改为「仅生成」或「生成+测试」。
+                      </div>
+                    ) : (
+                      renderModelTable(generatorModels, 'generator')
+                    )}
+                  </div>
+                </div>
+
+                {/* 测试模型（第二步） */}
+                <div className="rounded-xl border border-blue-200 bg-blue-50/40">
+                  <div className="flex items-center justify-between gap-3 border-b border-blue-200 px-4 py-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-blue-800">测试模型（第二步 · 评审输出）</h3>
+                      <p className="mt-0.5 text-xs text-blue-700/70">工作台「评测模型配置」只显示本组模型，结合 Prompt 评审第一步的输出结果。</p>
+                    </div>
+                    <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">{evalModels.length} 个</span>
+                  </div>
+                  <div className="p-3">
+                    {evalModels.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-blue-200 bg-white p-6 text-center text-sm text-blue-700">
+                        暂无测试模型。可在下方列表把模型分类改为「仅测试」或「生成+测试」。
+                      </div>
+                    ) : (
+                      renderModelTable(evalModels, 'eval')
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </div>

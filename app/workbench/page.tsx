@@ -37,6 +37,8 @@ type AvailableModel = {
   ownedBy?: string;
   contextWindow?: number | null;
   maxOutputTokens?: number | null;
+  /** 模型分类：generator（仅生成）/ eval（仅测试）/ both（缺省） */
+  category?: 'generator' | 'eval' | 'both';
 };
 
 type ReasoningEffort = 'default' | 'minimal' | 'low' | 'medium' | 'high';
@@ -347,9 +349,13 @@ export default function WorkbenchPage() {
       if (!response.ok) throw new Error(data.error || '加载模型列表失败');
       const list: AvailableModel[] = Array.isArray(data.models) ? data.models : [];
       setAvailableModels(list);
-      setSelectedModels((current) => current.filter((id) => list.some((item) => item.id === id)));
-      // 第一步生成模型：保留仍可用的选择，否则默认第一个
-      setGeneratorModel((current) => (current && list.some((item) => item.id === current) ? current : (list[0]?.id || '')));
+      const evalList = list.filter((item) => (item.category || 'both') === 'both' || item.category === 'eval');
+      const generatorList = list.filter((item) => (item.category || 'both') === 'both' || item.category === 'generator');
+      setSelectedModels((current) => current.filter((id) => evalList.some((item) => item.id === id)));
+      // 第一步生成模型：保留仍可用（且归类为生成）的选择，否则默认第一个可生成模型
+      setGeneratorModel((current) =>
+        current && generatorList.some((item) => item.id === current) ? current : (generatorList[0]?.id || '')
+      );
     } catch (error) {
       setModelsError(error instanceof Error ? error.message : '加载模型列表失败');
     } finally {
@@ -582,6 +588,15 @@ export default function WorkbenchPage() {
     }),
     [selectedModels, availableModels]
   );
+  // 两步评测分类筛选：生成下拉只列 generator/both，评测勾选只列 eval/both
+  const generatorModelOptions = useMemo(
+    () => availableModels.filter((item) => (item.category || 'both') === 'both' || item.category === 'generator'),
+    [availableModels]
+  );
+  const evalModelOptions = useMemo(
+    () => availableModels.filter((item) => (item.category || 'both') === 'both' || item.category === 'eval'),
+    [availableModels]
+  );
   const promptsByGroup = useMemo(() => {
     return groups.map((group) => ({
       ...group,
@@ -626,7 +641,7 @@ export default function WorkbenchPage() {
   }
 
   function toggleAllModels() {
-    const allIds = availableModels.map((item) => item.id);
+    const allIds = evalModelOptions.map((item) => item.id);
     const allChecked = allIds.length > 0 && allIds.every((id) => selectedModels.includes(id));
     setSelectedModels(allChecked ? [] : allIds);
   }
@@ -1099,11 +1114,11 @@ export default function WorkbenchPage() {
                         <select
                           value={generatorModel}
                           onChange={(e) => setGeneratorModel(e.target.value)}
-                          disabled={modelsLoading || availableModels.length === 0}
+                          disabled={modelsLoading || generatorModelOptions.length === 0}
                           className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
                         >
-                          <option value="">{modelsLoading ? '加载中…' : '请选择生成模型'}</option>
-                          {availableModels.map((item) => (
+                          <option value="">{modelsLoading ? '加载中…' : generatorModelOptions.length === 0 ? '无可用生成模型（请到模型配置分类）' : '请选择生成模型'}</option>
+                          {generatorModelOptions.map((item) => (
                             <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>
                           ))}
                         </select>
@@ -1116,7 +1131,7 @@ export default function WorkbenchPage() {
                     <div className="rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                          评测模型配置（第二步）{availableModels.length > 0 ? ` (${availableModels.length})` : ''}
+                          评测模型配置（第二步）{evalModelOptions.length > 0 ? ` (${evalModelOptions.length})` : ''}
                         </span>
                         <div className="flex items-center gap-1">
                           <button
@@ -1127,13 +1142,13 @@ export default function WorkbenchPage() {
                           >
                             {modelsLoading ? '刷新中…' : '刷新'}
                           </button>
-                          {availableModels.length > 0 && (
+                          {evalModelOptions.length > 0 && (
                             <button
                               type="button"
                               onClick={toggleAllModels}
                               className="rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
                             >
-                              {availableModels.every((item) => selectedModels.includes(item.id)) ? '取消全选' : '全选'}
+                              {evalModelOptions.every((item) => selectedModels.includes(item.id)) ? '取消全选' : '全选'}
                             </button>
                           )}
                         </div>
@@ -1146,11 +1161,11 @@ export default function WorkbenchPage() {
                           <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-5 text-rose-700">
                             {modelsError}
                           </div>
-                        ) : availableModels.length === 0 ? (
+                        ) : evalModelOptions.length === 0 ? (
                           <div className="rounded-md border border-dashed border-slate-200 bg-white px-3 py-4 text-center text-[11px] leading-5 text-slate-400">
-                            模型平台没有返回可用模型
+                            无可用测试模型（请到「模型配置」把模型分类为「仅测试」或「生成+测试」）
                           </div>
-                        ) : availableModels.map((item) => {
+                        ) : evalModelOptions.map((item) => {
                           const checked = selectedModels.includes(item.id);
                           return (
                             <label

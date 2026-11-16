@@ -80,11 +80,32 @@ export function parseCaseLabel(output: string): CaseLabel {
 
 export type CustomModel = { id: string; name?: string };
 
+/**
+ * 模型分类（两步评测）：
+ * - generator：仅第一步「生成模型」可用（跑 Case 产出回答）
+ * - eval：仅第二步「测试模型」可用（评审生成输出）
+ * - both：两者皆可（缺省值，向后兼容）
+ */
+export type ModelCategory = 'generator' | 'eval' | 'both';
+export const MODEL_CATEGORIES: ModelCategory[] = ['generator', 'eval', 'both'];
+export const DEFAULT_MODEL_CATEGORY: ModelCategory = 'both';
+
+export function isModelCategory(value: unknown): value is ModelCategory {
+  return value === 'generator' || value === 'eval' || value === 'both';
+}
+
+/** 某角色（generator/eval）是否可见该分类的模型 */
+export function categoryAllows(category: ModelCategory, role: 'generator' | 'eval'): boolean {
+  return category === 'both' || category === role;
+}
+
 export type ModelApiSettings = {
   baseUrl: string;
   apiKey: string;
   customModels: CustomModel[];
   disabledModels: string[];
+  /** 模型 ID → 分类；缺省 both */
+  modelCategories: Record<string, ModelCategory>;
 };
 
 const SETTINGS_CACHE_TTL_MS = 30_000;
@@ -126,6 +147,16 @@ function parseDisabledModels(value: unknown): string[] {
   return value.map((item) => String(item).trim()).filter(Boolean);
 }
 
+function parseModelCategories(value: unknown): Record<string, ModelCategory> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, ModelCategory> = {};
+  for (const [id, category] of Object.entries(value as Record<string, unknown>)) {
+    const key = String(id).trim();
+    if (key && isModelCategory(category)) result[key] = category;
+  }
+  return result;
+}
+
 async function loadModelApiSettings(force = false): Promise<ModelApiSettings> {
   if (!force && settingsCache && Date.now() - settingsCache.at < SETTINGS_CACHE_TTL_MS) {
     return settingsCache.value;
@@ -136,10 +167,11 @@ async function loadModelApiSettings(force = false): Promise<ModelApiSettings> {
     apiKey: (process.env.MODEL_API_KEY || '').trim(),
     customModels: [],
     disabledModels: [],
+    modelCategories: {},
   };
   try {
     const row = await queryOne<Record<string, unknown>>(
-      `select base_url, api_key, custom_models, disabled_models from jotl97ayswo1_model_settings where key = 'default'`
+      `select base_url, api_key, custom_models, disabled_models, model_categories from jotl97ayswo1_model_settings where key = 'default'`
     );
     if (row) {
       const dbKey = String(row.api_key || '').trim();
@@ -149,6 +181,7 @@ async function loadModelApiSettings(force = false): Promise<ModelApiSettings> {
         apiKey: dbKey || value.apiKey,
         customModels: parseCustomModels(row.custom_models),
         disabledModels: parseDisabledModels(row.disabled_models),
+        modelCategories: parseModelCategories(row.model_categories),
       };
     }
   } catch {
@@ -217,6 +250,8 @@ export type AvailableModel = {
   maxOutputTokens: number | null;
   /** 是否处于隐藏状态（仅 includeDisabled=true 的调用会带 true，用于「恢复隐藏」） */
   disabled?: boolean;
+  /** 模型分类：generator（仅生成）/ eval（仅测试）/ both（缺省） */
+  category: ModelCategory;
 };
 
 const MODELS_CACHE_TTL_MS = 60_000;
@@ -285,6 +320,7 @@ export async function listAvailableModels(force = false, includeDisabled = false
           ownedBy: String(item.owned_by || ''),
           contextWindow: Number(item.context_window || item.max_input_tokens || 0) || null,
           maxOutputTokens: Number(item.max_output_tokens || 0) || null,
+          category: DEFAULT_MODEL_CATEGORY,
         }));
       modelsCache = { at: Date.now(), models: gatewayModels };
     } catch (error) {
@@ -295,19 +331,25 @@ export async function listAvailableModels(force = false, includeDisabled = false
   // 自定义模型置顶合并（同 id 以自定义为准）。隐藏模型默认过滤；
   // includeDisabled=true 时保留隐藏模型并标记 disabled（供「模型配置」页恢复隐藏用）。
   const disabled = new Set(settings.disabledModels);
+  const categories = settings.modelCategories;
   const custom: AvailableModel[] = settings.customModels.map((item) => ({
     id: item.id,
     name: item.name?.trim() || displayModelName(item.id),
     ownedBy: 'custom',
     contextWindow: null,
     maxOutputTokens: null,
+    category: categories[item.id] || DEFAULT_MODEL_CATEGORY,
   }));
   const merged = [
     ...custom,
     ...gatewayModels.filter((item) => !custom.some((c) => c.id === item.id)),
   ]
     .filter((item) => includeDisabled || !disabled.has(item.id))
-    .map((item) => (includeDisabled ? { ...item, disabled: disabled.has(item.id) } : item))
+    .map((item) => ({
+      ...item,
+      category: categories[item.id] || DEFAULT_MODEL_CATEGORY,
+      ...(includeDisabled ? { disabled: disabled.has(item.id) } : {}),
+    }))
     .sort((a, b) => a.id.localeCompare(b.id));
 
   if (merged.length === 0 && gatewayError) {

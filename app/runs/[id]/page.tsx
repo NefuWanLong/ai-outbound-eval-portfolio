@@ -302,7 +302,7 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
   const [generatorModel, setGeneratorModel] = useState(run.generatorModel || '');
   /** 第一步生成 Prompt（可选，空 = zero-shot） */
   const [generatorPromptId, setGeneratorPromptId] = useState(run.generatorPromptId || '');
-  const [availableModels, setAvailableModels] = useState<Array<{ id: string; name: string }>>([]);
+  const [availableModels, setAvailableModels] = useState<Array<{ id: string; name: string; category?: 'generator' | 'eval' | 'both' }>>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [phase, setPhase] = useState<'idle' | 'running' | 'done'>('idle');
@@ -323,16 +323,17 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
     return () => { active = false; };
   }, [run.promptId]);
 
-  // 重测可选模型来自模型平台 /models
+  // 重测可选模型来自模型平台 /models（按生成/测试分类筛选）
   useEffect(() => {
     let active = true;
     fetch('/api/models')
       .then((res) => res.json())
       .then((data) => {
         if (!active || data.error) return;
-        const list = Array.isArray(data.models) ? data.models : [];
+        const list: Array<{ id: string; name: string; category?: 'generator' | 'eval' | 'both' }> = Array.isArray(data.models) ? data.models : [];
         setAvailableModels(list);
-        setGeneratorModel((current) => (current && list.some((item: { id: string }) => item.id === current) ? current : (list[0]?.id || '')));
+        const generatorList = list.filter((item) => (item.category || 'both') === 'both' || item.category === 'generator');
+        setGeneratorModel((current) => (current && generatorList.some((item) => item.id === current) ? current : (generatorList[0]?.id || '')));
       })
       .catch(() => {});
     return () => { active = false; };
@@ -429,14 +430,18 @@ function RetestPanel({ caseId, run }: { caseId: string; run: Run }) {
         <label className="mb-1.5 block text-xs font-medium text-slate-400">第一步生成模型</label>
         <select value={generatorModel} onChange={(e) => setGeneratorModel(e.target.value)} className={selectCls}>
           {availableModels.length === 0 && <option value={generatorModel}>{generatorModel || '加载中...'}</option>}
-          {availableModels.map((item) => <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>)}
+          {availableModels
+            .filter((item) => (item.category || 'both') === 'both' || item.category === 'generator')
+            .map((item) => <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>)}
         </select>
       </div>
       <div>
         <label className="mb-1.5 block text-xs font-medium text-slate-400">第二步评测模型</label>
         <select value={model} onChange={(e) => setModel(e.target.value)} className={selectCls}>
           {availableModels.length === 0 && <option value={model}>{model || '加载中...'}</option>}
-          {availableModels.map((item) => <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>)}
+          {availableModels
+            .filter((item) => (item.category || 'both') === 'both' || item.category === 'eval')
+            .map((item) => <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>)}
         </select>
       </div>
     </div>

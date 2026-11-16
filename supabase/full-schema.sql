@@ -210,9 +210,14 @@ create table if not exists jotl97ayswo1_model_settings (
   custom_models jsonb not null default '[]'::jsonb,
   -- 隐藏模型：["model-xxx"]，不出现在任何模型下拉里
   disabled_models jsonb not null default '[]'::jsonb,
+  -- 模型分类：{ "model-xxx": "generator" | "eval" | "both" }，缺省 both（生成与测试均可用）
+  model_categories jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 insert into jotl97ayswo1_model_settings (key) values ('default')
 on conflict (key) do nothing;
+
+-- 既有库升级：模型分类列（generator/eval/both）
+alter table jotl97ayswo1_model_settings add column if not exists model_categories jsonb not null default '{}'::jsonb;
