@@ -166,6 +166,8 @@ export interface EvaluationRunItemRecord {
   predictedLabel: string | null;
   /** 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配 */
   matched: boolean | null;
+  /** 判定来源：judge = 第二步评审结论；text_match = 评审未给出结论，回退与 original_text 的文本精确匹配 */
+  matchedBy: 'judge' | 'text_match' | null;
   status: RunItemStatus;
   latencyMs: number | null;
   errorMessage: string | null;

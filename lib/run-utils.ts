@@ -454,6 +454,8 @@ export interface SingleCaseEvaluationResult {
   judgeOutput: string | null;
   judgeScore: number | null;
   matched: boolean | null;
+  /** 判定来源：judge = 第二步评审结论；text_match = 评审未给出结论，回退与 original_text 的文本精确匹配 */
+  matchedBy: 'judge' | 'text_match' | null;
   rawModelOutput: string | null;
   errorMessage: string | null;
   latencyMs: number | null;
@@ -481,7 +483,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     const message = genRetry.error instanceof Error ? genRetry.error.message : 'Model API failed';
     return {
       status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
-      judgeOutput: null, judgeScore: null, matched: null, rawModelOutput: null,
+      judgeOutput: null, judgeScore: null, matched: null, matchedBy: null, rawModelOutput: null,
       errorMessage: `第一步生成失败: ${message}`, latencyMs: null, retryAttempts: genRetry.attempts,
     };
   }
@@ -504,7 +506,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     const message = judgeRetry.error instanceof Error ? judgeRetry.error.message : 'Model API failed';
     return {
       status: 'failed', generatedText: generatorOutput, generatorOutput, generatorMatched,
-      judgeOutput: null, judgeScore: null, matched: generatorMatched, rawModelOutput: generatorOutput,
+      judgeOutput: null, judgeScore: null, matched: generatorMatched, matchedBy: generatorMatched === null ? null : 'text_match',
+      rawModelOutput: generatorOutput,
       errorMessage: `第二步评测失败: ${message}`, latencyMs: genRetry.value.latencyMs, retryAttempts: genRetry.attempts + judgeRetry.attempts,
     };
   }
@@ -513,6 +516,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   const verdict = parseJudgeVerdict(judgeOutput);
   const isParseFailed = !generatorOutput.trim();
   const matched = verdict.pass ?? generatorMatched;
+  const matchedBy: 'judge' | 'text_match' | null = matched === null ? null : verdict.pass !== null ? 'judge' : 'text_match';
 
   return {
     status: isParseFailed ? 'parse_failed' : 'completed',
@@ -522,6 +526,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     judgeOutput,
     judgeScore: verdict.score,
     matched,
+    matchedBy,
     rawModelOutput: generatorOutput,
     errorMessage: null,
     latencyMs: (genRetry.value.latencyMs || 0) + (judgeRetry.value.latencyMs || 0),
@@ -530,6 +535,13 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
 }
 
 export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
+  const judgeOutput = row.judge_output ? String(row.judge_output) : null;
+  const matched = row.matched === null ? null : row.matched === true;
+  // 判定来源：第二步评审给出 pass/fail 结论 → judge；评审未给出结论（prompt 没让模型输出判定）→ 回退文本精确匹配
+  let matchedBy: 'judge' | 'text_match' | null = null;
+  if (matched !== null) {
+    matchedBy = judgeOutput && parseJudgeVerdict(judgeOutput).pass !== null ? 'judge' : 'text_match';
+  }
   return {
     id: String(row.id),
     runId: String(row.run_id),
@@ -539,10 +551,11 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
     rawModelOutput: row.raw_model_output ? String(row.raw_model_output) : null,
     generatorOutput: row.generator_output ? String(row.generator_output) : (row.raw_model_output ? String(row.raw_model_output) : null),
     generatorMatched: row.generator_matched === null || row.generator_matched === undefined ? null : row.generator_matched === true,
-    judgeOutput: row.judge_output ? String(row.judge_output) : null,
+    judgeOutput,
     judgeScore: row.judge_score === null || row.judge_score === undefined ? null : Number(row.judge_score),
     predictedLabel: row.predicted_label ? String(row.predicted_label) : null,
-    matched: row.matched === null ? null : row.matched === true,
+    matched,
+    matchedBy,
     status: row.status as EvaluationRunItemRecord['status'],
     latencyMs: row.latency_ms === null ? null : Number(row.latency_ms),
     errorMessage: row.error_message ? String(row.error_message) : null,
