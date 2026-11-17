@@ -30,6 +30,11 @@ export type MatrixDimension = {
   versionName: string | null;
   model: string;
   index: number;
+  /** 该维度覆盖的 case 数 */
+  coverage: number;
+  passed: number;
+  failed: number;
+  abnormal: number;
 };
 
 export type MatrixCase = {
@@ -52,7 +57,20 @@ export type CaseMatrixData = {
   finishedAt: string | null;
   dimensions: MatrixDimension[];
   cases: MatrixCase[];
-  summary: { caseCount: number; dimensionCount: number; cleanCases: number; problemCases: number };
+  summary: {
+    caseCount: number;
+    dimensionCount: number;
+    cleanCases: number;
+    problemCases: number;
+    failedCases: number;
+    abnormalCases: number;
+    totalCells: number;
+    passCells: number;
+    failCells: number;
+    abnormalCells: number;
+    casePassRate: number | null;
+    cellPassRate: number | null;
+  };
 };
 
 function dimensionLabel(dim: MatrixDimension) {
@@ -84,6 +102,128 @@ function severityTone(severity: string | null) {
   if (severity === '中') return 'bg-amber-50 text-amber-700 ring-amber-200';
   if (severity === '低') return 'bg-emerald-50 text-emerald-700 ring-emerald-200';
   return 'bg-slate-100 text-slate-500 ring-slate-200';
+}
+
+function formatPercent(value: number | null) {
+  if (value === null || Number.isNaN(value)) return '-';
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+/** 数据汇总：总量 / 通过 / 未通过 / 通过率（case 级 + 判定格级）+ 各维度通过率 */
+function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summary']; dimensions: MatrixDimension[] }) {
+  const [showDimensions, setShowDimensions] = useState(false);
+  const passRate = summary.casePassRate;
+  // 通过率条：有问题的部分按「纯不通过 / 含异常」分色
+  const cleanPct = summary.caseCount > 0 ? (summary.cleanCases / summary.caseCount) * 100 : 0;
+  const failedPct = summary.caseCount > 0 ? (summary.failedCases / summary.caseCount) * 100 : 0;
+  const abnormalPct = summary.caseCount > 0 ? (summary.abnormalCases / summary.caseCount) * 100 : 0;
+
+  const metrics = [
+    { label: 'Case 总数', value: summary.caseCount, tone: 'text-slate-900', unit: '个' },
+    { label: '通过', value: summary.cleanCases, tone: 'text-emerald-700', unit: '个' },
+    { label: '未通过', value: summary.problemCases, tone: 'text-rose-700', unit: '个' },
+    { label: 'Case 通过率', value: formatPercent(passRate), tone: 'text-blue-700', unit: '' },
+  ];
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-xs font-bold text-slate-700">数据汇总</span>
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+          <Grid3x3 className="h-3 w-3" />
+          {summary.caseCount} 个 case × {summary.dimensionCount} 个维度
+        </span>
+        <span className="text-[11px] text-slate-400">
+          维度并非覆盖全部 case，共 {summary.totalCells} 个有效判定
+        </span>
+        <button
+          type="button"
+          onClick={() => setShowDimensions((v) => !v)}
+          className="ml-auto inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] font-bold text-slate-500 hover:bg-slate-50 hover:text-blue-700"
+        >
+          {showDimensions ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          {showDimensions ? '收起各维度通过率' : '展开各维度通过率'}
+        </button>
+      </div>
+
+      {/* 核心数字 */}
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {metrics.map((metric) => (
+          <div key={metric.label} className="rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2">
+            <div className="text-[11px] font-semibold text-slate-500">{metric.label}</div>
+            <div className={`mt-0.5 text-xl font-black tabular-nums ${metric.tone}`}>
+              {metric.value}
+              {metric.unit ? <span className="ml-0.5 text-xs font-bold text-slate-400">{metric.unit}</span> : null}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* case 级通过率条：绿=通过，红=纯不通过，琥珀=含异常 */}
+      <div className="mt-2">
+        <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="h-full bg-emerald-500" style={{ width: `${cleanPct}%` }} title={`通过 ${summary.cleanCases} 个`} />
+          <div className="h-full bg-rose-500" style={{ width: `${failedPct}%` }} title={`不通过 ${summary.failedCases} 个`} />
+          <div className="h-full bg-amber-400" style={{ width: `${abnormalPct}%` }} title={`不通过（含异常） ${summary.abnormalCases} 个`} />
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />通过 {summary.cleanCases}</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-500" />不通过 {summary.failedCases}</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" />不通过（含异常） {summary.abnormalCases}</span>
+          <span className="ml-auto tabular-nums">
+            判定格：共 {summary.totalCells} · 通过 {summary.passCells} · 不通过 {summary.failCells} · 异常 {summary.abnormalCells}
+            （格通过率 {formatPercent(summary.cellPassRate)}）
+          </span>
+        </div>
+      </div>
+
+      {/* 各维度通过率 */}
+      {showDimensions ? (
+        <div className="mt-3 overflow-hidden rounded-lg border border-slate-200">
+          <table className="w-full text-left text-[11px]">
+            <thead className="bg-slate-50 font-semibold text-slate-500">
+              <tr>
+                <th className="px-2 py-1.5">维度</th>
+                <th className="px-2 py-1.5 text-center">覆盖 case</th>
+                <th className="px-2 py-1.5 text-center">通过</th>
+                <th className="px-2 py-1.5 text-center">不通过</th>
+                <th className="px-2 py-1.5 text-center">异常</th>
+                <th className="w-40 px-2 py-1.5">通过率</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {dimensions.map((dim) => {
+                const rate = dim.coverage > 0 ? dim.passed / dim.coverage : null;
+                const pct = rate === null ? 0 : rate * 100;
+                return (
+                  <tr key={dim.runId} className="text-slate-600">
+                    <td className="px-2 py-1.5">
+                      <div className="flex min-w-0 items-center gap-1">
+                        <span className="shrink-0 rounded bg-slate-100 px-1 font-bold text-slate-500">#{dim.index}</span>
+                        <span className="truncate" title={`${dimensionLabel(dim)}\n模型：${dim.model}`}>{dimensionLabel(dim)}</span>
+                      </div>
+                    </td>
+                    <td className="px-2 py-1.5 text-center tabular-nums">{dim.coverage}</td>
+                    <td className="px-2 py-1.5 text-center tabular-nums text-emerald-700">{dim.passed}</td>
+                    <td className="px-2 py-1.5 text-center tabular-nums text-rose-700">{dim.failed}</td>
+                    <td className="px-2 py-1.5 text-center tabular-nums text-amber-600">{dim.abnormal}</td>
+                    <td className="px-2 py-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                          <div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} />
+                        </div>
+                        <span className="w-10 shrink-0 text-right font-bold tabular-nums">{formatPercent(rate)}</span>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 /** 单个 case 的横向维度明细（点击某行/某格展开） */
@@ -295,12 +435,12 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
 
   return (
     <div className="space-y-3">
+      <MatrixSummary summary={summary} dimensions={dimensions} />
+
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-600">
-          <Grid3x3 className="h-3.5 w-3.5" />{summary.caseCount} 个 case × {summary.dimensionCount} 个维度
+        <span className="text-[11px] text-slate-400">
+          当前展示 {cases.length} / {summary.caseCount} 个 case
         </span>
-        <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 ring-1 ring-emerald-200">各维度均无问题 {summary.cleanCases}</span>
-        <span className="rounded-full bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 ring-1 ring-rose-200">至少一个维度有问题 {summary.problemCases}</span>
         <button
           type="button"
           onClick={() => setOnlyProblems((v) => !v)}

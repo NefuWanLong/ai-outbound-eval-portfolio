@@ -184,3 +184,10 @@
 - 改法：删除表格第二列「问题维度」（原列出 #N 编号摘要），把 case 列后面的顺序调整为「case 行 → 各维度 #N 图标格 → 是否有问题 tag」；tag 悬浮仍可看到未通过维度数与维度全名；含异常时 tag 用琥珀色。
 - 列数不变（1 + N + 1），展开行 colSpan 仍为 dimensions.length + 2。
 - 验证：tsc 0 error；pnpm build Compiled successfully；/analytics 200；page-health 通过；无 RUM 错误。
+
+## 2026-11-17 按 Case 矩阵新增「数据汇总」
+
+- 需求：需要一个数据汇总，例如「一共多少个 case，通过了多少个」。
+- API `/api/analytics/case-matrix` summary 扩展：failedCases（纯不通过）、abnormalCases（不通过中含异常）、totalCells / passCells / failCells / abnormalCells、casePassRate（cleanCases / caseCount）、cellPassRate（passCells / totalCells）；每个 dimension 增加 coverage / passed / failed / abnormal。
+- 前端 `components/CaseDimensionMatrix.tsx` 新增 `MatrixSummary`：四张指标卡（Case 总数 / 通过 / 未通过 / Case 通过率）+ case 级通过率分色条（绿通过 / 红纯不通过 / 琥珀含异常）+ 判定格统计行 + 可折叠的「各维度通过率」表，替换原来顶部的三个小标签。
+- 验证：tsc 0 error；pnpm build Compiled successfully；/analytics 200；page-health 通过；无 RUM 错误；用同口径 SQL 核对最新批次数字一致（1 case、13 维度、通过 4 格 / 不通过 9 格、格通过率 30.8%）。

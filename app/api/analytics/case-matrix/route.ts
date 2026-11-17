@@ -21,6 +21,11 @@ type DimensionMeta = {
   model: string;
   /** 该维度在本批次内的序号（用于表头紧凑展示） */
   index: number;
+  /** 该维度覆盖的 case 数（不是所有 case 都一定跑过这个维度） */
+  coverage: number;
+  passed: number;
+  failed: number;
+  abnormal: number;
 };
 
 type CaseCell = {
@@ -60,7 +65,29 @@ type MatrixResponse = {
   finishedAt: string | null;
   dimensions: DimensionMeta[];
   cases: CaseRow[];
-  summary: { caseCount: number; dimensionCount: number; cleanCases: number; problemCases: number };
+  summary: {
+    /** case 总数 */
+    caseCount: number;
+    /** 维度（run）总数 */
+    dimensionCount: number;
+    /** 所有跑过的维度都没问题的 case 数 */
+    cleanCases: number;
+    /** 至少一个维度有问题的 case 数 */
+    problemCases: number;
+    /** 其中「有问题」里全部是确定不通过（无异常）的 case 数 */
+    failedCases: number;
+    /** 其中「有问题」里包含异常/未判定（解析失败、API 失败）的 case 数 */
+    abnormalCases: number;
+    /** 判定格总数 = Σ 每个 case 实际跑过的维度数 */
+    totalCells: number;
+    passCells: number;
+    failCells: number;
+    abnormalCells: number;
+    /** case 级通过率 = cleanCases / caseCount（0~1，无数据为 null） */
+    casePassRate: number | null;
+    /** 判定格级通过率 = passCells / totalCells（0~1，无数据为 null） */
+    cellPassRate: number | null;
+  };
 };
 
 function toIso(value: unknown): string | null {
@@ -119,7 +146,20 @@ export async function GET(request: Request) {
         finishedAt: null,
         dimensions: [],
         cases: [],
-        summary: { caseCount: 0, dimensionCount: 0, cleanCases: 0, problemCases: 0 },
+        summary: {
+          caseCount: 0,
+          dimensionCount: 0,
+          cleanCases: 0,
+          problemCases: 0,
+          failedCases: 0,
+          abnormalCases: 0,
+          totalCells: 0,
+          passCells: 0,
+          failCells: 0,
+          abnormalCells: 0,
+          casePassRate: null,
+          cellPassRate: null,
+        },
       };
       return NextResponse.json(empty);
     }
@@ -179,6 +219,10 @@ export async function GET(request: Request) {
         versionName: row.version_name ? String(row.version_name) : null,
         model: String(row.model || '-'),
         index: dimensionMap.size + 1,
+        coverage: 0,
+        passed: 0,
+        failed: 0,
+        abnormal: 0,
       });
     }
     const dimensions = Array.from(dimensionMap.values());
@@ -241,6 +285,15 @@ export async function GET(request: Request) {
       if (verdict === 'pass') entry.passed += 1;
       else if (verdict === 'fail') entry.failed += 1;
       else entry.abnormal += 1;
+
+      // 维度侧统计：每个维度跑到多少 case、其中通过/不通过/异常各多少
+      const dimStat = dimensionMap.get(String(row.run_id));
+      if (dimStat) {
+        dimStat.coverage += 1;
+        if (verdict === 'pass') dimStat.passed += 1;
+        else if (verdict === 'fail') dimStat.failed += 1;
+        else dimStat.abnormal += 1;
+      }
     }
 
     const cases = Array.from(caseMap.values())
@@ -261,12 +314,30 @@ export async function GET(request: Request) {
       finishedAt,
       dimensions,
       cases,
-      summary: {
-        caseCount: cases.length,
-        dimensionCount: dimensions.length,
-        cleanCases: cases.filter((item) => item.allPassed).length,
-        problemCases: cases.filter((item) => !item.allPassed).length,
-      },
+      summary: (() => {
+        const cleanCases = cases.filter((item) => item.allPassed).length;
+        const problemList = cases.filter((item) => !item.allPassed);
+        const failedCases = problemList.filter((item) => item.abnormal === 0).length;
+        const abnormalCases = problemList.length - failedCases;
+        const passCells = cases.reduce((sum, item) => sum + item.passed, 0);
+        const failCells = cases.reduce((sum, item) => sum + item.failed, 0);
+        const abnormalCells = cases.reduce((sum, item) => sum + item.abnormal, 0);
+        const totalCells = passCells + failCells + abnormalCells;
+        return {
+          caseCount: cases.length,
+          dimensionCount: dimensions.length,
+          cleanCases,
+          problemCases: problemList.length,
+          failedCases,
+          abnormalCases,
+          totalCells,
+          passCells,
+          failCells,
+          abnormalCells,
+          casePassRate: cases.length > 0 ? cleanCases / cases.length : null,
+          cellPassRate: totalCells > 0 ? passCells / totalCells : null,
+        };
+      })(),
     };
     return NextResponse.json(payload);
   } catch (error) {
