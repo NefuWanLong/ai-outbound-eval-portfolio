@@ -269,23 +269,6 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
             <Badge tone="purple">Judge</Badge>
           </div>
         </div>
-        {item.judgeOutput && (
-          <div className="mb-3 rounded-lg border border-violet-100 bg-white p-3 text-xs leading-5">
-            <div>
-              <span className="font-bold text-violet-700">评测结论：</span>
-              <span className="font-semibold text-slate-800">
-                {item.matchedBy === 'judge' ? (item.matched ? '通过' : '不通过') : '评审未给出结论'}
-              </span>
-              {typeof item.judgeScore === 'number' && <span className="ml-2 text-slate-600">score {item.judgeScore}</span>}
-            </div>
-            {item.judgeReason && (
-              <div className="mt-1.5 text-slate-700">
-                <span className="font-bold text-violet-700">原因：</span>
-                <span className="whitespace-pre-wrap">{item.judgeReason}</span>
-              </div>
-            )}
-          </div>
-        )}
         {item.judgeInput && (
           <div className="mb-3">
             <div className="mb-1.5 text-xs font-bold text-violet-700">评测模型输入（第二步收到的用户消息）</div>
