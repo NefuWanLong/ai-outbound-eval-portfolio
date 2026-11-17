@@ -346,7 +346,6 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
           <thead>
             <tr className="bg-slate-50 text-[11px] font-semibold text-slate-500">
               <th className="sticky left-0 z-20 w-full min-w-[200px] border-b border-slate-200 bg-slate-50 px-3 py-2 text-left">Case / 维度</th>
-              <th className="w-24 whitespace-nowrap border-b border-slate-200 px-1.5 py-2 text-center">问题维度</th>
               {dimensions.map((dim) => (
                 <th key={dim.runId} className="w-9 min-w-[30px] border-b border-l border-slate-200 px-0.5 py-2 text-center align-bottom">
                   <span className="text-[10px] font-bold text-slate-400" title={`${dimensionLabel(dim)}${modelCount > 1 ? `\n模型：${dim.model}` : ''}`}>
@@ -354,6 +353,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
                   </span>
                 </th>
               ))}
+              <th className="w-24 whitespace-nowrap border-b border-l border-slate-200 px-1.5 py-2 text-center">是否有问题</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -362,7 +362,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
               const problems = item.failed + item.abnormal;
               // 该 case 实际参与评测的维度数（批次内不同维度可能只跑了部分 case）
               const coverage = item.passed + problems;
-              // 出问题的维度（含异常），用于「问题维度」列的 #N 摘要
+              // 出问题的维度（含异常），用于悬浮提示
               const problemDims = dimensions.filter((dim) => {
                 const cell = item.cells[dim.runId];
                 return cell && cell.verdict !== 'pass';
@@ -381,28 +381,6 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
                         ))}
                         {item.problemTypes.length > 1 ? <span className="shrink-0 text-[10px] text-slate-400">+{item.problemTypes.length - 1}</span> : null}
                       </button>
-                    </td>
-                    <td className="w-24 px-1.5 py-2 text-center align-middle">
-                      {item.allPassed ? (
-                        <span
-                          title={`该 case 跑的 ${coverage} 个维度都没问题`}
-                          className="inline-block whitespace-nowrap rounded-full bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
-                        >
-                          全无问题
-                        </span>
-                      ) : (
-                        <span
-                          title={problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)}`).join('\n')}
-                          className={`inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-lg px-1 py-0.5 text-[10px] font-bold leading-4 ring-1 ${
-                            hasAbnormal ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-rose-50 text-rose-700 ring-rose-200'
-                          }`}
-                        >
-                          {problemDims.slice(0, 4).map((dim) => (
-                            <span key={dim.runId}>#{dim.index}</span>
-                          ))}
-                          {problemDims.length > 4 ? <span>+{problemDims.length - 4}</span> : null}
-                        </span>
-                      )}
                     </td>
                     {dimensions.map((dim) => {
                       const cell = item.cells[dim.runId];
@@ -429,6 +407,26 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
                         </td>
                       );
                     })}
+                    {/* 是否有问题：只看总体结论——所有跑的维度都通过 = 没问题，任一维度没通过 = 有问题 */}
+                    <td className="border-l border-slate-100 px-1.5 py-2 text-center align-middle">
+                      {item.allPassed ? (
+                        <span
+                          title={`该 case 跑的 ${coverage} 个维度全部通过`}
+                          className="inline-block whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
+                        >
+                          没问题
+                        </span>
+                      ) : (
+                        <span
+                          title={`${problems} / ${coverage} 个维度未通过${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)}`).join('\n')}` : ''}`}
+                          className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${
+                            hasAbnormal ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-rose-50 text-rose-700 ring-rose-200'
+                          }`}
+                        >
+                          有问题
+                        </span>
+                      )}
+                    </td>
                   </tr>
                   {isExpanded ? (
                     <tr className="bg-slate-50/70">
@@ -448,7 +446,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
       </div>
 
       <p className="text-[11px] leading-4 text-slate-400">
-        行 = 单个 case；列 #N = 一个维度（见上方图例）。点击行展开该 case 在各维度的 score 与评审原因，点击单元格查看该维度详情；「问题维度」列直接列出有问题的维度编号。
+        行 = 单个 case；列 #N = 一个维度（见上方图例）。点击行展开该 case 在各维度的 score 与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度通过 =「没问题」，任一维度未通过 =「有问题」。
       </p>
 
       {activeCase ? (

@@ -177,3 +177,10 @@
 - `app/runs/[id]/page.tsx` 改为复用共享组件（660 行 → 126 行），页面行为不变（含 ?case= 深链）。
 - `CaseDimensionMatrix`：抽屉里点「运行详情」不再整页跳转 /runs/[id]?case=，改为抽屉内直接切换到 EmbeddedRunDetail（按需 fetch 单 case API），顶部带「返回维度结论」与运行配置 chips；关闭抽屉/返回均恢复维度结论列表。
 - 验证：tsc 0 error；pnpm build 通过（路由表含 /api/runs/[id]/case/[caseId]）；/analytics 与 /runs 200；page-health 客户端链路通过；无 RUM 运行时错误。API 未登录返回 401 属预期（guardMember 与其他接口一致）。
+
+## 2026-11-17 按 Case 矩阵去掉「问题维度」列，改末尾「是否有问题」tag
+
+- 需求：中间逐维度的 #N 编号列没必要（展开/图例里都能看到），在整行最后加一个总体结论 tag：全部通过 = 没问题，任一维度没通过 = 有问题。
+- 改法：删除表格第二列「问题维度」（原列出 #N 编号摘要），把 case 列后面的顺序调整为「case 行 → 各维度 #N 图标格 → 是否有问题 tag」；tag 悬浮仍可看到未通过维度数与维度全名；含异常时 tag 用琥珀色。
+- 列数不变（1 + N + 1），展开行 colSpan 仍为 dimensions.length + 2。
+- 验证：tsc 0 error；pnpm build Compiled successfully；/analytics 200；page-health 通过；无 RUM 错误。
