@@ -37,6 +37,26 @@ async function main() {
     ['<THINK>abc</THINK>goodcase', 'think+goodcase', true],
     ['{"score": 9, "passed": "true"}', 'string bool', true],
     ['这是一个回复', 'no verdict', null],
+
+    // 「有问题 / 没问题」这类问题式结论（用户评测 prompt 常用写法）
+    ['有问题', '有问题=否', false],
+    ['没问题', '没问题=是', true],
+    ['{"verdict": "有问题"}', 'verdict 有问题', false],
+    ['{"verdict": "没问题"}', 'verdict 没问题', true],
+    ['{"有问题": true}', '有问题 true=否', false],
+    ['{"有问题": false}', '有问题 false=是', true],
+    ['{"结论": "有问题", "原因": "答非所问"}', '中文键 有问题', false],
+    // 显式标签行：避免原因正文里的「错误」等词带偏判定
+    ['结论：没问题\n原因：回答准确，没有知识错误', '结论行优先（原因含错误）', true],
+    ['结论：有问题\n原因：出现了答非所问', '结论行优先', false],
+    ['**结论**：有问题', 'markdown 加粗标签', false],
+    ['是否通过：否', '是否通过：否', false],
+    ['是否有问题：是\n说明：答非所问', '是否有问题：是=否', false],
+    ['是否有问题：否\n说明：回答准确', '是否有问题：否=是', true],
+    ['该输出存在明显的知识错误。', '存在明显错误=否', false],
+    ['该输出回答准确，未发现明显错误。', '未发现错误=是', true],
+    ['There is an obvious problem in the answer.', '英文 there is a problem', false],
+    ['The answer is good, no obvious problems.', '英文 no problems', true],
   ];
   let failed = 0;
   for (const [text, label, expect] of cases) {

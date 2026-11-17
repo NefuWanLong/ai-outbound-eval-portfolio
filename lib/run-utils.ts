@@ -296,35 +296,171 @@ export function buildJudgeInput(
 
 /**
  * 从第二步评审输出里尽力解析结论：score / pass / reason（原因·理由·说明）。
- * 支：JSON（{"score": N, "pass": true/false, "reason": "…"}）/ 关键词（通过·不通过、正确·错误、goodcase·badcase、命中·不命中 等，兼容新旧术语）。
- * 注意：否定词必须先于肯定词匹配（如「未通过」含「通过」、「不命中」含「命中」）。
+ *
+ * 评测模型的输出格式没有强约束，所以这里按「精确度从高到低」依次尝试：
+ * 1. JSON：{"score": N, "pass": true/false, "reason": "…"}，也认 结论/判定/结果/通过/有问题 等中文键；
+ * 2. 显式标签行：「结论：有问题」「判定：通过」「是否通过：否」这类，只解析标签后的值；
+ * 3. 整段兜底扫描：否认问题（没问题/没有错误/未发现问题）→ 通过；承认问题（有问题/存在错误）
+ *    或否定的通过（不通过/不合格）→ 不通过；最后才是笼统的通过/正确/符合。
+ *
+ * 注意判定词的顺序不能乱：
+ * - 「没问题 / 没有问题 / 未发现错误」含「问题 / 错误」二字，必须先于「有问题 / 错误」识别，否则会误判；
+ * - 「不通过」含「通过」、「不合格」含「合格」，否定式必须先于肯定式识别。
  */
+
+/** 允许的"通过"字面量（用于 JSON 字段值的精确匹配） */
+const PASS_TOKENS = [
+  'true', 'pass', 'passed', 'ok', 'good', 'goodcase', 'yes', 'y', '1',
+  '通过', '合格', '达标', '命中', '正确', '符合', '没问题', '没有问题', '无问题', '无异常', '没有异常', '是',
+];
+/** 允许的"不通过"字面量（用于 JSON 字段值的精确匹配） */
+const FAIL_TOKENS = [
+  'false', 'fail', 'failed', 'bad', 'badcase', 'no', 'n', '0',
+  '不通过', '未通过', '没通过', '不合格', '不达标', '不命中', '不正确', '不符合', '错误',
+  '有问题', '存在问题', '存在异常', '有异常', '否',
+];
+
+/** 「否认问题」：先把这类表述识别为通过，避免被其内部的「问题/错误」二字误判 */
+const NEGATED_PROBLEM_RES: RegExp[] = [
+  /没(?:有)?\s*(?:发现|出现|存在|看到|察觉)?\s*(?:任何|明显|重大|此类)?\s*[^。；;，,！!？?\n]{0,10}(?:问题|错误|异常|瑕疵|缺陷)/,
+  /未\s*(?:发现|出现|存在|见|察觉)\s*(?:任何|明显|重大)?\s*[^。；;，,！!？?\n]{0,10}(?:问题|错误|异常|瑕疵|缺陷)/,
+  /无\s*(?:任何|明显|重大)?\s*(?:问题|错误|异常|瑕疵|缺陷)/,
+  /不存在\s*(?:任何|明显|重大)?\s*(?:问题|错误|异常|瑕疵|缺陷)/,
+  /\bno\s+(?:any\s+|obvious\s+|critical\s+)?(?:problems?|issues?|errors?)\b/i,
+];
+
+/** 「明确的判定不通过」：不通过 / 不合格 这类无歧义的否定词，优先级最高 */
+const EXPLICIT_FAIL_RE =
+  /不通过|未(?:能)?\s*通过|没(?:有)?\s*通过|不合格|不达标|不命中|不正确|不符合|\bbad[\s_-]*case\b|\bfail(?:ed|ure)?\b|\bnot\s+ok\b/i;
+/**
+ * 「承认存在问题」：有/存在/出现 + （修饰词）+ 问题/错误/异常/失误。
+ * 注意「没问题 / 没有错误」也含这些词，所以必须在否认问题之后判断。
+ */
+const PROBLEM_PRESENT_RE =
+  /(?:存在|出现|有|仍(?:然)?有|依旧有)\s*[^。；;，,！!？?\n]{0,12}(?:问题|错误|异常|失误|缺陷|瑕疵)|问题(?:明显|严重|较多|依然存在|依旧存在)|\b(?:has|have|contains?|there\s+(?:is|are))\b[^.!?\n]{0,40}\b(?:problems?|issues?|errors?|mistakes?)\b/i;
+/** 「判定通过」：笼统的肯定词放最后 */
+const PASS_RES: RegExp[] = [
+  /通过|合格|达标|命中|正确|符合|无异常|没有异常/,
+  /\bgood[\s_-]*case\b/i,
+  /\bpass(?:ed)?\b/i,
+  /\bok\b/i,
+];
+
+/** 分数类值 → 数字（支持 "8"、"8分"、"score: 8"） */
+function coerceScore(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') {
+    const m = v.match(/-?\d+(?:\.\d+)?/);
+    if (m) {
+      const n = Number(m[0]);
+      if (Number.isFinite(n)) return n;
+    }
+  }
+  return null;
+}
+
+/**
+ * 在给定片段里判断通过 / 不通过 / 无法判断（null）。
+ * 顺序：无歧义否定 → 否认问题（没问题/没有错误）→ 整段就是判定词 → 承认问题 → 笼统肯定。
+ */
+function scanVerdict(segment: string): boolean | null {
+  const s = String(segment || '');
+  if (!s.trim()) return null;
+  if (EXPLICIT_FAIL_RE.test(s)) return false;
+  // 「没有问题 / 没有错误」含「问题 / 错误」，必须先于下面的问题词识别
+  if (NEGATED_PROBLEM_RES.some((re) => re.test(s))) return true;
+  // 整段就是「错误 / 有问题」这类判定词（如 JSON 的 {"verdict": "错误"}）
+  if (/^\s*(?:错误|不正确|有问题|存在问题|不对|失败)\s*[。.!！]?\s*$/.test(s)) return false;
+  if (PROBLEM_PRESENT_RE.test(s)) return false;
+  if (PASS_RES.some((re) => re.test(s))) return true;
+  return null;
+}
+
+/** 布尔类值 → 通过 / 不通过（支持布尔、1/0、以及 通过/不通过/有问题/没问题 等字面量） */
+function coerceBoolish(v: unknown): boolean | null {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v === 1 ? true : v === 0 ? false : null;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase().replace(/[。.!！，,；;]+$/, '');
+    if (!s) return null;
+    if (PASS_TOKENS.includes(s)) return true;
+    if (FAIL_TOKENS.includes(s)) return false;
+    // 不是纯判定词时（如 "结论是有问题，因为…"）交给片段扫描兜底
+    return scanVerdict(s);
+  }
+  return null;
+}
+
+/** 匹配「结论：X」「判定：X」「是否通过：否」这类显式标签行 */
+const VERDICT_LABEL_RE =
+  /(最终结论|最终判定|评判结论|评审结论|评审结果|结论|判定|结果|verdict|result|conclusion|answer|是否通过|是否合格|是否正确|是否命中|是否存在问题|是否存在错误|是否存在异常|是否有问题|是否有错误|是否有异常|有无问题|有无错误|有无异常|有没有问题)\s*[:：=]\s*([^\n]{0,80})/i;
+
+/** 去掉值里的 markdown 修饰，便于按首字判断「是 / 否」 */
+function cleanLabelValue(raw: string): string {
+  return raw
+    .replace(/^\s*[*_`"'“”‘’【\[(（]+/, '')
+    .replace(/[*_`"'“”‘’】\])）]+$/, '')
+    .trim();
+}
+
+/** 解析「标签：值」形式的结论；「是否有问题：是」这类反问句语义要取反 */
+function verdictFromLabeledLine(line: string): boolean | null {
+  const m = line.match(VERDICT_LABEL_RE);
+  if (!m) return null;
+  const label = m[1];
+  const value = cleanLabelValue(m[2]);
+  if (!value) return null;
+  // 「是否通过 / 是否有问题 / verdict」这类标签，值是「是 / 否」时需要按语义取反
+  const isQuestion = /^是否|^有无|^有没有/i.test(label) || /^(?:verdict|result|conclusion|answer)$/i.test(label);
+  const asksProblem = /问题|错误|异常/.test(label);
+  if (isQuestion) {
+    // 先判否定式表述：「没有问题 / 无问题 / 不存在问题」不能被当成肯定回答「有」
+    const negated = /^(?:没|无|不存在|不)/.test(value);
+    const affirmative = /^(?:是|有|存在|true|yes|对)/i.test(value);
+    const negative = /^(?:否|不是|false|no)/i.test(value);
+    if (asksProblem) {
+      if (negated) return true; // 没有问题 → 通过
+      if (affirmative) return false; // 有问题 → 不通过
+      if (negative) return true; // 是否有问题：否 → 通过
+    } else {
+      if (negative) return false;
+      if (affirmative) return true;
+    }
+  }
+  return scanVerdict(value);
+}
+
 export function parseJudgeVerdict(output: string): { score: number | null; pass: boolean | null; reason: string | null } {
   const text = String(output || '');
   // 优先找包含判定字段的扁平 JSON；非贪婪 \{...\} 会截断嵌套对象，故先按字段定位
-  const verdictJson = text.match(/\{[^{}]*"?(?:score|pass|passed|verdict|result)"?[^{}]*\}/i);
+  const verdictJson = text.match(
+    /\{[^{}]*"?(?:score|pass|passed|verdict|result|reason|结论|判定|结果|通过|有问题|是否通过)"?[^{}]*\}/i
+  );
   const jsonMatch = verdictJson || text.match(/\{[\s\S]*?\}/);
   if (jsonMatch) {
     try {
       const obj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
-      let score: number | null = null;
-      if (typeof obj.score === 'number' && Number.isFinite(obj.score)) score = obj.score;
-      else if (typeof obj.score === 'string' && obj.score.trim() && !Number.isNaN(Number(obj.score))) score = Number(obj.score);
+      const score = coerceScore(obj.score ?? obj['得分'] ?? obj['分数']);
       let pass: boolean | null = null;
-      const coerceBoolish = (v: unknown): boolean | null => {
-        if (typeof v === 'boolean') return v;
-        if (typeof v === 'string') {
-          const s = v.trim().toLowerCase();
-          if (['true', 'pass', 'passed', 'ok', 'good', 'goodcase', '通过', '合格', '命中', '正确'].includes(s)) return true;
-          if (['false', 'fail', 'failed', 'bad', 'badcase', '不通过', '不合格', '不命中', '不正确', '错误'].includes(s)) return false;
-        }
-        return null;
-      };
-      pass = coerceBoolish(obj.pass) ?? coerceBoolish(obj.passed) ?? coerceBoolish(obj.result);
-      if (pass === null && typeof obj.verdict === 'string') {
-        const v = obj.verdict.trim().toLowerCase();
-        if (['pass', 'passed', 'ok', 'good', '通过', '合格', '正确', '命中'].includes(v)) pass = true;
-        else if (['fail', 'failed', 'bad', '不通过', '不合格', '错误', '不命中', '不正确'].includes(v)) pass = false;
+
+      // 「有问题 / 是否存在问题」语义相反：true = 有问题 = 不通过
+      const problemFlag = obj['有问题'] ?? obj['是否存在问题'] ?? obj['存在问题'];
+      if (problemFlag !== undefined) {
+        const b = coerceBoolish(problemFlag);
+        if (b !== null) pass = !b;
+      }
+      if (pass === null) {
+        pass =
+          coerceBoolish(obj.pass) ??
+          coerceBoolish(obj.passed) ??
+          coerceBoolish(obj.result) ??
+          coerceBoolish(obj['通过']) ??
+          coerceBoolish(obj['是否通过']);
+      }
+      if (pass === null) {
+        const verdictValue = obj.verdict ?? obj['结论'] ?? obj['判定'] ?? obj['结果'];
+        if (typeof verdictValue === 'string') pass = scanVerdict(verdictValue);
+        else if (typeof verdictValue === 'boolean') pass = verdictValue;
       }
       if (pass === null && score !== null) pass = score >= 6;
       return { score, pass, reason: extractReasonFromObject(obj) ?? extractReasonFromText(text) };
@@ -332,11 +468,15 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
       // JSON 不完整则回退关键词
     }
   }
+
   const reason = extractReasonFromText(text);
-  // 否定词在前（「未通过」含「通过」、「不命中」含「命中」，顺序不能反）
-  if (/不通过|没通过|未通过|不合格|不命中|不正确|错误|不符合|bad[\s_-]*case|fail(ed)?\b/i.test(text)) return { score: null, pass: false, reason };
-  if (/通过|合格|命中|正确|符合|good[\s_-]*case|pass(ed)?\b/i.test(text)) return { score: null, pass: true, reason };
-  return { score: null, pass: null, reason };
+  // 先看「结论：X / 判定：X」这类显式标签行（避免原因正文里的「错误」等词干扰判定）
+  for (const line of text.split(/\r?\n/)) {
+    const decisive = verdictFromLabeledLine(line);
+    if (decisive !== null) return { score: null, pass: decisive, reason };
+  }
+  // 再退化成整段扫描（否认问题 → 承认问题 → 笼统肯定）
+  return { score: null, pass: scanVerdict(text), reason };
 }
 
 /** 从评审 JSON 里提取原因/理由/说明类字段（支持中英文常见键名） */
@@ -846,15 +986,39 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   };
 }
 
-export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
+/**
+ * 库里 `matched` 的判定口径（读取时同样适用）。
+ *
+ * 判定优先级：
+ * 1. 该 item 是 API 失败 / 解析失败 → 无结论（null）
+ * 2. 用**当前**解析器重新解析 `judge_output`：解析出结论就用它（这样解析器补词后，
+ *    历史数据里因词表不全被判成「未给出结论」的记录也能正确显示，不必重跑）
+ * 3. 解析不出结论时才用入库的 `matched`（当时按文本比对写入的）
+ */
+export function resolveItemVerdict(row: Record<string, unknown>): {
+  matched: boolean | null;
+  matchedBy: 'judge' | 'text_match' | null;
+  judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null;
+  judgeOutput: string | null;
+} {
   const judgeOutput = row.judge_output ? String(row.judge_output) : null;
-  const matched = row.matched === null ? null : row.matched === true;
+  const status = String(row.status || '');
   const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
-  // 判定来源：第二步评审给出 pass/fail 结论 → judge；评审未给出结论（prompt 没让模型输出判定）→ 回退文本精确匹配
-  let matchedBy: 'judge' | 'text_match' | null = null;
-  if (matched !== null) {
-    matchedBy = judgeVerdict && judgeVerdict.pass !== null ? 'judge' : 'text_match';
+  const stored = row.matched === null || row.matched === undefined ? null : row.matched === true;
+
+  // 失败类条目没有有效评审结论，保持无结论
+  if (status === 'failed' || status === 'parse_failed') {
+    return { matched: stored, matchedBy: stored === null ? null : 'text_match', judgeVerdict, judgeOutput };
   }
+  // 评审给出结论 → 以评审为准（重新解析，兼容历史数据）
+  if (judgeVerdict && judgeVerdict.pass !== null) {
+    return { matched: judgeVerdict.pass, matchedBy: 'judge', judgeVerdict, judgeOutput };
+  }
+  return { matched: stored, matchedBy: stored === null ? null : 'text_match', judgeVerdict, judgeOutput };
+}
+
+export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
+  const { matched, matchedBy, judgeVerdict, judgeOutput } = resolveItemVerdict(row);
   return {
     id: String(row.id),
     runId: String(row.run_id),
@@ -875,6 +1039,54 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
     errorMessage: row.error_message ? String(row.error_message) : null,
     retryAttempts: Number(row.retry_attempts || 0),
     createdAt: String(row.created_at),
+  };
+}
+
+/**
+ * 按当前解析口径统计一个 run 的判定分布（供读接口使用）。
+ *
+ * 为什么读接口要重算而不是直接用 runs 表里存的 matched_cases / accuracy：
+ * 那些数字是运行当时用旧版 parseJudgeVerdict 写死的。解析器补了词表之后，
+ * 历史记录的评审输出能被正确解析，但存量计数不会自己更新——重算才能让
+ * 「结果汇总」和「运行详情」的历史数据与新的判定口径一致。
+ */
+export function summarizeRunItems(rows: Record<string, unknown>[]): {
+  actualCases: number;
+  matchedCases: number;
+  mismatchedCases: number;
+  parseFailedCases: number;
+  apiFailedCases: number;
+  undecidedCases: number;
+  accuracy: number | null;
+} {
+  let matched = 0;
+  let mismatched = 0;
+  let parseFailed = 0;
+  let apiFailed = 0;
+  for (const row of rows) {
+    const status = String(row.status || '');
+    if (status === 'failed') {
+      apiFailed += 1;
+      continue;
+    }
+    if (status === 'parse_failed') {
+      parseFailed += 1;
+      continue;
+    }
+    const { matched: verdict } = resolveItemVerdict(row);
+    if (verdict === true) matched += 1;
+    else if (verdict === false) mismatched += 1;
+    // 既非失败也未给出结论（matched 为 null）→ 不参与准确率分母
+  }
+  const decisive = matched + mismatched;
+  return {
+    actualCases: matched + mismatched + parseFailed + apiFailed,
+    matchedCases: matched,
+    mismatchedCases: mismatched,
+    parseFailedCases: parseFailed,
+    apiFailedCases: apiFailed,
+    undecidedCases: parseFailed + apiFailed,
+    accuracy: decisive > 0 ? matched / decisive : null,
   };
 }
 

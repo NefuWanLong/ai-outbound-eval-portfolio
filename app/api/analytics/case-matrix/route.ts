@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { guardMember } from '@/lib/current-user';
-import { parseJudgeVerdict } from '@/lib/run-utils';
+import { resolveItemVerdict } from '@/lib/run-utils';
 
 /**
  * 结果汇总 · 按 Case 视图（单 case × 多维度）
@@ -187,6 +187,7 @@ export async function GET(request: Request) {
               r.started_at,
               r.finished_at,
               i.case_id,
+              i.status,
               i.status as item_status,
               i.matched,
               i.judge_output,
@@ -260,11 +261,12 @@ export async function GET(request: Request) {
       }
 
       const status = String(row.item_status || '');
-      const judgeOutput = row.judge_output ? String(row.judge_output) : '';
-      const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
-      const matched = row.matched === null || row.matched === undefined ? null : row.matched === true;
-
-      // 判定口径与运行详情页一致：优先评审结论，未给出结论时回退文本比对结果
+      // 判定口径与运行详情页一致（同一个 resolveItemVerdict）：
+      // 优先用当前解析器重新解析评审输出，未给出结论时才回退入库的文本比对结果
+      const resolved = resolveItemVerdict(row);
+      const judgeOutput = resolved.judgeOutput || '';
+      const judgeVerdict = resolved.judgeVerdict;
+      const matched = resolved.matched;
       let verdict: CaseCell['verdict'];
       if (status === 'failed' || status === 'parse_failed') verdict = 'abnormal';
       else if (matched === true) verdict = 'pass';

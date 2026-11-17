@@ -191,3 +191,15 @@
 - API `/api/analytics/case-matrix` summary 扩展：failedCases（纯不通过）、abnormalCases（不通过中含异常）、totalCells / passCells / failCells / abnormalCells、casePassRate（cleanCases / caseCount）、cellPassRate（passCells / totalCells）；每个 dimension 增加 coverage / passed / failed / abnormal。
 - 前端 `components/CaseDimensionMatrix.tsx` 新增 `MatrixSummary`：四张指标卡（Case 总数 / 通过 / 未通过 / Case 通过率）+ case 级通过率分色条（绿通过 / 红纯不通过 / 琥珀含异常）+ 判定格统计行 + 可折叠的「各维度通过率」表，替换原来顶部的三个小标签。
 - 验证：tsc 0 error；pnpm build Compiled successfully；/analytics 200；page-health 通过；无 RUM 错误；用同口径 SQL 核对最新批次数字一致（1 case、13 维度、通过 4 格 / 不通过 9 格、格通过率 30.8%）。
+
+## 2026-11-17 评测结论解析增强（支持「有问题/没问题」等写法）
+
+- 背景：之前解析器只认 通过/不通过、正确/错误、goodcase/badcase、JSON 的 score/pass/verdict；用户打算在评测 prompt 里要求模型输出「通过 / 不通过」「有问题 / 没问题」，其中「有问题 / 没问题」解析不出来，会落到「未给出结论」再回退文本精确比对（几乎必然不通过）。
+- `lib/run-utils.ts` `parseJudgeVerdict` 重写为三级：
+  1. JSON：新增中文键（结论/判定/结果/通过/是否通过/有问题/是否存在问题），`有问题: true` 取反为不通过；值支持 是/否、通过/不通过、有问题/没问题 等字面量。
+  2. 标签行：`结论：X` / `判定：X` / `是否通过：否` / `是否有问题：是`（语义取反），先于整段扫描，避免原因正文里的「错误」带偏判定。
+  3. 整段兜底：无歧义否定 → 否认问题（没问题/未发现错误）→ 整段纯判定词 → 承认问题 → 笼统肯定。
+- 新增 `resolveItemVerdict`：读取时用当前解析器重新解析 judge_output 作为权威判定（历史数据无需重跑），`mapRunItem` / case-matrix API 共用。
+- 新增 `summarizeRunItems`：`/api/runs/[id]`、`/api/analytics` 改为从明细重算 matched/accuracy，避免解析口径升级后与库里存量计数不一致。核对 26 个历史 run，0 处不一致（存量数据都是旧解析器本就能识别的格式）。
+- `lib/prompt-templates.ts` 默认评审模板补充「结论：通过 / 结论：不通过」固定尾行与可选 reason 字段。
+- 验证：`scripts/test-judge-verdict.ts` 全部用例通过（含新增 20 个「有问题/没问题/标签行/markdown/英文」用例）；`tsc --noEmit` 0 error；`pnpm run build` Compiled successfully；`/analytics` 200；page-health 通过；无 RUM 错误。

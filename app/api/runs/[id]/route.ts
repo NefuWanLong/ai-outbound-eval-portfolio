@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { buildGeneratorMessages, buildJudgeInput, mapRunItem, toRunRecord } from '@/lib/run-utils';
+import { buildGeneratorMessages, buildJudgeInput, mapRunItem, summarizeRunItems, toRunRecord } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 import { normalizeGeneratorFieldVisibility, type DialogueMessage } from '@/lib/prompt-eval-types';
 
@@ -60,10 +60,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   );
 
   const runRecord = toRunRecord(run);
+  // 用当前解析口径重算判定分布：解析器补词后，历史 run 里存量的 matched/accuracy 可能已过时
+  const recalculated = summarizeRunItems(items);
 
   return NextResponse.json({
     run: {
       ...runRecord,
+      ...recalculated,
       promptName: run.prompt_name,
       promptGroupName: run.group_name,
       promptDescription: run.prompt_description,

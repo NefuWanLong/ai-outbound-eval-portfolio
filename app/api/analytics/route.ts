@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { guardMember } from '@/lib/current-user';
+import { summarizeRunItems } from '@/lib/run-utils';
 
 function accuracy(matched: number, mismatched: number): number | null {
   const denom = matched + mismatched;
@@ -66,6 +67,25 @@ export async function GET(request: Request) {
       params
     );
 
+    // 判定分布不用 runs 表里存的存量计数，而是按当前解析口径从明细重算：
+    // 解析器补词后（如「有问题/没问题」），历史 run 的评审输出能正确解析，存量计数会与之不一致。
+    const runIds = rows.map((row) => String(row.id));
+    const items = runIds.length
+      ? await queryRows<Record<string, unknown>>(
+          `select run_id, status, matched, judge_output
+           from jotl97ayswo1_evaluation_run_items
+           where run_id = any($1::uuid[])`,
+          [runIds]
+        )
+      : [];
+    const itemsByRun = new Map<string, Record<string, unknown>[]>();
+    for (const item of items) {
+      const key = String(item.run_id);
+      const bucket = itemsByRun.get(key);
+      if (bucket) bucket.push(item);
+      else itemsByRun.set(key, [item]);
+    }
+
     type RunRow = {
       runId: string;
       promptId: string;
@@ -119,6 +139,7 @@ export async function GET(request: Request) {
         };
         map.set(key, b);
       }
+      const stats = summarizeRunItems(itemsByRun.get(String(row.id)) || []);
       b.runs.push({
         runId: String(row.id),
         promptId: String(row.prompt_id),
@@ -126,12 +147,12 @@ export async function GET(request: Request) {
         groupName: (row.group_name as string) || null,
         versionName: (row.version_name as string) || null,
         model: row.model as string,
-        matched: Number(row.matched_cases),
-        mismatched: Number(row.mismatched_cases),
-        parseFailed: Number(row.parse_failed_cases),
-        apiFailed: Number(row.api_failed_cases),
-        actualCases: Number(row.actual_run_cases),
-        accuracy: accuracy(Number(row.matched_cases), Number(row.mismatched_cases)),
+        matched: stats.matchedCases,
+        mismatched: stats.mismatchedCases,
+        parseFailed: stats.parseFailedCases,
+        apiFailed: stats.apiFailedCases,
+        actualCases: stats.actualCases,
+        accuracy: accuracy(stats.matchedCases, stats.mismatchedCases),
         startedAt: row.started_at ? String(row.started_at) : null,
         finishedAt: row.finished_at ? String(row.finished_at) : null,
       });
