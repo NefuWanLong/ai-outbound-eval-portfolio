@@ -203,3 +203,12 @@
 - 新增 `summarizeRunItems`：`/api/runs/[id]`、`/api/analytics` 改为从明细重算 matched/accuracy，避免解析口径升级后与库里存量计数不一致。核对 26 个历史 run，0 处不一致（存量数据都是旧解析器本就能识别的格式）。
 - `lib/prompt-templates.ts` 默认评审模板补充「结论：通过 / 结论：不通过」固定尾行与可选 reason 字段。
 - 验证：`scripts/test-judge-verdict.ts` 全部用例通过（含新增 20 个「有问题/没问题/标签行/markdown/英文」用例）；`tsc --noEmit` 0 error；`pnpm run build` Compiled successfully；`/analytics` 200；page-health 通过；无 RUM 错误。
+
+## 2026-11-17 「评测模型给通过但显示不通过」排查
+
+- 现象：线上 /analytics 抽屉里，评测模型输出「输出：通过 理由：……」，评测结论却显示「不通过」。
+- 根因（两层）：
+  1. **该 run 在旧解析器时期跑完**：旧版解析器在整段文本上先扫否定词表（含裸「错误」二字），截图理由里的「语义上不与**错误**输出相似」命中 → 判不通过，压过了「通过」。修复（parseJudgeVerdict 三级解析 + resolveItemVerdict 重算）在 15:40 提交、15:41 部署；截图 run 在此之前跑，读取路径已经重算 —— 但旧格式「输出：通过」的标签词表里没有「输出」，只能靠理由里的「符合」碰运气判通过，不稳定。
+  2. **解析器补齐「输出：通过 / 输出：不通过」标签行**：VERDICT_LABEL_RE 加入「输出」，标签值经 coerceBoolish 精确匹配（pass/通过/没问题/是…），不再依赖整段扫描。
+- 同口径收尾：/api/runs 列表接口的 matched/accuracy/batchMatchedCases 也改为从明细 summarizeRunItems 重算（此前只有 runs/[id]、analytics、case-matrix 重算，列表页仍是存量列）。
+- 验证：截图原文新解析器 pass=true（带 reason）；「输出：不通过+理由含正确」仍 false；test-judge-verdict.ts 全部用例通过；tsc 0 error；build Compiled successfully；page-health 通过；无 RUM 错误。

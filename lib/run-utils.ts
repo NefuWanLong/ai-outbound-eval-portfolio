@@ -391,9 +391,9 @@ function coerceBoolish(v: unknown): boolean | null {
   return null;
 }
 
-/** 匹配「结论：X」「判定：X」「是否通过：否」这类显式标签行 */
+/** 匹配「结论：X」「判定：X」「输出：通过」「是否通过：否」这类显式标签行 */
 const VERDICT_LABEL_RE =
-  /(最终结论|最终判定|评判结论|评审结论|评审结果|结论|判定|结果|verdict|result|conclusion|answer|是否通过|是否合格|是否正确|是否命中|是否存在问题|是否存在错误|是否存在异常|是否有问题|是否有错误|是否有异常|有无问题|有无错误|有无异常|有没有问题)\s*[:：=]\s*([^\n]{0,80})/i;
+  /(最终结论|最终判定|评判结论|评审结论|评审结果|结论|判定|结果|输出|verdict|result|conclusion|answer|是否通过|是否合格|是否正确|是否命中|是否存在问题|是否存在错误|是否存在异常|是否有问题|是否有错误|是否有异常|有无问题|有无错误|有无异常|有没有问题)\s*[:：=]\s*([^\n]{0,80})/i;
 
 /** 去掉值里的 markdown 修饰，便于按首字判断「是 / 否」 */
 function cleanLabelValue(raw: string): string {
@@ -427,6 +427,9 @@ function verdictFromLabeledLine(line: string): boolean | null {
       if (affirmative) return true;
     }
   }
+  // 「输出：通过 / 输出：没问题」这类非疑问标签，值本身是完整判定词，直接精确匹配
+  const valuePass = coerceBoolish(value);
+  if (valuePass !== null) return valuePass;
   return scanVerdict(value);
 }
 

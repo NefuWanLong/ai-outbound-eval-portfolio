@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { executeEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
+import { executeEvaluationRun, summarizeRunItems, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 import { isReasoningEffort } from '@/lib/model-gateway';
 import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, normalizeUseGenerator } from '@/lib/prompt-eval-types';
@@ -45,7 +45,73 @@ export async function GET(request: Request) {
      order by r.started_at desc, r.id desc limit 80`,
     params
   );
-  return NextResponse.json({ runs: rows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name, generatorPromptVersionName: row.generator_version_name, batchKey: row.batch_key, batchRunCount: row.batch_run_count, batchPromptCount: row.batch_prompt_count, batchModelCount: row.batch_model_count, batchActualCases: row.batch_actual_cases, batchMatchedCases: row.batch_matched_cases, batchStartedAt: row.batch_started_at, batchFinishedAt: row.batch_finished_at })) });
+
+  // 判定计数不用 runs 表的存量列（运行当时用旧版解析器写死），
+  // 统一从明细按当前解析口径重算，与运行详情 / 结果汇总 / 矩阵三处保持一致
+  const runIds = rows.map((row) => String(row.id));
+  const items = runIds.length
+    ? await queryRows<Record<string, unknown>>(
+        `select run_id, status, matched, judge_output
+         from jotl97ayswo1_evaluation_run_items
+         where run_id = any($1::uuid[])`,
+        [runIds]
+      )
+    : [];
+  const itemsByRun = new Map<string, Record<string, unknown>[]>();
+  for (const item of items) {
+    const key = String(item.run_id);
+    const bucket = itemsByRun.get(key);
+    if (bucket) bucket.push(item);
+    else itemsByRun.set(key, [item]);
+  }
+  const statsByRun = new Map(runIds.map((id) => [id, summarizeRunItems(itemsByRun.get(id) || [])]));
+
+  // 批次汇总（同一 batchKey 各 run 重算后相加）
+  const batchStats = new Map<string, { matched: number; mismatched: number; actual: number }>();
+  for (const row of rows) {
+    const key = String(row.batch_key);
+    const stats = statsByRun.get(String(row.id));
+    if (!stats) continue;
+    const agg = batchStats.get(key) || { matched: 0, mismatched: 0, actual: 0 };
+    agg.matched += stats.matchedCases;
+    agg.mismatched += stats.mismatchedCases;
+    agg.actual += stats.actualCases;
+    batchStats.set(key, agg);
+  }
+
+  return NextResponse.json({
+    runs: rows.map((row) => {
+      const stats = statsByRun.get(String(row.id));
+      const batch = batchStats.get(String(row.batch_key));
+      return {
+        ...toRunRecord(row),
+        // 用重算结果覆盖存量计数（解析器升级后历史 run 的数字可能已变化）
+        ...(stats
+          ? {
+              matchedCases: stats.matchedCases,
+              mismatchedCases: stats.mismatchedCases,
+              parseFailedCases: stats.parseFailedCases,
+              apiFailedCases: stats.apiFailedCases,
+              actualRunCases: stats.actualCases,
+              accuracy: stats.accuracy,
+            }
+          : {}),
+        promptName: row.prompt_name,
+        promptGroupName: row.group_name,
+        datasetName: row.dataset_name,
+        versionName: row.version_name,
+        generatorPromptVersionName: row.generator_version_name,
+        batchKey: row.batch_key,
+        batchRunCount: row.batch_run_count,
+        batchPromptCount: row.batch_prompt_count,
+        batchModelCount: row.batch_model_count,
+        batchActualCases: batch ? batch.actual : row.batch_actual_cases,
+        batchMatchedCases: batch ? batch.matched : row.batch_matched_cases,
+        batchStartedAt: row.batch_started_at,
+        batchFinishedAt: row.batch_finished_at,
+      };
+    }),
+  });
 }
 
 export async function POST(request: Request) {
