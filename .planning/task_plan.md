@@ -177,6 +177,14 @@
 - UI：`app/prompts/page.tsx` 整页重写（左列单元列表+「N 版」徽章；右列单元信息 + 版本 tag 切换高亮 + 版本编辑 + 新增版本对话框（预填当前内容另存）+ 删除版本（提示运行记录仅解除关联、展示 detachedRuns）+ 删除 Prompt（提示级联删 run）+ 新建 Prompt 自带版本 1.0）；工作台选择粒度 = 版本条目（id=版本id/groupId=单元id/groupName=单元名/name=版本名，无版本单元不可评测）；运行页展示「Prompt 单元 / Prompt 版本（含 manual/run_snapshot 徽章、未钉版显示用最新草稿）」+ Retest 默认选原 Run 钉版；analytics 增加版本名展示与版本号倒序
 - 验证：tsc 干净；`scripts/test-prompt-store.ts` 12/12（列表映射、无哈希去重、draft 镜像/回退、manual-only、清理）；test-judge-input 82/82、test-judge-verdict、test-generator-visibility 23/23、test-yaml-parse 全过；/prompts /workbench /analytics /runs/[id] 全 200、API 401 鉴权正常；迁移数据核对 15 单元/29 runs 保留
 
+### Phase 24: Prompt 管理页自定义排序（sort_order + 调序 UI）- complete
+- 背景：用户要求「这个 prompt 管理页面我想可以自己调顺序」——目前列表排序写死为 `updated_at desc, created_at desc`（单元）/ `created_at asc, version_name asc`（版本），需要用户可自定义顺序并持久化
+- 数据模型：`jotl97ayswo1_prompts.sort_order` + `jotl97ayswo1_prompt_versions.sort_order`（integer default 0）；迁移回填保留当前展示顺序（单元按 updated_at desc, created_at desc 编号；版本按 created_at asc, version_name asc 编号），schema_flags key='prompt_sort_order' 幂等保护回填（避免重跑打乱用户已调顺序）
+- 数据层：`mapPromptUnit`/`mapPromptVersion` 暴露 sortOrder；`fetchPromptUnitsWithVersions`/`fetchPromptVersions` 按 `sort_order asc` + 原 tiebreak；`createPromptVersion` 新版本追加到单元末尾（max+1）；新增 `reorderPromptUnits(orderedIds)` / `reorderPromptVersions(promptId, orderedVersionIds)` 整单重排；draft 镜像语义不变（= 最新创建版本内容，与展示顺序无关）
+- API：`PUT /api/prompts/reorder`（body `{ ids }` 整序单元，guardAdmin）；`PUT /api/prompts/[id]/versions/reorder`（body `{ ids }` 整序该单元版本，guardAdmin）；POST /api/prompts 新单元置顶（min(sort_order)-1），import-yaml 自动建单元同步置顶
+- UI：左列单元行加 ↑/↓ 调序按钮（搜索过滤时隐藏，避免歧义；乐观更新 + 失败回拉）；版本区选中版本加「← 左移 / 右移 →」按钮调整版本 tag 顺序；提示文案补充「可自定义顺序」
+- 验证：扩展 `scripts/test-prompt-store.ts`（reorder 单元/版本、新版本追加末尾）；tsc / build 通过；/prompts 200、dev-server.log 无报错
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转

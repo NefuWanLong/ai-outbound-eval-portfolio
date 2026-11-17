@@ -26,6 +26,8 @@ create table if not exists jotl97ayswo1_prompts (
   tags text[] not null default '{}',
   -- 最近编辑版本内容的镜像（兼容旧读取路径；权威内容在 prompt_versions.system_prompt）
   draft_system_prompt text not null default '',
+  -- 自定义展示顺序（管理页 ↑↓ / ←→ 调序持久化；越小越靠前）
+  sort_order integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -39,6 +41,8 @@ create table if not exists jotl97ayswo1_prompt_versions (
   note text,
   version_type text not null default 'manual' check (version_type in ('manual', 'run_snapshot')),
   content_hash text not null,
+  -- 自定义展示顺序（版本 tag 顺序；越小越靠前）
+  sort_order integer not null default 0,
   created_at timestamptz not null default now()
 );
 
@@ -240,6 +244,9 @@ select 'prompt_unit_version_refactor'
 where not exists (select 1 from jotl97ayswo1_schema_flags where key = 'prompt_unit_version_refactor')
   and not exists (select 1 from jotl97ayswo1_prompt_groups)
   and not exists (select 1 from jotl97ayswo1_prompts where group_id is not null);
+-- 幂等升级：Prompt 自定义排序（与 supabase/migrations/20261117180000_prompt_sort_order.sql 一致）
+alter table jotl97ayswo1_prompts add column if not exists sort_order integer not null default 0;
+alter table jotl97ayswo1_prompt_versions add column if not exists sort_order integer not null default 0;
 
 create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
 create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);

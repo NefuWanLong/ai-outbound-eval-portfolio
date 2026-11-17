@@ -3,6 +3,7 @@
  * 1. 列表映射：单元含手动版本（run_snapshot 默认不列出）
  * 2. createPromptVersion：显式创建无内容哈希去重 + syncPromptDraft 镜像最新版本
  * 3. 版本删除：只解除关联（无 run 时 detachedRuns=0），draft 回退到剩余最新版本
+ * 4. 自定义排序：reorderPromptUnits / reorderPromptVersions 持久化 sort_order，新版本追加末尾
  * 运行：pnpm exec tsx scripts/test-prompt-store.ts
  */
 import { queryOne } from '../lib/db';
@@ -11,6 +12,8 @@ import {
   fetchPromptUnitWithVersions,
   fetchPromptUnitsWithVersions,
   fetchPromptVersions,
+  reorderPromptUnits,
+  reorderPromptVersions,
   syncPromptDraft,
 } from '../lib/prompt-store';
 
@@ -40,6 +43,7 @@ async function main() {
     `insert into jotl97ayswo1_prompts (name, description, draft_system_prompt) values ('__test_prompt_store__', '临时冒烟', '') returning id`
   );
   const unitId = String(unit!.id);
+  const tempUnitIds: string[] = [unitId];
   try {
     const v1 = await createPromptVersion({ promptId: unitId, versionName: '1.0', systemPrompt: '内容 A' });
     const v2 = await createPromptVersion({ promptId: unitId, versionName: '2.0', systemPrompt: '内容 B' });
@@ -63,8 +67,48 @@ async function main() {
 
     const manualOnly = await fetchPromptVersions(unitId);
     check('fetchPromptVersions 默认只列 manual', manualOnly.every((v) => v.versionType === 'manual'));
+
+    console.log('[3] 自定义排序（sort_order）');
+    // 版本调序：3 个版本反转为 [2.1, 2.0, 1.0]
+    const beforeOrder = (await fetchPromptVersions(unitId)).map((v) => v.id);
+    check('调序前版本按创建顺序排列', beforeOrder.length === 3);
+    const reversed = [...beforeOrder].reverse();
+    await reorderPromptVersions(unitId, reversed);
+    const afterOrder = (await fetchPromptVersions(unitId)).map((v) => v.id);
+    check('版本调序持久化生效', JSON.stringify(afterOrder) === JSON.stringify(reversed), `${JSON.stringify(afterOrder)}`);
+
+    // 新版本追加到末尾（不影响已调顺序）
+    const v5 = await createPromptVersion({ promptId: unitId, versionName: '4.0', systemPrompt: '内容 D' });
+    const afterAppend = await fetchPromptVersions(unitId);
+    check('新版本追加到已调顺序末尾', afterAppend[afterAppend.length - 1]?.id === v5!.id && afterAppend.length === 4);
+
+    // 单元调序：3 个临时单元按指定顺序排列
+    const tempIds: string[] = [];
+    for (const label of ['a', 'b', 'c']) {
+      const row = await queryOne<{ id: string }>(
+        `insert into jotl97ayswo1_prompts (name, description, draft_system_prompt) values ($1, '排序冒烟', '') returning id`,
+        [`__test_reorder_${label}__`]
+      );
+      tempIds.push(String(row!.id));
+      tempUnitIds.push(String(row!.id));
+    }
+    await reorderPromptUnits(tempIds);
+    const all = await fetchPromptUnitsWithVersions();
+    const seen = all.filter((u) => tempIds.includes(u.id)).map((u) => u.id);
+    check('单元调序持久化生效', JSON.stringify(seen) === JSON.stringify(tempIds), `${JSON.stringify(seen.map((id) => tempIds.indexOf(id)))}`);
+
+    // 未知 id 拒绝
+    let threw = false;
+    try {
+      await reorderPromptUnits(['00000000-0000-4000-8000-000000000000']);
+    } catch {
+      threw = true;
+    }
+    check('未知 id 重排被拒绝', threw);
   } finally {
-    await queryOne('delete from jotl97ayswo1_prompts where id = $1', [unitId]);
+    for (const id of tempUnitIds) {
+      await queryOne('delete from jotl97ayswo1_prompts where id = $1', [id]);
+    }
     const gone = await fetchPromptUnitWithVersions(unitId);
     check('清理临时单元成功', !gone);
   }

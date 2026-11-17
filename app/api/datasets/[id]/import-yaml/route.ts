@@ -136,8 +136,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         );
       }
       await queryOne(
-        `insert into jotl97ayswo1_prompts (name, description)
-         select $1, $2
+        `insert into jotl97ayswo1_prompts (name, description, sort_order)
+         select $1, $2, coalesce((select min(sort_order) - 1 from jotl97ayswo1_prompts), 0)
          where not exists (select 1 from jotl97ayswo1_prompts where name = $1)`,
         [display, `问题类型「${display}」的 Prompt`]
       );

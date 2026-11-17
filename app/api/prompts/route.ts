@@ -22,8 +22,9 @@ export async function POST(request: Request) {
   if (!name) return NextResponse.json({ error: 'name is required' }, { status: 400 });
 
   const unit = await queryOne<Record<string, unknown>>(
-    `insert into jotl97ayswo1_prompts (name, description, tags, draft_system_prompt)
-     values ($1, $2, $3, '') returning *`,
+    `insert into jotl97ayswo1_prompts (name, description, tags, draft_system_prompt, sort_order)
+     values ($1, $2, $3, '', coalesce((select min(sort_order) - 1 from jotl97ayswo1_prompts), 0))
+     returning *`,
     [name, body.description ? String(body.description) : null, normalizeTags(body.tags)]
   );
   if (!unit) return NextResponse.json({ error: 'Failed to create prompt' }, { status: 500 });

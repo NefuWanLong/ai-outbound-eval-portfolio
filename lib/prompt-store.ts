@@ -15,6 +15,7 @@ export type PromptVersionRecord = {
   note: string | null;
   versionType: 'manual' | 'run_snapshot';
   contentHash: string;
+  sortOrder: number;
   createdAt: string;
 };
 
@@ -24,6 +25,7 @@ export type PromptUnitRecord = {
   description: string | null;
   tags: string[];
   draftSystemPrompt: string;
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
   versions: PromptVersionRecord[];
@@ -42,6 +44,7 @@ export function mapPromptVersion(row: Record<string, unknown>): PromptVersionRec
     note: row.note ? String(row.note) : null,
     versionType: row.version_type === 'run_snapshot' ? 'run_snapshot' : 'manual',
     contentHash: String(row.content_hash || ''),
+    sortOrder: Number(row.sort_order || 0),
     createdAt: String(row.created_at || ''),
   };
 }
@@ -53,6 +56,7 @@ export function mapPromptUnit(row: Record<string, unknown>, versions: PromptVers
     description: row.description ? String(row.description) : null,
     tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
     draftSystemPrompt: String(row.draft_system_prompt || ''),
+    sortOrder: Number(row.sort_order || 0),
     createdAt: String(row.created_at || ''),
     updatedAt: String(row.updated_at || ''),
     versions,
@@ -65,19 +69,19 @@ export async function fetchPromptVersions(promptId: string, opts?: { includeSnap
     ? 'prompt_id = $1'
     : "prompt_id = $1 and version_type = 'manual'";
   const rows = await queryRows<Record<string, unknown>>(
-    `select * from jotl97ayswo1_prompt_versions where ${where} order by created_at asc, version_name asc`,
+    `select * from jotl97ayswo1_prompt_versions where ${where} order by sort_order asc, created_at asc, version_name asc`,
     [promptId]
   );
   return rows.map(mapPromptVersion);
 }
 
-/** 全部 Prompt 单元（含各自的手动版本，按创建顺序） */
+/** 全部 Prompt 单元（含各自的手动版本，按自定义 sort_order 排序） */
 export async function fetchPromptUnitsWithVersions(): Promise<PromptUnitRecord[]> {
   const units = await queryRows<Record<string, unknown>>(
-    'select * from jotl97ayswo1_prompts order by updated_at desc, created_at desc'
+    'select * from jotl97ayswo1_prompts order by sort_order asc, created_at desc'
   );
   const versions = await queryRows<Record<string, unknown>>(
-    "select * from jotl97ayswo1_prompt_versions where version_type = 'manual' order by created_at asc, version_name asc"
+    "select * from jotl97ayswo1_prompt_versions where version_type = 'manual' order by sort_order asc, created_at asc, version_name asc"
   );
   const byPrompt = new Map<string, PromptVersionRecord[]>();
   for (const row of versions) {
@@ -107,8 +111,9 @@ export async function createPromptVersion(input: {
   const versionName = input.versionName.trim();
   if (!versionName) throw new Error('versionName is required');
   const row = await queryOne<Record<string, unknown>>(
-    `insert into jotl97ayswo1_prompt_versions (prompt_id, version_name, system_prompt, note, version_type, content_hash)
-     values ($1, $2, $3, $4, 'manual', $5)
+    `insert into jotl97ayswo1_prompt_versions (prompt_id, version_name, system_prompt, note, version_type, content_hash, sort_order)
+     values ($1, $2, $3, $4, 'manual', $5,
+       coalesce((select max(sort_order) + 1 from jotl97ayswo1_prompt_versions where prompt_id = $1), 0))
      returning *`,
     [input.promptId, versionName, input.systemPrompt, input.note || null, hashPromptContent(input.systemPrompt)]
   );
@@ -120,6 +125,7 @@ export async function createPromptVersion(input: {
 /**
  * 同步单元 draft_system_prompt 镜像 = 最新手动版本的内容（兼容旧读取路径）。
  * 版本创建/编辑/删除后调用。
+ * 「最新」按创建时间判断，与展示顺序（sort_order）无关。
  */
 export async function syncPromptDraft(promptId: string) {
   await queryOne(
@@ -132,5 +138,41 @@ export async function syncPromptDraft(promptId: string) {
      where id = $1
      returning id`,
     [promptId]
+  );
+}
+
+/** 校验 ids 集合与库中一致（去重后全量匹配），否则抛错 */
+async function assertReorderIds(table: 'jotl97ayswo1_prompts' | 'jotl97ayswo1_prompt_versions', ids: string[], extraWhere = '', extraParams: unknown[] = []) {
+  const unique = Array.from(new Set(ids));
+  if (unique.length === 0) throw new Error('ids is required');
+  if (unique.length !== ids.length) throw new Error('ids contains duplicates');
+  const row = await queryOne<{ count: string }>(
+    `select count(*)::text as count from ${table} where id = any($1)${extraWhere}`,
+    [unique, ...extraParams]
+  );
+  if (Number(row?.count || 0) !== unique.length) throw new Error('ids contains unknown items');
+}
+
+/** 整体重排 Prompt 单元顺序（ids = 目标顺序全量列表） */
+export async function reorderPromptUnits(orderedIds: string[]) {
+  await assertReorderIds('jotl97ayswo1_prompts', orderedIds);
+  await queryOne(
+    `update jotl97ayswo1_prompts p set sort_order = x.ord
+     from unnest($1::uuid[]) with ordinality as x(id, ord)
+     where p.id = x.id
+     returning p.id`,
+    [orderedIds]
+  );
+}
+
+/** 整体重排某 Prompt 下版本顺序（ids = 目标顺序全量列表，须全部属于 promptId） */
+export async function reorderPromptVersions(promptId: string, orderedIds: string[]) {
+  await assertReorderIds('jotl97ayswo1_prompt_versions', orderedIds, ' and prompt_id = $2', [promptId]);
+  await queryOne(
+    `update jotl97ayswo1_prompt_versions v set sort_order = x.ord
+     from unnest($1::uuid[]) with ordinality as x(id, ord)
+     where v.id = x.id
+     returning v.id`,
+    [orderedIds]
   );
 }

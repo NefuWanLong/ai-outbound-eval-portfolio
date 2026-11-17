@@ -5,7 +5,7 @@ import { AppSidebar } from '@/components/AppSidebar';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
 import { JUDGE_PROMPT_TEMPLATE } from '@/lib/prompt-templates';
-import { Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
+import { Plus, Save, Search, TerminalSquare, Trash2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
 type PromptVersion = {
   id: string;
@@ -15,6 +15,7 @@ type PromptVersion = {
   note: string | null;
   versionType: 'manual' | 'run_snapshot';
   contentHash: string;
+  sortOrder: number;
   createdAt: string;
 };
 
@@ -24,6 +25,7 @@ type PromptUnit = {
   description: string | null;
   tags: string[];
   draftSystemPrompt: string;
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
   versions: PromptVersion[];
@@ -72,6 +74,7 @@ export default function PromptsPage() {
 
   const selectedUnit = units.find((unit) => unit.id === selectedId) || null;
   const selectedVersion = selectedUnit?.versions.find((version) => version.id === selectedVersionId) || null;
+  const selectedVersionIndex = selectedUnit ? (selectedUnit.versions || []).findIndex((version) => version.id === selectedVersionId) : -1;
 
   function selectVersion(version: PromptVersion) {
     setSelectedVersionId(version.id);
@@ -256,6 +259,54 @@ export default function PromptsPage() {
     });
   }
 
+  // Prompt 单元调序（from → to，整单持久化；搜索过滤时 UI 不显示按钮）
+  async function moveUnit(from: number, to: number) {
+    if (to < 0 || to >= units.length || from === to) return;
+    const next = [...units];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    setUnits(next);
+    try {
+      const res = await fetch('/api/prompts/reorder', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: next.map((unit) => unit.id) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '顺序保存失败');
+      setMessage('Prompt 顺序已保存');
+      invalidateCache('/api/prompts');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '顺序保存失败');
+      await refreshAll(selectedId, selectedVersionId, true).catch(() => {});
+    }
+  }
+
+  // 版本调序（选中版本前移/后移）
+  async function moveVersion(from: number, to: number) {
+    if (!selectedId || !selectedUnit) return;
+    const versions = selectedUnit.versions || [];
+    if (to < 0 || to >= versions.length || from === to) return;
+    const nextVersions = [...versions];
+    const [item] = nextVersions.splice(from, 1);
+    nextVersions.splice(to, 0, item);
+    setUnits((prev) => prev.map((unit) => (unit.id === selectedId ? { ...unit, versions: nextVersions } : unit)));
+    try {
+      const res = await fetch(`/api/prompts/${selectedId}/versions/reorder`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: nextVersions.map((version) => version.id) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '版本顺序保存失败');
+      setMessage('版本顺序已保存');
+      invalidateCache('/api/prompts');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '版本顺序保存失败');
+      await refreshAll(selectedId, selectedVersionId, true).catch(() => {});
+    }
+  }
+
   return (
     <main className="flex min-h-screen bg-slate-100 text-slate-950">
       <Sidebar />
@@ -266,7 +317,7 @@ export default function PromptsPage() {
               <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
                 <TerminalSquare className="h-5 w-5 text-blue-600" /> Prompt 管理
               </h1>
-              <p className="mt-1 text-xs text-slate-500">以 Prompt 为单位管理；每个 Prompt 内置多个版本，可自由切换、新增、删除。</p>
+              <p className="mt-1 text-xs text-slate-500">以 Prompt 为单位管理；每个 Prompt 内置多个版本，可自由切换、新增、删除。列表与版本顺序都可自己调整。</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">返回工作台</a>
@@ -315,18 +366,43 @@ export default function PromptsPage() {
                     )}
                   </div>
                 )}
-                {filteredUnits.map((unit) => (
-                  <button
+                {filteredUnits.map((unit, index) => (
+                  <div
                     key={unit.id}
-                    onClick={() => selectUnit(unit)}
-                    className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${unit.id === selectedId ? 'border-blue-300 bg-blue-50/60 ring-1 ring-blue-100' : 'border-transparent hover:border-slate-200 hover:bg-slate-50'}`}
+                    className={`flex items-start gap-1 rounded-xl border px-3 py-2.5 transition ${unit.id === selectedId ? 'border-blue-300 bg-blue-50/60 ring-1 ring-blue-100' : 'border-transparent hover:border-slate-200 hover:bg-slate-50'}`}
                   >
-                    <div className="flex items-center gap-2">
-                      <span className={`min-w-0 flex-1 truncate text-sm font-bold ${unit.id === selectedId ? 'text-blue-700' : 'text-slate-900'}`} title={unit.name}>{unit.name}</span>
-                      <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-xs font-semibold text-slate-500">{unit.versions?.length || 0} 版</span>
-                    </div>
-                    <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{unit.description || '暂无描述'}</p>
-                  </button>
+                    <button onClick={() => selectUnit(unit)} className="min-w-0 flex-1 text-left">
+                      <div className="flex items-center gap-2">
+                        <span className={`min-w-0 flex-1 truncate text-sm font-bold ${unit.id === selectedId ? 'text-blue-700' : 'text-slate-900'}`} title={unit.name}>{unit.name}</span>
+                        <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-xs font-semibold text-slate-500">{unit.versions?.length || 0} 版</span>
+                      </div>
+                      <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{unit.description || '暂无描述'}</p>
+                    </button>
+                    {!search.trim() && (
+                      <div className="flex shrink-0 flex-col gap-0.5 pt-0.5">
+                        <button
+                          type="button"
+                          aria-label="上移"
+                          title="上移"
+                          onClick={() => moveUnit(index, index - 1)}
+                          disabled={index === 0}
+                          className="rounded p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30 disabled:hover:bg-transparent"
+                        >
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="下移"
+                          title="下移"
+                          onClick={() => moveUnit(index, index + 1)}
+                          disabled={index === filteredUnits.length - 1}
+                          className="rounded p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30 disabled:hover:bg-transparent"
+                        >
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             </aside>
@@ -380,6 +456,20 @@ export default function PromptsPage() {
                     </div>
                     <div className="flex shrink-0 gap-2">
                       <button onClick={openVersionDialog} disabled={!selectedId} className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 disabled:opacity-40"><Plus className="h-3.5 w-3.5" />新增版本</button>
+                      <button
+                        type="button"
+                        onClick={() => moveVersion(selectedVersionIndex, selectedVersionIndex - 1)}
+                        disabled={selectedVersionIndex <= 0}
+                        title="版本前移"
+                        className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold text-slate-600 disabled:opacity-40"
+                      ><ChevronLeft className="h-3.5 w-3.5" />前移</button>
+                      <button
+                        type="button"
+                        onClick={() => moveVersion(selectedVersionIndex, selectedVersionIndex + 1)}
+                        disabled={selectedVersionIndex < 0 || selectedVersionIndex >= (selectedUnit?.versions?.length || 0) - 1}
+                        title="版本后移"
+                        className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold text-slate-600 disabled:opacity-40"
+                      >后移<ChevronRight className="h-3.5 w-3.5" /></button>
                       <button onClick={deleteVersion} disabled={!selectedVersionId} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" />删除版本</button>
                     </div>
                   </div>

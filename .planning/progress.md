@@ -135,3 +135,12 @@
 - **Prompt 管理页重写**（`app/prompts/page.tsx` ~440 行）：左列单元列表+搜索（「N 版」徽章）；右列单元信息编辑 + 版本 tag 切换（点击高亮）+ 版本编辑（名称/备注/System Prompt）+ 新增版本对话框（预填当前版本内容另存）+ 删除版本（ConfirmDialog 提示「运行记录会保留，仅解除关联」、展示 detachedRuns）+ 删除 Prompt（提示 deletedRuns 级联）+ 新建 Prompt（自带版本 1.0 + JUDGE_PROMPT_TEMPLATE）；selectUnit 默认选最新版本。
 - **工作台/运行页/analytics 适配**：工作台选择粒度 = 版本条目（id=版本id、groupId=单元id、groupName=单元名、name=版本名；无版本单元跳过不可评测），提交拆 `{promptId: unitId, promptVersionId: versionId}` / generator 同；运行页展示「Prompt 单元 / Prompt 版本（manual/run_snapshot 徽章，未钉版显示用最新草稿）」，RetestPanel 默认选原 Run 钉版→同单元首版→列表首个；analytics RunRow 加 versionName，批次内排序加版本号倒序、行副行展示版本名。
 - **验证**：`pnpm exec tsc --noEmit` 干净；`scripts/test-prompt-store.ts` 12/12（列表映射不泄漏 run_snapshot、无哈希去重、draft 镜像/删除回退、fetchPromptVersions manual-only、清理）；test-judge-input 82/82、test-judge-verdict、test-generator-visibility 23/23、test-yaml-parse 全过；/prompts /workbench /analytics /runs/[id] 全 200、API 401 鉴权正常（curl 无法伪造 cookie，未做登录态 API 冒烟）。
+
+## 2026-11-17（Prompt 管理页自定义排序）
+
+- **背景**：用户要求「这个 prompt 管理页面我想可以自己调顺序」——列表排序此前写死 `updated_at desc, created_at desc`（单元）/ `created_at asc, version_name asc`（版本），需支持用户自定义顺序并持久化。
+- **落库**：migration `20261117180000_prompt_sort_order.sql` 给 `jotl97ayswo1_prompts` / `jotl97ayswo1_prompt_versions` 加 `sort_order integer not null default 0`；回填保留迁移前展示顺序（单元按 updated_at desc, created_at desc 编号、版本按 created_at asc, version_name asc 编号），`schema_flags` key='prompt_sort_order' 幂等保护回填（重跑不覆盖用户已调顺序）；full-schema.sql 同步建表列 + 幂等升级段。
+- **数据层**（`lib/prompt-store.ts`）：`PromptUnitRecord`/`PromptVersionRecord` 暴露 sortOrder；`fetchPromptUnitsWithVersions` / `fetchPromptVersions` 按 `sort_order asc` + 原 tiebreak；`createPromptVersion` 新版本 `sort_order = max+1` 追加单元末尾；`reorderPromptUnits(orderedIds)` / `reorderPromptVersions(promptId, orderedIds)` 整单重排（`unnest with ordinality` 一条 SQL + `assertReorderIds` 校验去重/未知 id）；draft 镜像语义不变（= 最新创建版本内容，与展示顺序无关）。
+- **API**：`PUT /api/prompts/reorder`（`{ ids }` 整序单元，guardAdmin）+ `PUT /api/prompts/[id]/versions/reorder`（`{ ids }` 整序该单元版本，guardAdmin）；POST /api/prompts 新单元置顶（`min(sort_order)-1`），import-yaml 自动建单元同步置顶。
+- **UI**（`app/prompts/page.tsx`）：左列单元行改「可点选区 + ↑/↓ 按钮」结构（搜索过滤时隐藏按钮避免歧义；乐观更新 + 失败自动回拉）；版本区新增「← 前移 / 后移 →」按钮调整选中版本 tag 顺序（同乐观更新语义）；页头提示补充「列表与版本顺序都可自己调整」。
+- **验证**：`scripts/test-prompt-store.ts` 扩展至 17/17（版本反转持久化、新版本追加已调顺序末尾、3 单元整序、未知 id 拒绝）；`tsc --noEmit` 与 `pnpm run build` 通过（新路由 /api/prompts/reorder、/api/prompts/[id]/versions/reorder 已注册）；/prompts /workbench 200、未带会话 PUT reorder 返回 401（鉴权正常）、dev-server.log 无报错且可见用户会话 PUT /api/prompts/reorder 多次 200（实机调序成功）。
