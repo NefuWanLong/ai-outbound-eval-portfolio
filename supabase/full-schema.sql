@@ -157,6 +157,8 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   -- 评测模型（第二步 judge）输入可见字段开关 + 输入长度限制（模型输出 = 评判对象恒可见）
   judge_field_visibility jsonb,
   judge_input_max_chars integer,
+  -- 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出）
+  use_generator boolean not null default true,
   run_scope text not null default 'single' check (run_scope in ('single', 'all', 'filtered', 'selected')),
   concurrency integer not null default 3,
   retry_count integer not null default 1,
@@ -211,6 +213,8 @@ alter table jotl97ayswo1_evaluation_runs add column if not exists generator_fiel
 -- 幂等升级：评测模型输入可见字段开关 + 输入长度限制（与 supabase/migrations/20261116220000_judge_field_visibility.sql 一致）
 alter table jotl97ayswo1_evaluation_runs add column if not exists judge_field_visibility jsonb;
 alter table jotl97ayswo1_evaluation_runs add column if not exists judge_input_max_chars integer;
+-- 幂等升级：是否经过生成模型（与 supabase/migrations/20261117090000_use_generator_flag.sql 一致）
+alter table jotl97ayswo1_evaluation_runs add column if not exists use_generator boolean not null default true;
 
 create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
 create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);

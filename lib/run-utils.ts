@@ -5,7 +5,9 @@ import {
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
   normalizeJudgeInputMaxChars,
+  normalizeUseGenerator,
   DEFAULT_JUDGE_FIELD_VISIBILITY,
+  DEFAULT_USE_GENERATOR,
   type EvaluationRunRecord,
   type EvaluationRunItemRecord,
   type GeneratorFieldVisibility,
@@ -107,6 +109,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     generatorFieldVisibility: normalizeGeneratorFieldVisibility(row.generator_field_visibility),
     judgeFieldVisibility: normalizeJudgeFieldVisibility(row.judge_field_visibility),
     judgeInputMaxChars: normalizeJudgeInputMaxChars(row.judge_input_max_chars),
+    useGenerator: normalizeUseGenerator(row.use_generator),
     runScope: row.run_scope as RunScope,
     concurrency: Number(row.concurrency),
     retryCount: Number(row.retry_count),
@@ -146,6 +149,8 @@ type RunInput = {
   judgeFieldVisibility?: JudgeFieldVisibility | null;
   /** 评测模型输入长度上限（字符；不传/0 = 不限制） */
   judgeInputMaxChars?: number | null;
+  /** 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出；不传默认 true） */
+  useGenerator?: boolean | null;
   /** 第二步评测模型的 system prompt */
   systemPrompt: string;
   runScope: RunScope;
@@ -225,18 +230,23 @@ export function buildGeneratorMessages(content: GeneratorCaseContent, visibility
 /**
  * 校验评测模型可见性开关：messages / userPrompt 至少开一个，否则参考输入为空，
  * 评审只能盲评输出（提示用户开一个；模型输出本身恒可见不受影响）。
+ * 经过生成模型（useGenerator=true）时「生成模型输出」必须开启——它就是唯一评判对象。
  */
-export function validateJudgeFieldVisibility(visibility: JudgeFieldVisibility): string | null {
+export function validateJudgeFieldVisibility(visibility: JudgeFieldVisibility, useGenerator: boolean = DEFAULT_USE_GENERATOR): string | null {
   if (!visibility.messages && !visibility.userPrompt) {
     return '评测模型可见内容配置无效：「历史对话」「用户输入」至少开启一个';
+  }
+  if (useGenerator && !visibility.generatorOutput) {
+    return '评测模型可见内容配置无效：「生成模型输出」是唯一评判对象，经过生成模型时必须开启';
   }
   return null;
 }
 
-/** judge 输入的完整 case 内容（按可见性开关取用；generatorOutput 恒可见） */
+/** judge 输入的完整 case 内容（按可见性开关取用；generatorOutput = 评判对象恒可见） */
 export interface JudgeCaseContent {
   messages: DialogueMessage[];
   userPrompt: string;
+  /** 评判对象内容：经过生成模型 = 第一步输出；否则传 case 错误轮次输出 original_text */
   generatorOutput: string;
   originalText?: string;
   expectedBehavior?: string;
@@ -244,13 +254,19 @@ export interface JudgeCaseContent {
   severity?: string | null;
   labelComment?: string | null;
   note?: string | null;
+  /** 第一步生成模型收到的完整输入（generatorInput 开关打开时展示） */
+  generatorInputMessages?: ChatMessage[] | null;
+  /** 是否经过生成模型（false = 评判对象为 case 错误轮次输出） */
+  useGenerator?: boolean;
 }
 
 /**
- * 第二步输入：输入（仅供参考）+ 模型输出（唯一评判对象）。
+ * 第二步输入：输入（仅供参考）+ 待评输出（唯一评判对象）。
  * 输入仅作为参考写进 prompt，评审只针对输出结果。
- * - 严格按 JudgeFieldVisibility 取用各模块（模型输出恒可见、不进开关）
- * - judgeInputMaxChars（字符）＝ 输入总长度上限：超限时先截「输入参考区」保「模型输出区」完整
+ * - 严格按 JudgeFieldVisibility 取用各模块（评判对象恒可见、不进开关）
+ * - generatorInputMessages：开启「生成模型输入」时把第一步收到的输入整体放进参考区
+ * - useGenerator=false：评判对象区标题切换为「待评输出（取自 case 错误轮次输出）」
+ * - judgeInputMaxChars（字符）＝ 输入总长度上限：超限时先截「输入参考区」保「评判对象区」完整
  */
 export function buildJudgeInput(
   input: JudgeCaseContent,
@@ -258,6 +274,7 @@ export function buildJudgeInput(
   maxChars?: number | null
 ): string {
   const text = (value: string | null | undefined) => String(value || '').trim();
+  const useGenerator = input.useGenerator !== false;
   const refLines: string[] = [];
   if (visibility.messages) {
     if (input.messages.length === 0) {
@@ -277,10 +294,16 @@ export function buildJudgeInput(
   if (visibility.severity && text(input.severity)) refs.push(`【严重程度】\n${text(input.severity)}`);
   if (visibility.labelComment && text(input.labelComment)) refs.push(`【标注备注】\n${text(input.labelComment)}`);
   if (visibility.note && text(input.note)) refs.push(`【轮次备注】\n${text(input.note)}`);
+  // 生成模型输入：第一步生成模型收到的完整输入（含可见性过滤后的参考块），整体作为参考
+  if (visibility.generatorInput && input.generatorInputMessages && input.generatorInputMessages.length > 0) {
+    const lines = input.generatorInputMessages.map((m) => `[${m.role}] ${m.content}`);
+    refs.push(`【生成模型输入】\n${lines.join('\n')}`);
+  }
   if (refs.length > 0) refLines.push(`（以下 case 参考信息，仅按可见性开关提供）\n${refs.join('\n')}`);
 
   const refSection = ['【输入（仅供参考，不作为评判对象）】', ...refLines].join('\n');
-  const outputSection = `【模型输出（唯一评判对象）】\n${input.generatorOutput || '（空）'}`;
+  const outputTitle = useGenerator ? '【生成模型输出（唯一评判对象）】' : '【待评输出（唯一评判对象，取自 case 错误轮次输出）】';
+  const outputSection = `${outputTitle}\n${input.generatorOutput || '（空）'}`;
 
   // 输入长度限制：优先保模型输出区完整，先截输入参考区
   const limit = normalizeJudgeInputMaxChars(maxChars);
@@ -465,14 +488,15 @@ export async function createEvaluationRun(input: RunInput) {
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
   const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
   const judgeMaxChars = normalizeJudgeInputMaxChars(input.judgeInputMaxChars);
+  const useGenerator = normalizeUseGenerator(input.useGenerator);
   const { allCases, runnable } = await getRunnableCases(input);
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,'running',$15,$16,$17,$18,$19::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, use_generator, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$15,'running',$16,$17,$18,$19,$20::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, JSON.stringify(fieldVisibility), JSON.stringify(judgeVisibility), judgeMaxChars, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, JSON.stringify(fieldVisibility), JSON.stringify(judgeVisibility), judgeMaxChars, useGenerator, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 
@@ -496,6 +520,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
   const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
   const judgeMaxChars = normalizeJudgeInputMaxChars(input.judgeInputMaxChars);
+  const useGenerator = normalizeUseGenerator(input.useGenerator);
   try {
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
       const targetTurn = (item.target_turn || {}) as TargetTurn;
@@ -531,35 +556,46 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         );
       };
 
-      // ── 第一步：生成模型跑 case，生成本轮 assistant 回复（未选生成 Prompt = zero-shot）──
-      const genRetry = await runWithRetry(
-        () => runEvaluation({
-          model: input.generatorModel,
-          systemPrompt: resolveGeneratorSystemPrompt(input),
-          messages: generatorMessages,
-          reasoningEffort: input.reasoningEffort || undefined,
-        }),
-        input.retryCount,
-        onRetry
-      );
+      // ── 第一步：生成模型跑 case（useGenerator=false 时跳过，直接评 case 错误轮次输出）──
+      let generatorOutput: string | null = null;
+      let generatorLatency = 0;
+      let generatorMatched: boolean | null = null;
+      let genAttempts = 0;
 
-      if (!genRetry.ok) {
-        const message = genRetry.error instanceof Error ? genRetry.error.message : 'Generator model API failed';
-        await query(
-          `update jotl97ayswo1_evaluation_run_items
-           set status = 'failed', error_message = $3, retry_attempts = $4
-           where run_id = $1 and case_db_id = $2`,
-          [runId, item.id, `第一步生成失败: ${message}`, genRetry.attempts]
+      if (useGenerator) {
+        const genRetry = await runWithRetry(
+          () => runEvaluation({
+            model: input.generatorModel,
+            systemPrompt: resolveGeneratorSystemPrompt(input),
+            messages: generatorMessages,
+            reasoningEffort: input.reasoningEffort || undefined,
+          }),
+          input.retryCount,
+          onRetry
         );
-        await refreshRunCounts(runId);
-        return;
+
+        if (!genRetry.ok) {
+          const message = genRetry.error instanceof Error ? genRetry.error.message : 'Generator model API failed';
+          await query(
+            `update jotl97ayswo1_evaluation_run_items
+             set status = 'failed', error_message = $3, retry_attempts = $4
+             where run_id = $1 and case_db_id = $2`,
+            [runId, item.id, `第一步生成失败: ${message}`, genRetry.attempts]
+          );
+          await refreshRunCounts(runId);
+          return;
+        }
+
+        generatorOutput = genRetry.value.rawModelOutput || '';
+        generatorLatency = genRetry.value.latencyMs || 0;
+        genAttempts = genRetry.attempts;
+        generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, originalText) : null;
       }
 
-      const generatorOutput = genRetry.value.rawModelOutput || '';
-      const generatorLatency = genRetry.value.latencyMs || 0;
-      const generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, originalText) : null;
+      // 评判对象：经过生成模型 = 第一步输出；否则 = case 错误轮次输出（original_text）
+      const evaluatedOutput = useGenerator ? (generatorOutput || '') : originalText;
 
-      // ── 第二步：Prompt + 评测模型，只评第一步输出（输入仅作参考）──
+      // ── 第二步：Prompt + 评测模型，只评评判对象（输入仅作参考）──
       const judgeRetry = await runWithRetry(
         () => runEvaluation({
           model: input.model,
@@ -568,13 +604,15 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
             {
               messages,
               userPrompt: targetTurn.user_prompt || '',
-              generatorOutput,
+              generatorOutput: evaluatedOutput,
               originalText,
               expectedBehavior: item.expected_behavior ? String(item.expected_behavior) : '',
               problemTypes: Array.isArray(item.problem_types) ? (item.problem_types as unknown[]).map(String) : [],
               severity: item.severity ? String(item.severity) : null,
               labelComment: item.label_comment ? String(item.label_comment) : null,
               note: targetTurn.note || '',
+              generatorInputMessages: generatorMessages,
+              useGenerator,
             },
             judgeVisibility,
             judgeMaxChars
@@ -592,7 +630,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
            set status = 'failed', error_message = $3, retry_attempts = $4,
                generator_output = $5, raw_model_output = $5, predicted_label = $5, generator_matched = $6
            where run_id = $1 and case_db_id = $2`,
-          [runId, item.id, `第二步评测失败: ${message}`, genRetry.attempts + judgeRetry.attempts, generatorOutput, generatorMatched]
+          [runId, item.id, `第二步评测失败: ${message}`, genAttempts + judgeRetry.attempts, generatorOutput, generatorMatched]
         );
         await refreshRunCounts(runId);
         return;
@@ -600,8 +638,8 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
 
       const judgeOutput = judgeRetry.value.rawModelOutput || '';
       const verdict = parseJudgeVerdict(judgeOutput);
-      const isParseFailed = !generatorOutput.trim();
-      // 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配
+      const isParseFailed = !evaluatedOutput.trim();
+      // 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配（不经过生成模型时无文本比回退，只取评审结论）
       const matched = verdict.pass ?? generatorMatched;
 
       await query(
@@ -628,7 +666,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           matched,
           isParseFailed ? 'parse_failed' : 'completed',
           generatorLatency + (judgeRetry.value.latencyMs || 0),
-          genRetry.attempts + judgeRetry.attempts,
+          genAttempts + judgeRetry.attempts,
         ]
       );
       await refreshRunCounts(runId);
@@ -671,6 +709,8 @@ export interface SingleCaseEvaluationInput {
   judgeFieldVisibility?: JudgeFieldVisibility | null;
   /** 评测模型输入长度上限（字符；不传/0 = 不限制） */
   judgeInputMaxChars?: number | null;
+  /** 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出；不传默认 true） */
+  useGenerator?: boolean | null;
   /** 第二步评测模型 system prompt */
   systemPrompt: string;
   messages: ChatMessage[];
@@ -711,60 +751,79 @@ export interface SingleCaseEvaluationResult {
 }
 
 // 临时单 case 评测（两步）：第一步生成、第二步评审，不写任何数据库记录。
+// useGenerator=false 时跳过第一步，直接评 case 错误轮次输出（original_text）。
 export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput): Promise<SingleCaseEvaluationResult> {
   const retryCount = Math.max(0, Math.min(2, input.retryCount ?? 1));
   const dialogueMessages: DialogueMessage[] = input.messages.map((m) => ({ role: m.role as DialogueMessage['role'], content: m.content }));
   const userPrompt = String(input.userPrompt || '');
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
+  const useGenerator = normalizeUseGenerator(input.useGenerator);
 
-  // ── 第一步：生成（未选生成 Prompt = zero-shot；输入严格按可见性开关构造）──
-  const genRetry = await runWithRetry(
-    () => runEvaluation({
-      model: input.generatorModel,
-      systemPrompt: resolveGeneratorSystemPrompt(input),
-      messages: buildGeneratorMessages(
-        {
-          messages: dialogueMessages,
-          userPrompt,
-          originalText: input.originalText,
-          expectedBehavior: input.expectedBehavior,
-          problemTypes: input.problemTypes,
-          severity: input.severity,
-          labelComment: input.labelComment,
-          note: input.note,
-        },
-        fieldVisibility
-      ),
-      reasoningEffort: input.reasoningEffort || undefined,
-    }),
-    retryCount
-  );
-
-  if (!genRetry.ok) {
-    const message = genRetry.error instanceof Error ? genRetry.error.message : 'Model API failed';
-    return {
-      status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
-      judgeOutput: null, judgeScore: null, judgeReason: null, judgeInput: null,
-      matched: null, matchedBy: null, rawModelOutput: null,
-      errorMessage: `第一步生成失败: ${message}`, latencyMs: null, retryAttempts: genRetry.attempts,
-    };
-  }
-
-  const generatorOutput = genRetry.value.rawModelOutput || '';
-  const generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, input.originalText) : null;
-
-  // ── 第二步：评审 ──
-  const judgeInput = buildJudgeInput(
+  // 生成模型输入严格按可见性开关构造（跳过生成时也构建，供「生成模型输入」参考块使用）
+  const generatorMessages = buildGeneratorMessages(
     {
       messages: dialogueMessages,
       userPrompt,
-      generatorOutput,
       originalText: input.originalText,
       expectedBehavior: input.expectedBehavior,
       problemTypes: input.problemTypes,
       severity: input.severity,
       labelComment: input.labelComment,
       note: input.note,
+    },
+    fieldVisibility
+  );
+
+  // ── 第一步：生成（未选生成 Prompt = zero-shot；useGenerator=false 时跳过）──
+  let generatorOutput: string | null = null;
+  let generatorMatched: boolean | null = null;
+  let genLatency = 0;
+  let genAttempts = 0;
+
+  if (useGenerator) {
+    const genRetry = await runWithRetry(
+      () => runEvaluation({
+        model: input.generatorModel,
+        systemPrompt: resolveGeneratorSystemPrompt(input),
+        messages: generatorMessages,
+        reasoningEffort: input.reasoningEffort || undefined,
+      }),
+      retryCount
+    );
+
+    if (!genRetry.ok) {
+      const message = genRetry.error instanceof Error ? genRetry.error.message : 'Model API failed';
+      return {
+        status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
+        judgeOutput: null, judgeScore: null, judgeReason: null, judgeInput: null,
+        matched: null, matchedBy: null, rawModelOutput: null,
+        errorMessage: `第一步生成失败: ${message}`, latencyMs: null, retryAttempts: genRetry.attempts,
+      };
+    }
+
+    generatorOutput = genRetry.value.rawModelOutput || '';
+    generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, input.originalText) : null;
+    genLatency = genRetry.value.latencyMs || 0;
+    genAttempts = genRetry.attempts;
+  }
+
+  // 评判对象：经过生成模型 = 第一步输出；否则 = case 错误轮次输出（original_text）
+  const evaluatedOutput = useGenerator ? (generatorOutput || '') : input.originalText;
+
+  // ── 第二步：评审 ──
+  const judgeInput = buildJudgeInput(
+    {
+      messages: dialogueMessages,
+      userPrompt,
+      generatorOutput: evaluatedOutput,
+      originalText: input.originalText,
+      expectedBehavior: input.expectedBehavior,
+      problemTypes: input.problemTypes,
+      severity: input.severity,
+      labelComment: input.labelComment,
+      note: input.note,
+      generatorInputMessages: generatorMessages,
+      useGenerator,
     },
     normalizeJudgeFieldVisibility(input.judgeFieldVisibility),
     normalizeJudgeInputMaxChars(input.judgeInputMaxChars)
@@ -786,13 +845,14 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
       judgeOutput: null, judgeScore: null, judgeReason: null, judgeInput,
       matched: generatorMatched, matchedBy: generatorMatched === null ? null : 'text_match',
       rawModelOutput: generatorOutput,
-      errorMessage: `第二步评测失败: ${message}`, latencyMs: genRetry.value.latencyMs, retryAttempts: genRetry.attempts + judgeRetry.attempts,
+      errorMessage: `第二步评测失败: ${message}`, latencyMs: genLatency, retryAttempts: genAttempts + judgeRetry.attempts,
     };
   }
 
   const judgeOutput = judgeRetry.value.rawModelOutput || '';
   const verdict = parseJudgeVerdict(judgeOutput);
-  const isParseFailed = !generatorOutput.trim();
+  const isParseFailed = !evaluatedOutput.trim();
+  // 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配（不经过生成模型时只取评审结论）
   const matched = verdict.pass ?? generatorMatched;
   const matchedBy: 'judge' | 'text_match' | null = matched === null ? null : verdict.pass !== null ? 'judge' : 'text_match';
 
@@ -809,8 +869,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     matchedBy,
     rawModelOutput: generatorOutput,
     errorMessage: null,
-    latencyMs: (genRetry.value.latencyMs || 0) + (judgeRetry.value.latencyMs || 0),
-    retryAttempts: genRetry.attempts + judgeRetry.attempts,
+    latencyMs: genLatency + (judgeRetry.value.latencyMs || 0),
+    retryAttempts: genAttempts + judgeRetry.attempts,
   };
 }
 

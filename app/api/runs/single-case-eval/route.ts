@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
 import { runSingleCaseEvaluation, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort, type ChatMessage } from '@/lib/model-gateway';
-import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, type DialogueMessage, type TargetTurn } from '@/lib/prompt-eval-types';
+import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, normalizeUseGenerator, type DialogueMessage, type TargetTurn } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
 
 // 单 case 临时重测：只跑模型返回结果，不落库（不产生 evaluation_runs / run_items 记录）。
@@ -23,7 +23,9 @@ export async function POST(request: Request) {
   if (!promptId) return NextResponse.json({ error: 'promptId is required' }, { status: 400 });
   if (!caseId) return NextResponse.json({ error: 'caseId is required' }, { status: 400 });
   if (!model) return NextResponse.json({ error: 'model is required：请先选择第二步评测模型' }, { status: 400 });
-  if (!generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
+  // 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出；此时生成模型非必填）
+  const useGenerator = normalizeUseGenerator(body.useGenerator);
+  if (useGenerator && !generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
   const prompt = await queryOne<{ draft_system_prompt: string | null }>(
     'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
@@ -69,7 +71,7 @@ export async function POST(request: Request) {
 
   // 评测模型（第二步）输入可见字段开关 + 输入长度限制（不传按默认：messages + user_prompt，不限长）
   const judgeFieldVisibility = normalizeJudgeFieldVisibility(body.judgeFieldVisibility);
-  const judgeVisibilityError = validateJudgeFieldVisibility(judgeFieldVisibility);
+  const judgeVisibilityError = validateJudgeFieldVisibility(judgeFieldVisibility, useGenerator);
   if (judgeVisibilityError) return NextResponse.json({ error: judgeVisibilityError }, { status: 400 });
   const judgeInputMaxChars = normalizeJudgeInputMaxChars(body.judgeInputMaxChars);
 
@@ -84,6 +86,7 @@ export async function POST(request: Request) {
     generatorFieldVisibility,
     judgeFieldVisibility,
     judgeInputMaxChars,
+    useGenerator,
     systemPrompt: String(prompt.draft_system_prompt || ''),
     messages: chatMessages,
     userPrompt: targetTurn.user_prompt || '',

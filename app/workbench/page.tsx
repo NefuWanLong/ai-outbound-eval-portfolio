@@ -9,11 +9,13 @@ import {
   DEFAULT_GENERATOR_FIELD_VISIBILITY,
   DEFAULT_JUDGE_FIELD_VISIBILITY,
   DEFAULT_JUDGE_INPUT_MAX_CHARS,
+  DEFAULT_USE_GENERATOR,
   GENERATOR_FIELD_VISIBILITY_META,
   JUDGE_FIELD_VISIBILITY_META,
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
   normalizeJudgeInputMaxChars,
+  normalizeUseGenerator,
   type GeneratorFieldVisibility,
   type JudgeFieldVisibility,
 } from '@/lib/prompt-eval-types';
@@ -87,6 +89,8 @@ type WorkbenchPrefs = {
   judgeFieldVisibility?: Partial<JudgeFieldVisibility>;
   /** 评测模型输入长度上限（字符；空 = 不限制） */
   judgeInputMaxChars?: number | null;
+  /** 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出） */
+  useGenerator?: boolean;
   search?: string;
   problemTypeFilter?: string;
   severityFilter?: string;
@@ -192,15 +196,16 @@ function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?:
 }
 
 /** 生成可见性开关（对生成模型可见 / 隐藏） */
-function VisibilitySwitch({ checked, onChange, label }: { checked: boolean; onChange: (next: boolean) => void; label: string }) {
+function VisibilitySwitch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${checked ? 'bg-blue-600' : 'bg-slate-300'}`}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${checked ? 'bg-blue-600' : 'bg-slate-300'} ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
     >
       <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${checked ? 'left-4' : 'left-0.5'}`} />
     </button>
@@ -238,6 +243,8 @@ export default function WorkbenchPage() {
   const [judgeFieldVisibility, setJudgeFieldVisibility] = useState<JudgeFieldVisibility>(DEFAULT_JUDGE_FIELD_VISIBILITY);
   /** 评测模型输入长度上限（字符；null = 不限制） */
   const [judgeInputMaxChars, setJudgeInputMaxChars] = useState<number | null>(DEFAULT_JUDGE_INPUT_MAX_CHARS);
+  /** 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出） */
+  const [useGenerator, setUseGenerator] = useState<boolean>(DEFAULT_USE_GENERATOR);
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
@@ -355,6 +362,7 @@ export default function WorkbenchPage() {
     if (prefs.generatorFieldVisibility) setGeneratorFieldVisibility(normalizeGeneratorFieldVisibility(prefs.generatorFieldVisibility));
     if (prefs.judgeFieldVisibility) setJudgeFieldVisibility(normalizeJudgeFieldVisibility(prefs.judgeFieldVisibility));
     if (prefs.judgeInputMaxChars !== undefined) setJudgeInputMaxChars(normalizeJudgeInputMaxChars(prefs.judgeInputMaxChars));
+    if (prefs.useGenerator !== undefined) setUseGenerator(normalizeUseGenerator(prefs.useGenerator));
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.problemTypeFilter !== undefined) setProblemTypeFilter(prefs.problemTypeFilter);
@@ -435,6 +443,7 @@ export default function WorkbenchPage() {
       generatorFieldVisibility,
       judgeFieldVisibility,
       judgeInputMaxChars,
+      useGenerator,
       search,
       problemTypeFilter,
       severityFilter,
@@ -442,7 +451,7 @@ export default function WorkbenchPage() {
       retryCount,
       reasoningEffort,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, judgeFieldVisibility, judgeInputMaxChars, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, judgeFieldVisibility, judgeInputMaxChars, useGenerator, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -735,8 +744,8 @@ export default function WorkbenchPage() {
       setMessage('请先在模型配置中选择至少一个第二步评测模型');
       return;
     }
-    if (!generatorModel) {
-      setMessage('请先在模型配置中选择第一步生成模型');
+    if (useGenerator && !generatorModel) {
+      setMessage('请先在模型配置中选择第一步生成模型（或关闭「是否经过生成模型」直接评 case 错误输出）');
       return;
     }
     const estimatedTotal = scope === 'single'
@@ -773,6 +782,8 @@ export default function WorkbenchPage() {
           // 评测模型（第二步）输入可见字段开关 + 长度限制（模型输出恒可见）
           judgeFieldVisibility,
           judgeInputMaxChars,
+          // 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出）
+          useGenerator,
           runScope: scope,
           caseIds: ids,
           filters: { problemType: problemTypeFilter, severity: severityFilter, search },
@@ -1186,11 +1197,28 @@ export default function WorkbenchPage() {
                   <div className="rounded-xl border border-slate-200 bg-white p-3">
                     <div className="mb-3 flex items-center justify-between gap-2">
                       <div className="text-xs font-bold text-slate-500">模型配置</div>
-                      <Badge tone="blue">生成 1 · 评测 {selectedModels.length}</Badge>
+                      <Badge tone="blue">生成 {useGenerator ? 1 : 0} · 评测 {selectedModels.length}</Badge>
+                    </div>
+
+                    <div className="mb-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1">
+                          <span className="text-[11px] font-semibold text-slate-700">是否经过生成模型</span>
+                          <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">流程开关</span>
+                        </div>
+                        <div className="text-[10px] leading-3.5 text-slate-400">
+                          关闭 = 跳过第一步生成，直接用 case 错误轮次输出（original_text）作为唯一评判对象，单独测试评测模型 + 评测 Prompt 的效果；此时生成模型非必填
+                        </div>
+                      </div>
+                      <VisibilitySwitch
+                        checked={useGenerator}
+                        onChange={setUseGenerator}
+                        label={`是否经过生成模型，当前${useGenerator ? '开启（两步：生成 + 评测）' : '关闭（直接评测 case 错误输出）'}`}
+                      />
                     </div>
 
                     <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                      <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">生成模型配置（第一步）</div>
+                      <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">生成模型配置（第一步）{!useGenerator && <span className="ml-1 rounded bg-slate-200 px-1 text-[9px] text-slate-500">已跳过</span>}</div>
                       <label className="block text-[11px] font-bold text-slate-500">
                         生成模型（跑 case 生成回复）
                         <select
@@ -1311,22 +1339,29 @@ export default function WorkbenchPage() {
                           </button>
                         </div>
                         <div className="space-y-1">
-                          {JUDGE_FIELD_VISIBILITY_META.map((meta) => (
-                            <div key={meta.key} className="flex items-center gap-2 rounded-md bg-white px-2 py-1">
+                          {JUDGE_FIELD_VISIBILITY_META.map((meta) => {
+                            // 「生成模型输出」= 经过生成模型时的唯一评判对象，需保持开启；不经过生成模型时置灰（无生成输出）
+                            const toggleDisabled = meta.key === 'generatorOutput' && !useGenerator;
+                            return (
+                            <div key={meta.key} className={`flex items-center gap-2 rounded-md bg-white px-2 py-1 ${toggleDisabled ? 'opacity-50' : ''}`}>
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1">
                                   <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
                                   {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
+                                  {meta.key === 'generatorOutput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">{useGenerator ? '评判对象' : '无生成输出'}</span>}
+                                  {meta.key === 'generatorInput' && <span className="rounded bg-slate-100 px-1 text-[9px] font-bold text-slate-500 ring-1 ring-slate-200">参考</span>}
                                 </div>
                                 <div className="truncate text-[10px] leading-3.5 text-slate-400" title={meta.hint}>{meta.hint}</div>
                               </div>
                               <VisibilitySwitch
-                                checked={judgeFieldVisibility[meta.key]}
+                                checked={toggleDisabled ? true : judgeFieldVisibility[meta.key]}
+                                disabled={toggleDisabled}
                                 onChange={(next) => setJudgeFieldVisibility((current) => ({ ...current, [meta.key]: next }))}
                                 label={`${meta.label}对评测模型${judgeFieldVisibility[meta.key] ? '可见' : '隐藏'}`}
                               />
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                         <label className="mt-2 block text-[11px] font-bold text-slate-500">
                           输入长度上限（字符）
@@ -1341,7 +1376,7 @@ export default function WorkbenchPage() {
                           />
                         </label>
                         <div className="mt-1.5 text-[10px] leading-4 text-slate-400">
-                          <b className="text-slate-500">模型输出</b>为唯一评判对象，恒定包含、不进开关；开启的模块作为「输入参考」放进评测输入。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>作参考，「历史对话」「用户输入」至少开启一个。输入超长时先截参考区、保留模型输出完整，并加截断标记；留空 = 不限制长度。
+                          <b className="text-slate-500">待评输出</b>（经过生成模型 = 生成模型输出；不经过 = case 错误轮次输出）为唯一评判对象，恒定包含；开启的模块作为「输入参考」放进评测输入。<b className="text-slate-500">生成模型输入</b>＝第一步生成模型收到的完整输入（参考），<b className="text-slate-500">生成模型输出</b>＝第一步输出（经过生成模型时为评判对象）。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>作参考，「历史对话」「用户输入」至少开启一个。输入超长时先截参考区、保留评判对象完整，并加截断标记；留空 = 不限制长度。
                         </div>
                       </div>
                     </div>

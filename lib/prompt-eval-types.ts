@@ -137,6 +137,10 @@ export interface JudgeFieldVisibility {
   labelComment: boolean;
   /** 目标轮备注 target_turn.note（默认隐藏） */
   note: boolean;
+  /** 生成模型输入（第一步生成模型收到的完整输入；默认隐藏） */
+  generatorInput: boolean;
+  /** 生成模型输出（第一步输出；经过生成模型时为唯一评判对象，默认可见） */
+  generatorOutput: boolean;
 }
 
 /** 默认可见性：只给评测模型「历史对话 + 用户输入」作参考，模型输出恒可见 */
@@ -149,6 +153,8 @@ export const DEFAULT_JUDGE_FIELD_VISIBILITY: JudgeFieldVisibility = {
   severity: false,
   labelComment: false,
   note: false,
+  generatorInput: false,
+  generatorOutput: true,
 };
 
 /** 各模块展示名与说明（UI 开关 / Run 详情共用） */
@@ -161,6 +167,8 @@ export const JUDGE_FIELD_VISIBILITY_META: Array<{ key: keyof JudgeFieldVisibilit
   { key: 'severity', label: '严重程度', hint: 'label.severity 高/中/低', sensitive: true },
   { key: 'labelComment', label: '标注备注', hint: 'label.comment 标注说明', sensitive: true },
   { key: 'note', label: '轮次备注', hint: 'target_turn.note 目标轮备注', sensitive: true },
+  { key: 'generatorInput', label: '生成模型输入', hint: '第一步生成模型收到的完整输入（参考）', sensitive: false },
+  { key: 'generatorOutput', label: '生成模型输出', hint: '第一步输出；经过生成模型时为唯一评判对象', sensitive: false },
 ];
 
 /** 归一化可见性配置：缺失/非法字段回退默认值（老 run 的 null 也按默认解释） */
@@ -192,6 +200,18 @@ export const DEFAULT_JUDGE_INPUT_MAX_CHARS: number | null = null;
 export function normalizeJudgeInputMaxChars(input: unknown): number | null {
   const n = typeof input === 'number' ? input : typeof input === 'string' && input.trim() ? Number(input.trim()) : NaN;
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
+
+// ── 是否经过生成模型（run 级流程开关）──
+// true（默认）：两步流程（第一步生成 → 第二步评审生成输出）。
+// false：跳过第一步生成，直接用 case 错误轮次输出（target_turn.original_text）
+// 作为唯一评判对象，单独测试评测模型 + 评测 Prompt 的效果。
+
+export const DEFAULT_USE_GENERATOR = true;
+
+/** 归一化流程开关：boolean 原样；缺失/非法 = true（老 run 按两步解释） */
+export function normalizeUseGenerator(input: unknown): boolean {
+  return typeof input === 'boolean' ? input : DEFAULT_USE_GENERATOR;
 }
 
 export interface PromptRecord {
@@ -281,6 +301,8 @@ export interface EvaluationRunRecord {
   judgeFieldVisibility: JudgeFieldVisibility;
   /** 评测模型输入长度上限（字符；null = 不限制） */
   judgeInputMaxChars: number | null;
+  /** 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出） */
+  useGenerator: boolean;
   runScope: RunScope;
   concurrency: number;
   retryCount: number;

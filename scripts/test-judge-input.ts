@@ -1,8 +1,10 @@
 /**
  * 评测模型（第二步 judge）输入配置回归测试（纯单元，不读写数据库）。
  * 核心保证：
- * - 模型输出 = 唯一评判对象，恒定包含、不进可见性开关
+ * - 待评输出 = 唯一评判对象，恒定包含、不进可见性开关（经过生成模型 = 第一步输出；否则 = case 错误轮次输出）
  * - 默认只给「历史对话 + 用户输入」作参考，敏感字段默认不进 judge 输入
+ * - 「生成模型输入/输出」可加入评测输入配置（generatorInput 参考块 / generatorOutput 评判对象）
+ * - useGenerator=false 跳过第一步生成，直接评 case 错误轮次输出（单独测试评测模型 + 评测 Prompt）
  * - 输入长度限制：超限先截参考区保模型输出区完整；输出区超限才截输出并加截断标记
  */
 import {
@@ -12,8 +14,10 @@ import {
 import {
   DEFAULT_JUDGE_FIELD_VISIBILITY,
   DEFAULT_JUDGE_INPUT_MAX_CHARS,
+  DEFAULT_USE_GENERATOR,
   normalizeJudgeFieldVisibility,
   normalizeJudgeInputMaxChars,
+  normalizeUseGenerator,
   describeJudgeFieldVisibility,
   type JudgeFieldVisibility,
 } from '../lib/prompt-eval-types';
@@ -66,7 +70,7 @@ function main() {
     check('不含标注备注', !text.includes('SENSITIVE-标注备注'));
     check('不含轮次备注', !text.includes('SENSITIVE-轮次备注'));
     check('含参考区标题', text.includes('【输入（仅供参考，不作为评判对象）】'));
-    check('含输出区标题', text.includes('【模型输出（唯一评判对象）】'));
+    check('含输出区标题（经过生成模型）', text.includes('【生成模型输出（唯一评判对象）】'));
   }
 
   console.log('\n[2] 模型输出恒可见：参考全关（仅留 userPrompt）也不丢输出');
@@ -126,6 +130,9 @@ function main() {
     check('布尔字段生效', p.originalText === true && p.note === true);
     check('非法类型回退默认（severity 非布尔）', p.severity === DEFAULT_JUDGE_FIELD_VISIBILITY.severity);
     check('缺省字段回退默认', p.messages === true && p.userPrompt === true);
+    check('新键 generatorInput/generatorOutput 回退默认', p.generatorInput === DEFAULT_JUDGE_FIELD_VISIBILITY.generatorInput && p.generatorOutput === DEFAULT_JUDGE_FIELD_VISIBILITY.generatorOutput);
+    const g = normalizeJudgeFieldVisibility({ generatorInput: true, generatorOutput: false });
+    check('新键布尔开关生效', g.generatorInput === true && g.generatorOutput === false);
   }
 
   console.log('\n[8] describeJudgeFieldVisibility 汇总');
@@ -134,6 +141,8 @@ function main() {
     check('可见含当前错的输出', d.visible.includes('当前错的输出'));
     check('隐藏含期望输出', d.hidden.includes('期望输出'));
     check('可见含历史对话 + 用户输入', d.visible.includes('历史对话') && d.visible.includes('用户输入'));
+    check('隐藏含生成模型输入（默认关）', d.hidden.includes('生成模型输入'));
+    check('可见含生成模型输出（默认开）', d.visible.includes('生成模型输出'));
   }
 
   console.log('\n[9] 输入长度限制：超限先截参考区、保模型输出完整');
@@ -143,7 +152,7 @@ function main() {
     const truncated = buildJudgeInput(CASE_CONTENT, vis({ originalText: true, expectedBehavior: true, problemTypes: true, severity: true, labelComment: true, note: true }), limit);
     check('未超限时不限制内容', full.includes('SENSITIVE-标注备注'));
     check('截断后总长 ≤ 上限', truncated.length <= limit, `len=${truncated.length}`);
-    check('截断后模型输出区完整', truncated.includes('GENERATOR-OUTPUT-物流已签收') && truncated.includes('【模型输出（唯一评判对象）】'));
+    check('截断后模型输出区完整', truncated.includes('GENERATOR-OUTPUT-物流已签收') && truncated.includes('【生成模型输出（唯一评判对象）】'));
     check('含截断标记', truncated.includes('…（输入超长已截断）'));
   }
 
@@ -164,6 +173,60 @@ function main() {
     check('无截断标记', !text.includes('…（输入超长已截断）'));
     check('null = 不限制', buildJudgeInput(CASE_CONTENT, DEFAULT_JUDGE_FIELD_VISIBILITY, null) === buildJudgeInput(CASE_CONTENT, DEFAULT_JUDGE_FIELD_VISIBILITY));
     check('0 = 不限制', buildJudgeInput(CASE_CONTENT, DEFAULT_JUDGE_FIELD_VISIBILITY, 0) === buildJudgeInput(CASE_CONTENT, DEFAULT_JUDGE_FIELD_VISIBILITY));
+  }
+
+  console.log('\n[12] 生成模型输入开关（generatorInput 参考块）');
+  {
+    const generatorInputMessages = [
+      { role: 'user' as const, content: 'GEN-IN-用户消息' },
+      { role: 'assistant' as const, content: 'GEN-IN-模型回复' },
+    ];
+    const off = buildJudgeInput({ ...CASE_CONTENT, generatorInputMessages });
+    check('默认关闭：不含生成模型输入', !off.includes('GEN-IN-用户消息') && !off.includes('【生成模型输入】'));
+    const on = buildJudgeInput({ ...CASE_CONTENT, generatorInputMessages }, vis({ generatorInput: true }));
+    check('打开后含【生成模型输入】标题', on.includes('【生成模型输入】'));
+    check('含输入各行（[role] 格式）', on.includes('[user] GEN-IN-用户消息') && on.includes('[assistant] GEN-IN-模型回复'));
+    check('仍在参考区（不进输出区）', on.indexOf('【生成模型输入】') < on.indexOf('【生成模型输出（唯一评判对象）】'));
+    const emptyMsgs = buildJudgeInput({ ...CASE_CONTENT, generatorInputMessages: [] }, vis({ generatorInput: true }));
+    check('空输入不渲染空块', !emptyMsgs.includes('【生成模型输入】'));
+    const nullMsgs = buildJudgeInput({ ...CASE_CONTENT, generatorInputMessages: null }, vis({ generatorInput: true }));
+    check('null 输入不渲染', !nullMsgs.includes('【生成模型输入】'));
+    const skipWithGenIn = buildJudgeInput({ ...CASE_CONTENT, useGenerator: false, generatorInputMessages }, vis({ generatorInput: true }));
+    check('跳过生成模式下生成模型输入仍可作参考', skipWithGenIn.includes('【生成模型输入】') && skipWithGenIn.includes('[user] GEN-IN-用户消息'));
+  }
+
+  console.log('\n[13] useGenerator：评判对象区标题切换（跳过第一步生成）');
+  {
+    const twoStep = buildJudgeInput(CASE_CONTENT);
+    check('缺省 = 经过生成模型', twoStep.includes('【生成模型输出（唯一评判对象）】') && !twoStep.includes('【待评输出'));
+    const twoStepExplicit = buildJudgeInput({ ...CASE_CONTENT, useGenerator: true });
+    check('useGenerator=true 同缺省', twoStepExplicit.includes('【生成模型输出（唯一评判对象）】'));
+    const skip = buildJudgeInput({ ...CASE_CONTENT, useGenerator: false, generatorOutput: 'SENSITIVE-当前错的输出-物流已签收' });
+    check('跳过生成：标题为待评输出', skip.includes('【待评输出（唯一评判对象，取自 case 错误轮次输出）】'));
+    check('跳过生成：不含生成模型输出标题', !skip.includes('【生成模型输出'));
+    check('评判对象内容 = case 错误轮次输出', skip.includes('SENSITIVE-当前错的输出-物流已签收') && !skip.includes('GENERATOR-OUTPUT'));
+  }
+
+  console.log('\n[14] validateJudgeFieldVisibility：经过生成模型时生成输出必开');
+  {
+    const errOn = validateJudgeFieldVisibility(vis({ generatorOutput: false }), true);
+    check('useGenerator=true + 生成输出关 = 报错', typeof errOn === 'string' && errOn.includes('生成模型输出') && errOn.includes('必须开启'));
+    check('useGenerator=true + 生成输出开 = 有效', validateJudgeFieldVisibility(vis({}), true) === null);
+    check('useGenerator=false + 生成输出关 = 有效', validateJudgeFieldVisibility(vis({ generatorOutput: false }), false) === null);
+    check('useGenerator=false + 生成输出开 = 有效', validateJudgeFieldVisibility(vis({}), false) === null);
+    const errDefault = validateJudgeFieldVisibility(vis({ generatorOutput: false }));
+    check('缺省 useGenerator 按 true 校验', typeof errDefault === 'string' && errDefault.includes('必须开启'));
+  }
+
+  console.log('\n[15] normalizeUseGenerator');
+  {
+    check('true → true', normalizeUseGenerator(true) === true);
+    check('false → false', normalizeUseGenerator(false) === false);
+    check('undefined → 默认 true（旧 run 兼容）', normalizeUseGenerator(undefined) === true);
+    check('null → 默认 true（旧 run 兼容）', normalizeUseGenerator(null) === true);
+    check('非布尔（字符串）→ 默认 true', normalizeUseGenerator('no') === true);
+    check('非布尔（数字 0）→ 默认 true', normalizeUseGenerator(0) === true);
+    check('DEFAULT_USE_GENERATOR = true', DEFAULT_USE_GENERATOR === true);
   }
 
   console.log(`\n结果：${passed} 通过 / ${failed} 失败`);

@@ -140,6 +140,19 @@
 - Run 详情：头部展示评测输入可见/隐藏清单 + 长度上限徽章；重测沿用 run 的评测输入配置
 - 验证：`scripts/test-judge-input.ts` 54/54；`test-generator-visibility` 23/23、`test-judge-verdict` 全过；db:init 落列确认；tsc / build 通过；页面全 200、dev-server.log 无新报错
 
+### Phase 20: 生成模型输入输出进评测输入配置 + 是否经过生成模型开关 - complete
+- 背景：用户要求「评测模型应该也能看到生成模型的输入输出，这些要加到输入配置里面；case 信息（全部上下文 + 错误轮次的模型输出 + 错误 tag）已满足评测模型测试标准；要根据 case 信息单独测试评测模型和评测 prompt 的效果，这种情况不需要经过生成模型，需要一个开关控制是否经过生成模型」
+- JudgeFieldVisibility 扩展 2 模块：`generatorInput`（生成模型输入 = 第一步收到的完整输入，默认隐藏）、`generatorOutput`（生成模型输出，默认可见）；META/normalize/describe 同步
+- 「是否经过生成模型」`useGenerator`（run 级开关，默认 true）：
+  - true：两步流程不变（生成 → 评审生成输出）
+  - false：跳过第一步生成，直接用 case `target_turn.original_text`（错误轮次的模型输出）作为唯一评判对象，单独测试评测模型 + 评测 Prompt；`matched` 只取评审结论（无文本比回退）
+- `buildJudgeInput`：参考区新增【生成模型输入】块（generatorInput 开关）；评判对象区按 useGenerator 切换标题（【生成模型输出（唯一评判对象）】/【待评输出（唯一评判对象，取自 case 错误轮次输出）】）；校验：经过生成模型时「生成模型输出」必须开启（= 评判对象）
+- 落库：migration 加 `use_generator boolean not null default true`；老 run 按 true 解释
+- API：runs / runs/matrix / runs/single-case-eval 接受 useGenerator；关闭时 generatorModel 非必填；/api/runs/[id] 按 run 配置重建 judgeInput（含生成模型输入块、评判对象来源切换）
+- 工作台 UI：「是否经过生成模型」开关（关 = 直接用 case 错误输出评测）+ 评测模型输入配置自动多出 2 个开关（关闭生成时「生成模型输出」置灰）；prefs 持久化
+- Run 详情：头部流程徽章（两步 / 直接评测）；关闭时第一步区块显示「未经过生成模型」；重测沿用 run 的 useGenerator
+- 回归：扩展 `scripts/test-judge-input.ts`（生成输入块、useGenerator 评判对象切换、校验）
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转

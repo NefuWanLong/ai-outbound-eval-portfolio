@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
 import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort } from '@/lib/model-gateway';
-import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars } from '@/lib/prompt-eval-types';
+import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, normalizeUseGenerator } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
 
 type MatrixModelInput = {
@@ -54,8 +54,10 @@ export async function POST(request: Request) {
   const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined;
   const filters = body.filters || undefined;
   const matrixBatchId = crypto.randomUUID();
+  // 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出；此时生成模型非必填）
+  const useGenerator = normalizeUseGenerator(body.useGenerator);
   const generatorModel = String(body.generatorModel || '').trim();
-  if (!generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
+  if (useGenerator && !generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
   // 生成模型可见字段开关（不传按默认：只给 messages + user_prompt）
   const generatorFieldVisibility = normalizeGeneratorFieldVisibility(body.generatorFieldVisibility);
@@ -64,7 +66,7 @@ export async function POST(request: Request) {
 
   // 评测模型（第二步）输入可见字段开关 + 输入长度限制（不传按默认：messages + user_prompt，不限长）
   const judgeFieldVisibility = normalizeJudgeFieldVisibility(body.judgeFieldVisibility);
-  const judgeVisibilityError = validateJudgeFieldVisibility(judgeFieldVisibility);
+  const judgeVisibilityError = validateJudgeFieldVisibility(judgeFieldVisibility, useGenerator);
   if (judgeVisibilityError) return NextResponse.json({ error: judgeVisibilityError }, { status: 400 });
   const judgeInputMaxChars = normalizeJudgeInputMaxChars(body.judgeInputMaxChars);
 
@@ -123,6 +125,7 @@ export async function POST(request: Request) {
         generatorFieldVisibility,
         judgeFieldVisibility,
         judgeInputMaxChars,
+        useGenerator,
         systemPrompt,
         runScope,
         caseIds,

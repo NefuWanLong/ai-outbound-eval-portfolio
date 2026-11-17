@@ -97,3 +97,14 @@
 - **API**：`/api/runs`、`/api/runs/matrix`、`/api/runs/single-case-eval` 接受 `judgeFieldVisibility` + `judgeInputMaxChars`，`validateJudgeFieldVisibility`（「历史对话」「用户输入」至少开一个）；`/api/runs/[id]` 按 run 存储配置重建 `judgeInput`（含 originalText/expectedBehavior 等全量内容按开关取用）。
 - **UI**：工作台「评测模型配置（第二步）」下新增「评测模型输入配置」面板（8 个 VisibilitySwitch + 敏感徽章 + 长度上限输入 + 一键重置），prefs v3 持久化 `judgeFieldVisibility`/`judgeInputMaxChars`；run 详情头部「第二步评测模型」块展示评测输入可见/隐藏清单徽章 + 「模型输出（恒可见）」+ 长度上限；RetestPanel 重测沿用本次 Run 的评测输入配置。
 - **验证**：`scripts/test-judge-input.ts` 54/54（默认防泄漏、输出恒可见、开关、校验、归一化、截断三场景）；`test-generator-visibility` 23/23、`test-judge-verdict` 全过；db:init 落列实查 3 列在库；tsc / build 通过；/workbench /runs /analytics /models 全 200；dev-server.log 无新报错（promptVersionChoices 残留为历史热重载中间态）。
+
+## 2026-11-17（生成模型输入输出进评测输入配置 + 是否经过生成模型开关）
+
+- **背景**：用户要求「评测模型应该也能看到生成模型的输入输出，这些要加到输入配置里面；case 信息（全部上下文 + 错误轮次的模型输出 + 错误 tag）已满足评测模型测试标准；要根据 case 信息单独测试评测模型和评测 prompt 的效果，这种情况不需要经过生成模型，需要一个开关控制是否经过生成模型」。
+- **JudgeFieldVisibility 扩展 2 模块**（`lib/prompt-eval-types.ts`）：`generatorInput`（生成模型输入 = 第一步收到的完整输入，默认隐藏、参考）+ `generatorOutput`（生成模型输出，默认可见）；META/normalize/describe 同步，老配置缺键回退默认。
+- **「是否经过生成模型」`useGenerator`**（run 级开关，`DEFAULT_USE_GENERATOR = true`，`normalizeUseGenerator` 非布尔回退 true 兼容老 run）：true = 两步流程不变；false = 跳过第一步生成，直接用 case `target_turn.original_text`（错误轮次的模型输出）作为唯一评判对象，单独测试评测模型 + 评测 Prompt——`matched` 只取评审结论（无文本比回退），`generator_output` 落 null。
+- **`buildJudgeInput`**：参考区新增【生成模型输入】块（generatorInput 开关 + `generatorInputMessages`，`[role] content` 行）；评判对象区标题按 useGenerator 切换【生成模型输出（唯一评判对象）】/【待评输出（唯一评判对象，取自 case 错误轮次输出）】；`validateJudgeFieldVisibility(visibility, useGenerator)` 经过生成模型时强制「生成模型输出」开启（= 评判对象）。
+- **落库**：migration `20261117090000_use_generator_flag.sql` + full-schema.sql 幂等升级 + db:init——`evaluation_runs.use_generator boolean not null default true`（实查在库）。
+- **API**：runs / runs/matrix / runs/single-case-eval 接受 `useGenerator`（关闭时 generatorModel 非必填）+ 新可见性键；`/api/runs/[id]` 按 run 配置重建 `judgeInput`（`buildGeneratorMessages` 还原生成模型输入块；skip 模式评判对象 = original_text）。
+- **UI**：工作台「是否经过生成模型」流程开关（关 = 生成配置盒「已跳过」徽章、generatorOutput 开关置灰、Badge `生成 0`）+ 评测输入配置多出「生成模型输入（参考）/生成模型输出（评判对象）」2 开关，prefs 持久化；run 详情两步/直接评测区块切换、original_text 加「本次评判对象」徽章、重测沿用 run 的 useGenerator。
+- **验证**：`scripts/test-judge-input.ts` 扩展至 82/82（生成输入块、useGenerator 标题切换、useGenerator 校验、normalizeUseGenerator）；`test-generator-visibility` 23/23、`test-judge-verdict` 全过；tsc / build 通过；/workbench /runs /runs/[id] 全 200、API 401 鉴权正常；dev-server.log 无新报错。浏览器 MCP 不可用，未做客户端运行时验证。

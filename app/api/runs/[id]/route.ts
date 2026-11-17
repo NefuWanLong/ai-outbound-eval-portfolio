@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { buildJudgeInput, mapRunItem, toRunRecord } from '@/lib/run-utils';
+import { buildGeneratorMessages, buildJudgeInput, mapRunItem, toRunRecord } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
-import type { DialogueMessage } from '@/lib/prompt-eval-types';
+import { normalizeGeneratorFieldVisibility, type DialogueMessage } from '@/lib/prompt-eval-types';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = await guardMember(request);
@@ -77,19 +77,38 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       const targetTurn = (row.target_turn || {}) as Record<string, unknown>;
       const generatorOutput = row.generator_output ? String(row.generator_output) : (row.raw_model_output ? String(row.raw_model_output) : '');
       const messages: DialogueMessage[] = Array.isArray(row.messages) ? (row.messages as DialogueMessage[]) : [];
-      // 重建第二步评测模型的用户消息输入（按本 run 的评测输入可见性/长度限制还原；生成失败时第二步不会发起，给 null）
-      const judgeInput = generatorOutput.trim() || row.judge_output
+      const originalText = targetTurn.original_text ? String(targetTurn.original_text) : undefined;
+      // 评判对象：经过生成模型 = 第一步输出；否则 = case 错误轮次输出
+      const evaluatedOutput = runRecord.useGenerator ? generatorOutput : (originalText || '');
+      // 重建第一步生成模型收到的输入（按本 run 的生成可见性还原，供「生成模型输入」参考块展示）
+      const generatorInputMessages = buildGeneratorMessages(
+        {
+          messages,
+          userPrompt: String(targetTurn.user_prompt || ''),
+          originalText,
+          expectedBehavior: row.expected_behavior ? String(row.expected_behavior) : '',
+          problemTypes: Array.isArray(row.problem_types) ? (row.problem_types as unknown[]).map(String) : [],
+          severity: row.severity ? String(row.severity) : null,
+          labelComment: row.label_comment ? String(row.label_comment) : null,
+          note: targetTurn.note ? String(targetTurn.note) : '',
+        },
+        normalizeGeneratorFieldVisibility(runRecord.generatorFieldVisibility)
+      );
+      // 重建第二步评测模型的用户消息输入（按本 run 的评测输入可见性/长度限制还原；两步模式下生成失败时第二步不会发起，给 null）
+      const judgeInput = (runRecord.useGenerator ? (generatorOutput.trim() || row.judge_output) : true)
         ? buildJudgeInput(
             {
               messages,
               userPrompt: String(targetTurn.user_prompt || ''),
-              generatorOutput,
-              originalText: targetTurn.original_text ? String(targetTurn.original_text) : undefined,
+              generatorOutput: evaluatedOutput,
+              originalText,
               expectedBehavior: row.expected_behavior ? String(row.expected_behavior) : undefined,
               problemTypes: Array.isArray(row.problem_types) ? (row.problem_types as unknown[]).map(String) : undefined,
               severity: row.severity ? String(row.severity) : null,
               labelComment: row.label_comment ? String(row.label_comment) : null,
               note: targetTurn.note ? String(targetTurn.note) : undefined,
+              generatorInputMessages,
+              useGenerator: runRecord.useGenerator,
             },
             runRecord.judgeFieldVisibility,
             runRecord.judgeInputMaxChars
