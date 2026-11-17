@@ -212,3 +212,12 @@
   2. **解析器补齐「输出：通过 / 输出：不通过」标签行**：VERDICT_LABEL_RE 加入「输出」，标签值经 coerceBoolish 精确匹配（pass/通过/没问题/是…），不再依赖整段扫描。
 - 同口径收尾：/api/runs 列表接口的 matched/accuracy/batchMatchedCases 也改为从明细 summarizeRunItems 重算（此前只有 runs/[id]、analytics、case-matrix 重算，列表页仍是存量列）。
 - 验证：截图原文新解析器 pass=true（带 reason）；「输出：不通过+理由含正确」仍 false；test-judge-verdict.ts 全部用例通过；tsc 0 error；build Compiled successfully；page-health 通过；无 RUM 错误。
+
+## 2026-11-17 Prompt 管理页：拖拽排序 + 底部统一保存
+
+- 需求：上下调整按钮不好用，改成拖动挪动；底部「保存版本」按钮直接替换页头「保存 Prompt」按钮。
+- 改动（`app/prompts/page.tsx`）：
+  - 左侧 Prompt 列表：去掉上移/下移按钮，改为行首 `GripVertical` 手柄拖拽（HTML5 DnD，手柄 draggable 以免点选/选文字误触发）；拖到目标行上半/下半决定插入前后，蓝色横线指示落点；搜索过滤时禁用拖拽（避免只排到过滤结果里）。松手即调 `PUT /api/prompts/reorder`。
+  - 版本标签：去掉「前移/后移」按钮，改为标签自身可拖动（用 span 而非 button，规避 Firefox/Safari 对 button draggable 的不稳定），按 clientX 判断插入前后，蓝色竖线指示；松手调 `PUT /api/prompts/[id]/versions/reorder`。
+  - 保存：删除页头「保存 Prompt」与独立 `saveUnit`/`saveVersion`，合并为 `saveAll()` —— 一次 PUT Prompt 信息 + PUT 当前版本内容，任一失败都汇总报错；底部按钮文案改为「保存」并加说明；无选中版本时提供「仅保存 Prompt 信息」。
+- 验证：tsc 0 error；pnpm build Compiled successfully；/prompts 200；page-health 通过；dev 日志无编译错误；无 RUM 错误。
