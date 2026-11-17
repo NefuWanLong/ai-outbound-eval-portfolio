@@ -90,6 +90,15 @@ function severityTone(severity: string | null) {
 function CaseDimensionDetail({ item, dimensions, datasetId }: { item: MatrixCase; dimensions: MatrixDimension[]; datasetId: string | null }) {
   return (
     <div className="space-y-2">
+      {item.problemTypes.length > 0 || item.severity ? (
+        <div className="flex flex-wrap items-center gap-1 text-[11px]">
+          <span className="font-bold text-slate-500">标注问题类型：</span>
+          {item.severity ? <span className={`rounded px-1.5 py-0.5 font-bold ring-1 ${severityTone(item.severity)}`}>{item.severity}</span> : null}
+          {item.problemTypes.map((type) => (
+            <span key={type} className="rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 font-semibold text-violet-700">{type}</span>
+          ))}
+        </div>
+      ) : null}
       {item.labelComment ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-700">
           <span className="mr-1 font-bold text-slate-500">标注问题描述：</span>
@@ -100,7 +109,7 @@ function CaseDimensionDetail({ item, dimensions, datasetId }: { item: MatrixCase
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="px-3 py-2">维度（Prompt · 版本 · 模型）</th>
+              <th className="px-3 py-2">维度（#N · Prompt · 版本 · 模型）</th>
               <th className="px-3 py-2">该维度结论</th>
               <th className="px-3 py-2">score</th>
               <th className="px-3 py-2">评审原因 / 错误</th>
@@ -116,7 +125,10 @@ function CaseDimensionDetail({ item, dimensions, datasetId }: { item: MatrixCase
               return (
                 <tr key={dim.runId} className="align-top">
                   <td className="px-3 py-2">
-                    <div className="font-semibold text-slate-800">{dimensionLabel(dim)}</div>
+                    <div className="flex items-center gap-1">
+                      <span className="rounded bg-slate-100 px-1 text-[10px] font-bold text-slate-500">#{dim.index}</span>
+                      <span className="font-semibold text-slate-800">{dimensionLabel(dim)}</span>
+                    </div>
                     <div className="font-mono text-[10px] text-slate-400">{dim.model}</div>
                   </td>
                   <td className="px-3 py-2">
@@ -153,6 +165,8 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(true);
+  /** 维度全名图例默认展开：列头只有 #N，需要图例才能对上维度 */
+  const [showLegend, setShowLegend] = useState(true);
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
   const [activeCase, setActiveCase] = useState<MatrixCase | null>(null);
 
@@ -227,23 +241,48 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
         </button>
       </div>
 
+      {/* 维度图例：表头只留 #N 保持紧凑，全名在这里一一对应 */}
+      <div className="rounded-xl bg-slate-50 px-3 py-2">
+        <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500">
+          <span>维度图例</span>
+          <button
+            type="button"
+            onClick={() => setShowLegend((v) => !v)}
+            className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-bold text-slate-500 hover:bg-white hover:text-blue-700"
+          >
+            {showLegend ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            {showLegend ? '收起' : `展开（${dimensions.length}）`}
+          </button>
+          <span className="ml-auto flex items-center gap-2 font-medium text-slate-400">
+            <span className="inline-flex items-center gap-0.5"><VerdictIcon verdict="pass" size="sm" />无问题</span>
+            <span className="inline-flex items-center gap-0.5"><VerdictIcon verdict="fail" size="sm" />有问题</span>
+            <span className="inline-flex items-center gap-0.5"><VerdictIcon verdict="abnormal" size="sm" />异常/未判定</span>
+            <span>– 未运行</span>
+          </span>
+        </div>
+        {showLegend ? (
+          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] leading-4 text-slate-600 sm:grid-cols-3 xl:grid-cols-4">
+            {dimensions.map((dim) => (
+              <span key={dim.runId} className="flex min-w-0 items-center gap-1">
+                <span className="shrink-0 rounded bg-white px-1 font-bold text-slate-400 ring-1 ring-slate-200">#{dim.index}</span>
+                <span className="truncate" title={`${dimensionLabel(dim)}${modelCount > 1 ? `\n模型：${dim.model}` : ''}`}>{dimensionLabel(dim)}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="bg-slate-50 text-[11px] font-semibold text-slate-500">
-              <th className="sticky left-0 z-20 min-w-[240px] border-b border-slate-200 bg-slate-50 px-3 py-2 text-left">Case（行） / 维度（列）</th>
-              <th className="whitespace-nowrap border-b border-slate-200 px-2 py-2 text-center">该 case 各维度结论</th>
+              <th className="sticky left-0 z-20 w-full min-w-[200px] border-b border-slate-200 bg-slate-50 px-3 py-2 text-left">Case / 维度</th>
+              <th className="w-24 whitespace-nowrap border-b border-slate-200 px-1.5 py-2 text-center">问题维度</th>
               {dimensions.map((dim) => (
-                <th key={dim.runId} className="border-b border-l border-slate-200 px-2 py-2 align-bottom">
-                  <div className="flex w-28 flex-col items-start gap-0.5">
-                    <span className="text-[10px] font-bold text-slate-400">#{dim.index}</span>
-                    <span className="line-clamp-2 font-semibold leading-4 text-slate-700" title={`${dimensionLabel(dim)}\n模型：${dim.model}`}>
-                      {dimensionLabel(dim)}
-                    </span>
-                    {modelCount > 1 ? (
-                      <span className="w-full truncate text-[10px] font-medium text-slate-400" title={dim.model}>{dim.model}</span>
-                    ) : null}
-                  </div>
+                <th key={dim.runId} className="w-9 min-w-[30px] border-b border-l border-slate-200 px-0.5 py-2 text-center align-bottom">
+                  <span className="text-[10px] font-bold text-slate-400" title={`${dimensionLabel(dim)}${modelCount > 1 ? `\n模型：${dim.model}` : ''}`}>
+                    #{dim.index}
+                  </span>
                 </th>
               ))}
             </tr>
@@ -254,39 +293,52 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
               const problems = item.failed + item.abnormal;
               // 该 case 实际参与评测的维度数（批次内不同维度可能只跑了部分 case）
               const coverage = item.passed + problems;
+              // 出问题的维度（含异常），用于「问题维度」列的 #N 摘要
+              const problemDims = dimensions.filter((dim) => {
+                const cell = item.cells[dim.runId];
+                return cell && cell.verdict !== 'pass';
+              });
+              const hasAbnormal = problemDims.some((dim) => item.cells[dim.runId].verdict === 'abnormal');
               return (
                 <React.Fragment key={item.caseId}>
                   <tr className={`align-top transition-colors ${isExpanded ? 'bg-blue-50/40' : 'hover:bg-slate-50/60'}`}>
-                    <td className="sticky left-0 z-10 bg-white px-3 py-2.5">
-                      <button type="button" onClick={() => setExpandedCase(isExpanded ? null : item.caseId)} className="flex w-full items-start gap-1.5 text-left">
-                        {isExpanded ? <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" /> : <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />}
-                        <span className="min-w-0">
-                          <span className="block font-mono text-sm font-semibold text-slate-900">{item.caseId}</span>
-                          <span className="mt-1 flex flex-wrap items-center gap-1">
-                            {item.severity ? <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ring-1 ${severityTone(item.severity)}`}>{item.severity}</span> : null}
-                            {item.problemTypes.slice(0, 2).map((type) => (
-                              <span key={type} className="rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">{type}</span>
-                            ))}
-                            {item.problemTypes.length > 2 ? <span className="text-[10px] text-slate-400">+{item.problemTypes.length - 2}</span> : null}
-                          </span>
-                        </span>
+                    <td className="sticky left-0 z-10 bg-white px-3 py-2">
+                      <button type="button" onClick={() => setExpandedCase(isExpanded ? null : item.caseId)} className="flex w-full items-center gap-1.5 text-left">
+                        {isExpanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+                        <span className="min-w-0 truncate font-mono text-sm font-semibold text-slate-900">{item.caseId}</span>
+                        {item.severity ? <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ring-1 ${severityTone(item.severity)}`}>{item.severity}</span> : null}
+                        {item.problemTypes.slice(0, 1).map((type) => (
+                          <span key={type} className="shrink-0 rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">{type}</span>
+                        ))}
+                        {item.problemTypes.length > 1 ? <span className="shrink-0 text-[10px] text-slate-400">+{item.problemTypes.length - 1}</span> : null}
                       </button>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2.5 text-center">
+                    <td className="w-24 px-1.5 py-2 text-center align-middle">
                       {item.allPassed ? (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200">
-                          各维度均无问题{coverage < dimensions.length ? `（${coverage}/${dimensions.length}）` : ''}
+                        <span
+                          title={`该 case 跑的 ${coverage} 个维度都没问题`}
+                          className="inline-block whitespace-nowrap rounded-full bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
+                        >
+                          全无问题
                         </span>
                       ) : (
-                        <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200">
-                          {problems} / {coverage} 个维度有问题
+                        <span
+                          title={problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)}`).join('\n')}
+                          className={`inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-lg px-1 py-0.5 text-[10px] font-bold leading-4 ring-1 ${
+                            hasAbnormal ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-rose-50 text-rose-700 ring-rose-200'
+                          }`}
+                        >
+                          {problemDims.slice(0, 4).map((dim) => (
+                            <span key={dim.runId}>#{dim.index}</span>
+                          ))}
+                          {problemDims.length > 4 ? <span>+{problemDims.length - 4}</span> : null}
                         </span>
                       )}
                     </td>
                     {dimensions.map((dim) => {
                       const cell = item.cells[dim.runId];
                       if (!cell) {
-                        return <td key={dim.runId} className="border-l border-slate-100 px-2 py-2.5 text-center text-slate-300">–</td>;
+                        return <td key={dim.runId} className="border-l border-slate-100 px-0.5 py-1.5 text-center text-[11px] text-slate-300">–</td>;
                       }
                       const meta = VERDICT_META[cell.verdict];
                       const tip = [
@@ -296,12 +348,12 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
                         cell.errorMessage ? `错误：${cell.errorMessage}` : '',
                       ].filter(Boolean).join('\n');
                       return (
-                        <td key={dim.runId} className="border-l border-slate-100 px-1.5 py-2 text-center">
+                        <td key={dim.runId} className="border-l border-slate-100 px-0.5 py-1.5 text-center">
                           <button
                             type="button"
                             title={tip}
                             onClick={() => setActiveCase(item)}
-                            className={`inline-flex h-7 w-full min-w-[52px] items-center justify-center rounded-lg ring-1 transition ${meta.cell}`}
+                            className={`inline-flex h-6 w-6 items-center justify-center rounded-md ring-1 transition ${meta.cell}`}
                           >
                             <VerdictIcon verdict={cell.verdict} size="sm" />
                           </button>
@@ -327,7 +379,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
       </div>
 
       <p className="text-[11px] leading-4 text-slate-400">
-        行 = 单个 case；列 = 一个维度（某 Prompt 版本 + 评测模型的运行）。判定取自该维度的评测结论：绿色 ✓ 通过（该维度认为输出没问题）、红色 ✗ 不通过（该维度认为有问题）、黄色 ⚠ 解析失败 / API 失败 / 未判定；「–」表示该 case 没在这个维度上跑。点击单元格或行可展开该 case 在各维度的 score 与评审原因。
+        行 = 单个 case；列 #N = 一个维度（见上方图例）。点击行展开该 case 在各维度的 score 与评审原因，点击单元格查看该维度详情；「问题维度」列直接列出有问题的维度编号。
       </p>
 
       {activeCase ? (
