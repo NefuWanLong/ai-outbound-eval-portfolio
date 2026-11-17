@@ -1,0 +1,141 @@
+import { NextResponse } from 'next/server';
+import { queryOne } from '@/lib/db';
+import { buildGeneratorMessages, buildJudgeInput, mapRunItem, toRunRecord } from '@/lib/run-utils';
+import { guardMember } from '@/lib/current-user';
+import { normalizeGeneratorFieldVisibility, type DialogueMessage } from '@/lib/prompt-eval-types';
+
+/**
+ * 运行详情 · 单 case 视图
+ *
+ * 与 /api/runs/[id]（整个 run 全部 case 明细）互补：结果汇总「按 Case」抽屉里点
+ * 「运行详情」时只需要这一个 case 的完整明细（对话、两步评测输入输出），不必把
+ * 整个 run 的所有 case 都拉回来（全量加载含大量对话文本，是整页跳转慢的主因）。
+ */
+
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string; caseId: string }> }
+) {
+  const denied = await guardMember(request);
+  if (denied) return denied;
+
+  const { id, caseId } = await params;
+
+  const run = await queryOne<Record<string, unknown>>(
+    `select
+       r.*,
+       p.name as prompt_name,
+       g.name as group_name,
+       p.description as prompt_description,
+       gp.name as generator_prompt_name,
+       gv.version_name as generator_prompt_version_name,
+       d.name as dataset_name,
+       d.description as dataset_description,
+       v.version_name,
+       v.version_type,
+       v.note as version_note,
+       v.created_at as version_created_at
+     from jotl97ayswo1_evaluation_runs r
+     join jotl97ayswo1_prompts p on p.id = r.prompt_id
+     left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
+     left join jotl97ayswo1_prompts gp on gp.id = r.generator_prompt_id
+     left join jotl97ayswo1_prompt_versions gv on gv.id = r.generator_prompt_version_id
+     join jotl97ayswo1_datasets d on d.id = r.dataset_id
+     left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
+     where r.id = $1`,
+    [id]
+  );
+  if (!run) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
+
+  const row = await queryOne<Record<string, unknown>>(
+    `select
+       i.*,
+       c.label_comment,
+       c.expected_behavior,
+       c.problem_types,
+       c.severity,
+       c.context_mode,
+       c.meta,
+       c.target_turn,
+       c.messages,
+       c.status as case_status,
+       c.testable as case_testable
+     from jotl97ayswo1_evaluation_run_items i
+     left join jotl97ayswo1_cases c on c.id = i.case_db_id
+     where i.run_id = $1 and i.case_id = $2
+     limit 1`,
+    [id, caseId]
+  );
+  if (!row) return NextResponse.json({ error: '该 run 下没有这个 case 的明细' }, { status: 404 });
+
+  const runRecord = toRunRecord(run);
+  const targetTurn = (row.target_turn || {}) as Record<string, unknown>;
+  const generatorOutput = row.generator_output ? String(row.generator_output) : (row.raw_model_output ? String(row.raw_model_output) : '');
+  const messages: DialogueMessage[] = Array.isArray(row.messages) ? (row.messages as DialogueMessage[]) : [];
+  const originalText = targetTurn.original_text ? String(targetTurn.original_text) : undefined;
+  const evaluatedOutput = runRecord.useGenerator ? generatorOutput : (originalText || '');
+  const generatorInputMessages = buildGeneratorMessages(
+    {
+      messages,
+      userPrompt: String(targetTurn.user_prompt || ''),
+      originalText,
+      expectedBehavior: row.expected_behavior ? String(row.expected_behavior) : '',
+      problemTypes: Array.isArray(row.problem_types) ? (row.problem_types as unknown[]).map(String) : [],
+      severity: row.severity ? String(row.severity) : null,
+      labelComment: row.label_comment ? String(row.label_comment) : null,
+      note: targetTurn.note ? String(targetTurn.note) : '',
+    },
+    normalizeGeneratorFieldVisibility(runRecord.generatorFieldVisibility)
+  );
+  const judgeInput = (runRecord.useGenerator ? (generatorOutput.trim() || row.judge_output) : true)
+    ? buildJudgeInput(
+        {
+          messages,
+          userPrompt: String(targetTurn.user_prompt || ''),
+          generatorOutput: evaluatedOutput,
+          originalText,
+          expectedBehavior: row.expected_behavior ? String(row.expected_behavior) : undefined,
+          problemTypes: Array.isArray(row.problem_types) ? (row.problem_types as unknown[]).map(String) : undefined,
+          severity: row.severity ? String(row.severity) : null,
+          labelComment: row.label_comment ? String(row.label_comment) : null,
+          note: targetTurn.note ? String(targetTurn.note) : undefined,
+          generatorInputMessages,
+          useGenerator: runRecord.useGenerator,
+        },
+        runRecord.judgeFieldVisibility,
+        runRecord.judgeInputMaxChars
+      )
+    : null;
+
+  return NextResponse.json({
+    run: {
+      ...runRecord,
+      promptName: run.prompt_name,
+      promptGroupName: run.group_name,
+      promptDescription: run.prompt_description,
+      generatorPromptName: run.generator_prompt_name ?? null,
+      generatorPromptVersionName: run.generator_prompt_version_name ?? null,
+      datasetName: run.dataset_name,
+      datasetDescription: run.dataset_description,
+      versionName: run.version_name,
+      versionType: run.version_type,
+      versionNote: run.version_note,
+      versionCreatedAt: run.version_created_at,
+    },
+    item: {
+      ...mapRunItem(row),
+      judgeInput,
+      messages: row.messages ?? null,
+      targetTurn: row.target_turn ?? null,
+      originalText: targetTurn.original_text ? String(targetTurn.original_text) : null,
+      labelComment: row.label_comment ? String(row.label_comment) : null,
+      expectedBehavior: row.expected_behavior ? String(row.expected_behavior) : null,
+      problemTypes: Array.isArray(row.problem_types) ? row.problem_types.map(String) : [],
+      severity: row.severity ? String(row.severity) : null,
+      contextMode: row.context_mode ? String(row.context_mode) : null,
+      meta: (row.meta as Record<string, unknown>) ?? {},
+      caseStatus: row.case_status ? String(row.case_status) : null,
+      caseTestable: row.case_testable === true,
+    },
+  });
+}

@@ -164,3 +164,16 @@
   - case 行从两行（caseId + 标签行）改为单行（caseId + 严重度 + 首个问题类型 +N），标签细节移到展开区顶部完整展示；
   - 图例行内合并了通过/不通过/异常/未运行的色块说明，删掉底部重复的长段说明。
 - 验证：`tsc --noEmit` 0 error；`pnpm run build` 编译通过；page-health 客户端链路通过；dev 日志无新错误（日志中 62885/62893 的 Syntax Error 来自编辑过程中的中间态，重新编译后已消失）。
+
+## 2026-11-17 运行详情抽屉内嵌（进行中）
+
+- 问题：结果汇总「按 Case」抽屉里点「运行详情」要整页跳转 /runs/[id]?case=，该页加载整个 run 全部 case 明细（含 messages + 服务端重建评测输入）后再自动打开目标 case，慢。
+- 方案：1) 新增 /api/runs/[id]/case/[caseId] 只取单 case；2) CaseConversation/RetestPanel 抽成共享组件；3) 抽屉内直接切换到运行详情视图。
+
+### 完成（2026-11-17 运行详情抽屉内嵌）
+
+- 新增 `app/api/runs/[id]/case/[caseId]/route.ts`：单 case 运行详情（run 元信息 + 该 case 的完整 item，含服务端重建的 generator/judge 输入），复用 mapRunItem/buildJudgeInput，口径与整页一致。
+- 新增 `components/RunItemDetail.tsx`：CaseConversation、RetestPanel、RunItemDetailView、RunConfigChips 抽成共享组件（供运行详情页与汇总抽屉复用）。
+- `app/runs/[id]/page.tsx` 改为复用共享组件（660 行 → 126 行），页面行为不变（含 ?case= 深链）。
+- `CaseDimensionMatrix`：抽屉里点「运行详情」不再整页跳转 /runs/[id]?case=，改为抽屉内直接切换到 EmbeddedRunDetail（按需 fetch 单 case API），顶部带「返回维度结论」与运行配置 chips；关闭抽屉/返回均恢复维度结论列表。
+- 验证：tsc 0 error；pnpm build 通过（路由表含 /api/runs/[id]/case/[caseId]）；/analytics 与 /runs 200；page-health 客户端链路通过；无 RUM 运行时错误。API 未登录返回 401 属预期（guardMember 与其他接口一致）。

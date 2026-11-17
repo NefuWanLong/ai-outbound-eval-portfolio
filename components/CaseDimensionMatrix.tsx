@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Grid3x3, Loader2, X, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Grid3x3, Loader2, X, XCircle } from 'lucide-react';
+import { RunConfigChips, RunItemDetailView, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
 
 /**
  * 结果汇总 · 按 Case 视图
@@ -87,7 +87,7 @@ function severityTone(severity: string | null) {
 }
 
 /** 单个 case 的横向维度明细（点击某行/某格展开） */
-function CaseDimensionDetail({ item, dimensions, datasetId }: { item: MatrixCase; dimensions: MatrixDimension[]; datasetId: string | null }) {
+function CaseDimensionDetail({ item, dimensions, datasetId, onOpenRun }: { item: MatrixCase; dimensions: MatrixDimension[]; datasetId: string | null; onOpenRun: (runId: string, caseId: string) => void }) {
   return (
     <div className="space-y-2">
       {item.problemTypes.length > 0 || item.severity ? (
@@ -119,9 +119,6 @@ function CaseDimensionDetail({ item, dimensions, datasetId }: { item: MatrixCase
           <tbody className="divide-y divide-slate-100">
             {dimensions.map((dim) => {
               const cell = item.cells[dim.runId];
-              const href = datasetId
-                ? `/runs/${dim.runId}?case=${encodeURIComponent(item.caseId)}&datasetId=${encodeURIComponent(datasetId)}`
-                : `/runs/${dim.runId}?case=${encodeURIComponent(item.caseId)}`;
               return (
                 <tr key={dim.runId} className="align-top">
                   <td className="px-3 py-2">
@@ -146,9 +143,14 @@ function CaseDimensionDetail({ item, dimensions, datasetId }: { item: MatrixCase
                     {cell?.judgeReason || cell?.errorMessage || cell?.judgeOutput || '-'}
                   </td>
                   <td className="px-3 py-2 text-right">
-                    <Link href={href} prefetch className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
+                    <button
+                      type="button"
+                      onClick={() => onOpenRun(dim.runId, item.caseId)}
+                      title="在右侧直接查看该维度下这个 case 的完整运行详情（对话、两步评测输入输出、重测），不用跳页等待"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                    >
                       运行详情<ExternalLink className="h-3 w-3" />
-                    </Link>
+                    </button>
                   </td>
                 </tr>
               );
@@ -160,6 +162,71 @@ function CaseDimensionDetail({ item, dimensions, datasetId }: { item: MatrixCase
   );
 }
 
+/** 抽屉内嵌的运行详情：按需拉取单个 case 的完整明细（比整页跳转加载整个 run 快得多） */
+function EmbeddedRunDetail({ runId, caseId, onBack }: { runId: string; caseId: string; onBack: () => void }) {
+  const [run, setRun] = useState<RunSummary | null>(null);
+  const [item, setItem] = useState<RunItemDetailData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    setItem(null);
+    setRun(null);
+    fetch(`/api/runs/${runId}/case/${encodeURIComponent(caseId)}`)
+      .then(async (res) => {
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || '加载运行详情失败');
+        if (!active) return;
+        setRun(json.run);
+        setItem(json.item);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : '加载运行详情失败');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [runId, caseId]);
+
+  return <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-50"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />返回维度结论
+        </button>
+        <div className="min-w-0">
+          <div className="text-xs font-bold uppercase tracking-wide text-blue-700">运行详情 · {run?.datasetName || ''}</div>
+          <h3 className="truncate font-mono text-base font-black text-slate-900">{caseId}</h3>
+        </div>
+      </div>
+    </div>
+    {run ? (
+      <div className="border-b border-slate-200 bg-white px-5 py-2">
+        <RunConfigChips run={run} />
+      </div>
+    ) : null}
+    <div className="flex-1 overflow-auto bg-slate-100 p-4">
+      {loading ? (
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-6 text-sm text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin" />正在加载该 case 的运行详情…
+        </div>
+      ) : error ? (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>
+      ) : run && item ? (
+        <RunItemDetailView item={item} run={run} />
+      ) : null}
+    </div>
+  </div>;
+}
+
 export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { batchKey?: string; datasetId?: string | null; promptId?: string; model?: string }) {
   const [data, setData] = useState<CaseMatrixData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -169,6 +236,8 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
   const [showLegend, setShowLegend] = useState(true);
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
   const [activeCase, setActiveCase] = useState<MatrixCase | null>(null);
+  /** 抽屉内嵌运行详情：点「运行详情」后不跳页，直接在本抽屉切换视图 */
+  const [embeddedRun, setEmbeddedRun] = useState<{ runId: string; caseId: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -364,7 +433,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
                   {isExpanded ? (
                     <tr className="bg-slate-50/70">
                       <td colSpan={dimensions.length + 2} className="px-3 py-3">
-                        <CaseDimensionDetail item={item} dimensions={dimensions} datasetId={data.datasetId} />
+                        <CaseDimensionDetail item={item} dimensions={dimensions} datasetId={data.datasetId} onOpenRun={(runId, caseId) => { setActiveCase(item); setEmbeddedRun({ runId, caseId }); }} />
                       </td>
                     </tr>
                   ) : null}
@@ -383,20 +452,27 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
       </p>
 
       {activeCase ? (
-        <div className="fixed inset-0 z-50 flex bg-slate-950/40 p-4" onClick={() => setActiveCase(null)}>
+        <div className="fixed inset-0 z-50 flex bg-slate-950/40 p-4" onClick={() => { setActiveCase(null); setEmbeddedRun(null); }}>
           <div className="ml-auto flex h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case × 维度</div>
-                <h3 className="font-mono text-lg font-black text-slate-900">{activeCase.caseId}</h3>
-              </div>
-              <button type="button" onClick={() => setActiveCase(null)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-bold text-slate-600 hover:bg-slate-50">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              <CaseDimensionDetail item={activeCase} dimensions={dimensions} datasetId={data.datasetId} />
-            </div>
+            {embeddedRun ? (
+              // 「运行详情」内嵌视图：点返回回到本 case 的维度结论列表
+              <EmbeddedRunDetail runId={embeddedRun.runId} caseId={embeddedRun.caseId} onBack={() => setEmbeddedRun(null)} />
+            ) : (
+              <>
+                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case × 维度</div>
+                    <h3 className="font-mono text-lg font-black text-slate-900">{activeCase.caseId}</h3>
+                  </div>
+                  <button type="button" onClick={() => { setActiveCase(null); setEmbeddedRun(null); }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-bold text-slate-600 hover:bg-slate-50">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="flex-1 overflow-auto p-4">
+                  <CaseDimensionDetail item={activeCase} dimensions={dimensions} datasetId={data.datasetId} onOpenRun={(runId, caseId) => setEmbeddedRun({ runId, caseId })} />
+                </div>
+              </>
+            )}
           </div>
         </div>
       ) : null}
