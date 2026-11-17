@@ -1,5 +1,5 @@
 {
-  "name": "Prompt调试平台",
+  "name": "ai-outbound-model-eval-platform",
   "version": "0.1.0",
   "private": true,
   "scripts": {

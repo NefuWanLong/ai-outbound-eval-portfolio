@@ -7,7 +7,7 @@ const html = String.raw`<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PromptEval · 专业后台风预览</title>
+  <title>AI 外呼模型评测平台</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #0f172a; background: #f1f5f9; }
@@ -66,12 +66,12 @@ const html = String.raw`<!doctype html>
 <body>
   <div class="app">
     <aside class="side">
-      <div class="brand"><div class="logo">PE</div><div><strong>PromptEval</strong><span>Regression Console</span></div></div>
+      <div class="brand"><div class="logo">AI</div><div><strong>AI 外呼模型评测平台</strong><span>Model Evaluation</span></div></div>
       <nav class="nav"><a class="active" href="#">评测工作台 <span>●</span></a><a href="#">Prompt 管理</a><a href="#">Dataset 管理</a><a href="#">对比报告</a></nav>
       <div class="status"><h3>能力状态</h3><div><span>登录认证</span><b class="ok">已接入</b></div><div><span>权限控制</span><b class="ok">已接入</b></div><div><span>Model API</span><b class="ok">已接入</b></div></div>
     </aside>
     <main class="main">
-      <header class="top"><div><div class="eyebrow">Prompt 回归评测平台</div><h1>评测工作台</h1><div class="muted">systemprompt + 完整 JSON case → goodcase / badcase → 对比 CSV case_category。</div></div><div class="actions"><button class="primary">运行当前 Case</button><button class="secondary">对比报告</button><button class="secondary">运行设置</button></div></header>
+      <header class="top"><div><div class="eyebrow">AI 外呼模型评测平台</div><h1>评测工作台</h1><div class="muted">systemprompt + 完整 JSON case → goodcase / badcase → 对比 CSV case_category。</div></div><div class="actions"><button class="primary">运行当前 Case</button><button class="secondary">对比报告</button><button class="secondary">运行设置</button></div></header>
       <section class="content">
         <div class="stats"><div class="card stat"><label>准确率</label><strong>86.4%</strong><span>+6.8% vs v12</span></div><div class="card stat"><label>可测试 Case</label><strong>118</strong><span>总计 130</span></div><div class="card stat"><label>未参与</label><strong>12</strong><span>缺标签 8 / 缺 JSON 4</span></div><div class="card stat"><label>运行配置</label><strong>3×</strong><span>重试 1 次</span></div></div>
         <div class="grid">

@@ -6,8 +6,8 @@ import { AccessGate } from '@/components/AccessGate';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'PromptEval Regression Console',
-  description: 'Prompt 调试、Dataset 管理与回归评测平台',
+  title: 'AI 外呼模型评测平台',
+  description: 'AI 外呼模型评测平台：Prompt 调试、Dataset 管理与回归评测',
 };
 
 export default function RootLayout({

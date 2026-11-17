@@ -945,7 +945,7 @@ export default function WorkbenchPage() {
         <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div>
-              <div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><Activity className="h-4 w-4" />Prompt Regression</div>
+              <div className="mb-1 flex items-center gap-2 text-xs font-bold tracking-wide text-blue-700"><Activity className="h-4 w-4" />AI 外呼模型评测平台</div>
               <h1 className="text-2xl font-bold tracking-tight">评测工作台</h1>
             </div>
             <div className="flex flex-wrap gap-2">

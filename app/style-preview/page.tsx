@@ -48,7 +48,7 @@ function ProfessionalPreview() {
               <Gauge className="h-5 w-5" />
             </div>
             <div>
-              <div className="font-semibold">PromptEval</div>
+              <div className="font-semibold">AI 外呼模型评测平台</div>
               <div className="text-xs text-slate-500">专业后台风</div>
             </div>
           </div>
@@ -398,7 +398,7 @@ export default function StylePreviewPage() {
         <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
             <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-sm text-zinc-300">
-              <Layers3 className="h-4 w-4" /> Prompt 调试平台视觉预览
+              <Layers3 className="h-4 w-4" /> AI 外呼模型评测平台视觉预览
             </div>
             <h1 className="text-4xl font-bold tracking-tight">选择一个最顺眼的 MVP 风格</h1>
             <p className="mt-3 max-w-2xl text-zinc-400">
