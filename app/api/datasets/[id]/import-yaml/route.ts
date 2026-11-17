@@ -123,7 +123,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     [batch?.id, successCount, errorCount, JSON.stringify({ fileName, parseErrors: errors, results })]
   );
 
-  // 新问题类型自动入字典，并按"一个类型一个分组"建 Prompt 分组
+  // 新问题类型自动入字典，并按"一个类型一个 Prompt"建 Prompt 单元
   for (const display of Array.from(seenProblemTypes)) {
     const { code, name } = parseProblemTypeKey(display);
     try {
@@ -136,13 +136,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         );
       }
       await queryOne(
-        `insert into jotl97ayswo1_prompt_groups (name, description)
-         values ($1, $2)
-         on conflict (name) do nothing`,
-        [display, `问题类型「${display}」的 Prompt 分组`]
+        `insert into jotl97ayswo1_prompts (name, description)
+         select $1, $2
+         where not exists (select 1 from jotl97ayswo1_prompts where name = $1)`,
+        [display, `问题类型「${display}」的 Prompt`]
       );
     } catch {
-      // 字典 / 分组注册失败不阻塞导入结果
+      // 字典 / Prompt 注册失败不阻塞导入结果
     }
   }
 

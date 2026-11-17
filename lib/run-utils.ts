@@ -21,38 +21,6 @@ export function hashPrompt(systemPrompt: string) {
   return crypto.createHash('sha256').update(systemPrompt).digest('hex');
 }
 
-export async function createOrReusePromptVersion(input: {
-  promptId: string;
-  systemPrompt: string;
-  versionName?: string;
-  note?: string;
-  versionType: 'manual' | 'run_snapshot';
-}) {
-  const contentHash = hashPrompt(input.systemPrompt);
-  const existing = await queryOne<{ id: string }>(
-    'select id from jotl97ayswo1_prompt_versions where prompt_id = $1 and content_hash = $2',
-    [input.promptId, contentHash]
-  );
-  if (existing) return existing.id;
-
-  const version = await queryOne<{ id: string }>(
-    `insert into jotl97ayswo1_prompt_versions (prompt_id, version_name, system_prompt, note, version_type, content_hash)
-     values ($1, $2, $3, $4, $5, $6)
-     returning id`,
-    [
-      input.promptId,
-      input.versionName || `${input.versionType === 'manual' ? 'v' : 'run-snapshot'}-${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}`,
-      input.systemPrompt,
-      input.note || null,
-      input.versionType,
-      contentHash,
-    ]
-  );
-
-  if (!version) throw new Error('Failed to create prompt version');
-  return version.id;
-}
-
 export async function runWithRetry<T>(task: () => Promise<T>, retryCount: number, onRetry?: (attempt: number) => Promise<void>) {
   let attempts = 0;
   let lastError: unknown;
@@ -106,6 +74,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     model: String(row.model),
     generatorModel: row.generator_model ? String(row.generator_model) : null,
     generatorPromptId: row.generator_prompt_id ? String(row.generator_prompt_id) : null,
+    generatorPromptVersionId: row.generator_prompt_version_id ? String(row.generator_prompt_version_id) : null,
     generatorFieldVisibility: normalizeGeneratorFieldVisibility(row.generator_field_visibility),
     judgeFieldVisibility: normalizeJudgeFieldVisibility(row.judge_field_visibility),
     judgeInputMaxChars: normalizeJudgeInputMaxChars(row.judge_input_max_chars),
@@ -141,6 +110,8 @@ type RunInput = {
   generatorModel: string;
   /** 第一步生成模型 Prompt（可空：空 = zero-shot 不带 system prompt） */
   generatorPromptId?: string | null;
+  /** 第一步生成模型使用的 Prompt 版本（钉版；空 = 用单元最新草稿） */
+  generatorPromptVersionId?: string | null;
   /** 第一步生成模型 system prompt（与 generatorPromptId 对应；空 = zero-shot） */
   generatorSystemPrompt?: string | null;
   /** 生成模型可见字段开关（不传按默认：只给 messages + user_prompt） */
@@ -485,6 +456,7 @@ async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'fail
 
 export async function createEvaluationRun(input: RunInput) {
   const promptVersionId = input.promptVersionId || null;
+  const generatorPromptVersionId = input.generatorPromptVersionId || null;
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
   const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
   const judgeMaxChars = normalizeJudgeInputMaxChars(input.judgeInputMaxChars);
@@ -493,10 +465,10 @@ export async function createEvaluationRun(input: RunInput) {
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, use_generator, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$15,'running',$16,$17,$18,$19,$20::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_prompt_version_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, use_generator, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,'running',$17,$18,$19,$20,$21::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, JSON.stringify(fieldVisibility), JSON.stringify(judgeVisibility), judgeMaxChars, useGenerator, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, generatorPromptVersionId, JSON.stringify(fieldVisibility), JSON.stringify(judgeVisibility), judgeMaxChars, useGenerator, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 

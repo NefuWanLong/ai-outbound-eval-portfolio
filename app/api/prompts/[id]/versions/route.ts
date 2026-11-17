@@ -1,48 +1,38 @@
 import { NextResponse } from 'next/server';
-import { queryRows } from '@/lib/db';
-import { createOrReusePromptVersion } from '@/lib/run-utils';
+import { queryOne } from '@/lib/db';
+import { createPromptVersion, fetchPromptVersions } from '@/lib/prompt-store';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 
-function mapVersion(row: Record<string, unknown>) {
-  return {
-    id: row.id,
-    promptId: row.prompt_id,
-    versionName: row.version_name,
-    systemPrompt: row.system_prompt,
-    note: row.note,
-    versionType: row.version_type,
-    contentHash: row.content_hash,
-    createdAt: row.created_at,
-  };
-}
-
+// 版本列表（默认只列显式版本；?includeSnapshots=1 时含 run_snapshot 隐藏版本）
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = await guardMember(request);
   if (denied) return denied;
 
   const { id } = await params;
-  const rows = await queryRows<Record<string, unknown>>(
-    'select * from jotl97ayswo1_prompt_versions where prompt_id = $1 order by created_at desc',
-    [id]
-  );
-  return NextResponse.json({ versions: rows.map(mapVersion) });
+  const { searchParams } = new URL(request.url);
+  const versions = await fetchPromptVersions(id, { includeSnapshots: searchParams.get('includeSnapshots') === '1' });
+  return NextResponse.json({ versions });
 }
 
+// 新增版本（显式管理：不做内容哈希去重）
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = await guardAdmin(request);
   if (denied) return denied;
   const { id } = await params;
   const body = await request.json();
-  const systemPrompt = String(body.systemPrompt || '').trim();
-  if (!systemPrompt) return NextResponse.json({ error: 'systemPrompt is required' }, { status: 400 });
+  const versionName = String(body.versionName || '').trim();
+  const systemPrompt = String(body.systemPrompt || '');
+  if (!versionName) return NextResponse.json({ error: 'versionName is required' }, { status: 400 });
+  if (!systemPrompt.trim()) return NextResponse.json({ error: 'systemPrompt is required' }, { status: 400 });
 
-  const versionId = await createOrReusePromptVersion({
+  const unit = await queryOne<{ id: string }>('select id from jotl97ayswo1_prompts where id = $1', [id]);
+  if (!unit) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
+
+  const version = await createPromptVersion({
     promptId: id,
+    versionName,
     systemPrompt,
-    versionName: body.versionName ? String(body.versionName) : undefined,
-    note: body.note ? String(body.note) : undefined,
-    versionType: 'manual',
+    note: body.note ? String(body.note) : null,
   });
-  const rows = await queryRows<Record<string, unknown>>('select * from jotl97ayswo1_prompt_versions where id = $1', [versionId]);
-  return NextResponse.json({ version: mapVersion(rows[0]) }, { status: 201 });
+  return NextResponse.json({ version }, { status: 201 });
 }

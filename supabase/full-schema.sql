@@ -1,5 +1,13 @@
 create extension if not exists pgcrypto;
 
+-- 迁移幂等标记表
+create table if not exists jotl97ayswo1_schema_flags (
+  key text primary key,
+  applied_at timestamptz not null default now()
+);
+
+-- 旧「分组」表：新语义下每个分组就是一个 Prompt（已升格为 jotl97ayswo1_prompts 单元行），
+-- 表结构保留仅为兼容历史 join，不再写入数据。
 create table if not exists jotl97ayswo1_prompt_groups (
   id uuid primary key default gen_random_uuid(),
   name text not null unique,
@@ -8,21 +16,21 @@ create table if not exists jotl97ayswo1_prompt_groups (
   updated_at timestamptz not null default now()
 );
 
-insert into jotl97ayswo1_prompt_groups (name, description)
-values ('知识类错误｜模型幻觉', '知识类错误与模型幻觉相关 Prompt 分组')
-on conflict (name) do nothing;
-
+-- Prompt 单元（以 prompt 为单位，内置不同版本）
 create table if not exists jotl97ayswo1_prompts (
   id uuid primary key default gen_random_uuid(),
+  -- 旧字段：新语义下恒为 null，保留仅为兼容历史 join
   group_id uuid references jotl97ayswo1_prompt_groups(id) on delete set null,
   name text not null,
   description text,
   tags text[] not null default '{}',
+  -- 最近编辑版本内容的镜像（兼容旧读取路径；权威内容在 prompt_versions.system_prompt）
   draft_system_prompt text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
+-- Prompt 版本（显式管理：可新增/删除；run_snapshot 为运行内容追溯的隐藏版本，UI 不展示）
 create table if not exists jotl97ayswo1_prompt_versions (
   id uuid primary key default gen_random_uuid(),
   prompt_id uuid not null references jotl97ayswo1_prompts(id) on delete cascade,
@@ -31,8 +39,7 @@ create table if not exists jotl97ayswo1_prompt_versions (
   note text,
   version_type text not null default 'manual' check (version_type in ('manual', 'run_snapshot')),
   content_hash text not null,
-  created_at timestamptz not null default now(),
-  unique (prompt_id, content_hash)
+  created_at timestamptz not null default now()
 );
 
 create table if not exists jotl97ayswo1_datasets (
@@ -94,23 +101,18 @@ insert into jotl97ayswo1_problem_type_dict (code, name, display, sort_order) val
   ('99', '其他', '其他', 99)
 on conflict (code) do nothing;
 
--- 按问题类型建 Prompt 分组（一个类型一个分组）
-insert into jotl97ayswo1_prompt_groups (name, description)
-select display, '问题类型「' || display || '」的 Prompt 分组'
+-- 按问题类型建 Prompt 单元（一个类型一个 Prompt，版本在 prompt_versions 中管理）
+insert into jotl97ayswo1_prompts (name, description)
+select display, '问题类型「' || display || '」的 Prompt'
 from jotl97ayswo1_problem_type_dict
-on conflict (name) do nothing;
+where not exists (select 1 from jotl97ayswo1_prompts p where p.name = display);
 
 -- 评审 Prompt 模板（第二步评测模型用）：要求输出可解析结论，否则回退文本比对。
 -- 与 supabase/migrations/20261116190000_judge_prompt_template.sql 及 lib/prompt-templates.ts 的 JUDGE_PROMPT_TEMPLATE 保持一致。
-insert into jotl97ayswo1_prompt_groups (name, description)
-values ('通用｜评审模板', '第二步评测模型使用的评审 Prompt 模板分组')
-on conflict (name) do nothing;
-
-insert into jotl97ayswo1_prompts (group_id, name, description, tags, draft_system_prompt)
-select g.id,
-       '评审模板（输出结论）',
-       '通用评审 Prompt 模板：只输出 JSON {"score": 0-10, "pass": true/false} 结论，供系统解析判定命中。',
-       array['评审', '模板'],
+-- 命名与迁移映射保持一致：单元名 = 原分组名「通用｜评审模板」，版本名 = 原 Prompt 名「评审模板（输出结论）」。
+insert into jotl97ayswo1_prompts (name, description, draft_system_prompt)
+select '通用｜评审模板',
+       '第二步评测模型使用的评审 Prompt（版本「评审模板（输出结论）」）',
        '你是严格的评测评审员。请评判「模型输出」的质量，「输入」仅供参考，不作为评判对象。
 
 评判要点：
@@ -122,9 +124,21 @@ select g.id,
 {"score": 0到10的整数, "pass": true或false}
 
 说明：score 为 0-10 分；pass 为是否通过（score >= 6 时为 true，否则 false）。'
-from jotl97ayswo1_prompt_groups g
-where g.name = '通用｜评审模板'
-  and not exists (select 1 from jotl97ayswo1_prompts where name = '评审模板（输出结论）');
+where not exists (select 1 from jotl97ayswo1_prompts where name = '通用｜评审模板');
+
+insert into jotl97ayswo1_prompt_versions (prompt_id, version_name, system_prompt, note, version_type, content_hash)
+select p.id,
+       '评审模板（输出结论）',
+       p.draft_system_prompt,
+       '通用评审 Prompt 模板：只输出 JSON {"score": 0-10, "pass": true/false} 结论，供系统解析判定命中。',
+       'manual',
+       encode(sha256((p.id::text || p.draft_system_prompt)::bytea), 'hex')
+from jotl97ayswo1_prompts p
+where p.name = '通用｜评审模板'
+  and not exists (
+    select 1 from jotl97ayswo1_prompt_versions v
+    where v.prompt_id = p.id and v.version_name = '评审模板（输出结论）'
+  );
 
 create table if not exists jotl97ayswo1_import_batches (
   id uuid primary key default gen_random_uuid(),
@@ -152,6 +166,8 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   generator_model text,
   -- 第一步生成模型 Prompt（可空：空 = zero-shot 不带 system prompt）
   generator_prompt_id uuid references jotl97ayswo1_prompts(id) on delete set null,
+  -- 第一步生成模型 Prompt 的版本（可空）
+  generator_prompt_version_id uuid references jotl97ayswo1_prompt_versions(id) on delete set null,
   -- 生成模型可见字段开关（case 各模块对第一步生成模型可见/隐藏；默认只给 messages + user_prompt）
   generator_field_visibility jsonb,
   -- 评测模型（第二步 judge）输入可见字段开关 + 输入长度限制（模型输出 = 评判对象恒可见）
@@ -215,6 +231,15 @@ alter table jotl97ayswo1_evaluation_runs add column if not exists judge_field_vi
 alter table jotl97ayswo1_evaluation_runs add column if not exists judge_input_max_chars integer;
 -- 幂等升级：是否经过生成模型（与 supabase/migrations/20261117090000_use_generator_flag.sql 一致）
 alter table jotl97ayswo1_evaluation_runs add column if not exists use_generator boolean not null default true;
+-- 幂等升级：Prompt 单元/版本重构（与 supabase/migrations/20261117150000_prompt_unit_version_refactor.sql 一致）
+alter table jotl97ayswo1_evaluation_runs add column if not exists generator_prompt_version_id uuid references jotl97ayswo1_prompt_versions(id) on delete set null;
+alter table jotl97ayswo1_prompt_versions drop constraint if exists jotl97ayswo1_prompt_versions_prompt_id_content_hash_key;
+-- 幂等标记：全新库直接建好新结构（无需数据重排）；旧库若仍有分组/挂组 prompt 则不打标记，留待迁移脚本重排
+insert into jotl97ayswo1_schema_flags (key)
+select 'prompt_unit_version_refactor'
+where not exists (select 1 from jotl97ayswo1_schema_flags where key = 'prompt_unit_version_refactor')
+  and not exists (select 1 from jotl97ayswo1_prompt_groups)
+  and not exists (select 1 from jotl97ayswo1_prompts where group_id is not null);
 
 create index if not exists jotl97ayswo1_prompt_versions_prompt_idx on jotl97ayswo1_prompt_versions(prompt_id, created_at desc);
 create index if not exists jotl97ayswo1_prompts_group_idx on jotl97ayswo1_prompts(group_id, updated_at desc);

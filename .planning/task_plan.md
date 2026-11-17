@@ -168,6 +168,15 @@
 - 按使用者记录开关状态：`WorkbenchPrefs` 增加 `openSections` 字段；偏好存储键按登录用户分键（`prompteval.workbench.prefs.v3.u:<userId>`，未识别用户用共享键）；`readWorkbenchPrefs(userId)` 用户键缺失时回退共享键（一次性认领旧数据）；等 `useCurrentUser` 身份解析完成后再恢复偏好（`userLoading` 门闩 + `prefsRestoredRef` 防重复恢复），`openSections` 随各使用者的 prefs 保存/恢复（`normalizeOpenSections` 非 true 一律收起）
 - 验证：tsc / build 通过、/workbench 200、dev-server.log / rum-events.log 无新报错
 
+### Phase 23: Prompt 数据模型重构（分组→Prompt 单元+内置版本）- complete
+- 背景：用户要求「prompt 那块以 prompt 为单位，然后内置不同版本；现在以分组为单位、分组里包含不同版本，其实每个分组就代表了一个 prompt；改成以 prompt 为单位，prompt 信息界面可切换不同版本信息、可新增删除版本」——即「分组→组下 prompts（1.0/2.0）」旧模型升格为「Prompt 单元→内置版本」
+- 数据模型重构（真数据迁移 Option B）：分组升格为 `jotl97ayswo1_prompts` 单元行（group_id 恒 null 遗留兼容）；组下旧 prompts 降为 `jotl97ayswo1_prompt_versions` 显式版本（version_type=manual）；旧自动快照升格 run_snapshot 隐藏版本；`evaluation_runs` 全量重映射（prompt_id→单元、prompt_version_id→版本、generator_prompt_id→单元、generator_prompt_version_id→版本）；无内容哈希去重（相同内容允许再建版本）；`syncPromptDraft` 单元 draft_system_prompt 镜像 = 最新 manual 版本内容
+- 迁移：`supabase/migrations/20261117150000_prompt_unit_version_refactor.sql`（`jotl97ayswo1_schema_flags` key='prompt_unit_version_refactor' 幂等标记）+ `supabase/full-schema.sql` 同步幂等升级段；迁移后数据核对：15 单元（「其他」0 版本为旧空分组产物、05｜死循环 2 版本、13 个问题类型各 1 版、通用｜评审模板 1 版）/ 15 manual + 14 run_snapshot 版本 / 29 runs 全保留
+- 数据层与 API：`lib/prompt-store.ts`（hashPromptContent / mapPromptVersion / mapPromptUnit / fetchPromptVersions / fetchPromptUnitsWithVersions / fetchPromptUnitWithVersions / createPromptVersion / syncPromptDraft）；`/api/prompts`（GET 单元列表、POST 建单元+可选首版本）、`/api/prompts/[id]`（GET/PUT 单元字段/DELETE 级联返回 deletedRuns）、`/api/prompts/[id]/versions`（GET ?includeSnapshots / POST 显式创建无去重）、`/api/prompts/[id]/versions/[vid]`（PUT 同步 draft / DELETE 只解除关联返回 detachedRuns）；import-yaml 自动按问题类型建单元
+- 评测链路钉版：runs / runs/matrix / runs/single-case-eval 支持 `promptVersionId` + `generatorPromptVersionId`；内容解析优先级「显式 systemPrompt > 钉住版本内容 > 单元最新草稿」（judge 与 generator 同规则）；run 落库钉版可追溯
+- UI：`app/prompts/page.tsx` 整页重写（左列单元列表+「N 版」徽章；右列单元信息 + 版本 tag 切换高亮 + 版本编辑 + 新增版本对话框（预填当前内容另存）+ 删除版本（提示运行记录仅解除关联、展示 detachedRuns）+ 删除 Prompt（提示级联删 run）+ 新建 Prompt 自带版本 1.0）；工作台选择粒度 = 版本条目（id=版本id/groupId=单元id/groupName=单元名/name=版本名，无版本单元不可评测）；运行页展示「Prompt 单元 / Prompt 版本（含 manual/run_snapshot 徽章、未钉版显示用最新草稿）」+ Retest 默认选原 Run 钉版；analytics 增加版本名展示与版本号倒序
+- 验证：tsc 干净；`scripts/test-prompt-store.ts` 12/12（列表映射、无哈希去重、draft 镜像/回退、manual-only、清理）；test-judge-input 82/82、test-judge-verdict、test-generator-visibility 23/23、test-yaml-parse 全过；/prompts /workbench /analytics /runs/[id] 全 200、API 401 鉴权正常；迁移数据核对 15 单元/29 runs 保留
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转

@@ -32,7 +32,7 @@ export async function GET(request: Request) {
        from run_rows
        group by batch_key
      )
-     select r.*, p.name as prompt_name, g.name as group_name, d.name as dataset_name, v.version_name,
+     select r.*, p.name as prompt_name, g.name as group_name, d.name as dataset_name, v.version_name, gv.version_name as generator_version_name,
             s.batch_key, s.batch_run_count, s.batch_prompt_count, s.batch_model_count,
             s.batch_actual_cases, s.batch_matched_cases, s.batch_started_at, s.batch_finished_at
      from run_rows r
@@ -41,32 +41,64 @@ export async function GET(request: Request) {
      left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
      join jotl97ayswo1_datasets d on d.id = r.dataset_id
      left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
+     left join jotl97ayswo1_prompt_versions gv on gv.id = r.generator_prompt_version_id
      order by r.started_at desc, r.id desc limit 80`,
     params
   );
-  return NextResponse.json({ runs: rows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name, batchKey: row.batch_key, batchRunCount: row.batch_run_count, batchPromptCount: row.batch_prompt_count, batchModelCount: row.batch_model_count, batchActualCases: row.batch_actual_cases, batchMatchedCases: row.batch_matched_cases, batchStartedAt: row.batch_started_at, batchFinishedAt: row.batch_finished_at })) });
+  return NextResponse.json({ runs: rows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name, generatorPromptVersionName: row.generator_version_name, batchKey: row.batch_key, batchRunCount: row.batch_run_count, batchPromptCount: row.batch_prompt_count, batchModelCount: row.batch_model_count, batchActualCases: row.batch_actual_cases, batchMatchedCases: row.batch_matched_cases, batchStartedAt: row.batch_started_at, batchFinishedAt: row.batch_finished_at })) });
 }
 
 export async function POST(request: Request) {
   const denied = await guardAdmin(request);
   if (denied) return denied;
   const body = await request.json();
-  if (!body.promptId || !body.datasetId || !body.systemPrompt) return NextResponse.json({ error: 'promptId, datasetId and systemPrompt are required' }, { status: 400 });
+  if (!body.promptId || !body.datasetId) return NextResponse.json({ error: 'promptId and datasetId are required' }, { status: 400 });
   if (!String(body.model || '').trim()) return NextResponse.json({ error: 'model is required：请先选择第二步评测模型' }, { status: 400 });
   // 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出；此时生成模型非必填）
   const useGenerator = normalizeUseGenerator(body.useGenerator);
   if (useGenerator && !String(body.generatorModel || '').trim()) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
-  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）
+  // 评测 Prompt 内容：显式 systemPrompt > 钉住版本（promptVersionId）> 单元最新草稿
+  const promptVersionId = body.promptVersionId ? String(body.promptVersionId) : null;
+  let systemPrompt = body.systemPrompt != null ? String(body.systemPrompt) : '';
+  if (!systemPrompt.trim()) {
+    if (promptVersionId) {
+      const version = await queryOne<{ system_prompt: string | null }>(
+        'select system_prompt from jotl97ayswo1_prompt_versions where id = $1 and prompt_id = $2',
+        [promptVersionId, String(body.promptId)]
+      );
+      if (!version) return NextResponse.json({ error: `Prompt 版本 not found: ${promptVersionId}` }, { status: 404 });
+      systemPrompt = String(version.system_prompt || '');
+    } else {
+      const prompt = await queryOne<{ draft_system_prompt: string | null }>(
+        'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+        [String(body.promptId)]
+      );
+      if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
+      systemPrompt = String(prompt.draft_system_prompt || '');
+    }
+  }
+
+  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）；钉版本优先用版本内容，缺省回退单元草稿
   const generatorPromptId = body.generatorPromptId ? String(body.generatorPromptId) : null;
+  const generatorPromptVersionId = body.generatorPromptVersionId ? String(body.generatorPromptVersionId) : null;
   let generatorSystemPrompt = body.generatorSystemPrompt != null ? String(body.generatorSystemPrompt) : '';
   if (generatorPromptId && !generatorSystemPrompt) {
-    const generatorPrompt = await queryOne<{ draft_system_prompt: string | null }>(
-      'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
-      [generatorPromptId]
-    );
-    if (!generatorPrompt) return NextResponse.json({ error: '生成 Prompt not found' }, { status: 404 });
-    generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+    if (generatorPromptVersionId) {
+      const generatorVersion = await queryOne<{ system_prompt: string | null }>(
+        'select system_prompt from jotl97ayswo1_prompt_versions where id = $1 and prompt_id = $2',
+        [generatorPromptVersionId, generatorPromptId]
+      );
+      if (!generatorVersion) return NextResponse.json({ error: '生成 Prompt 版本 not found' }, { status: 404 });
+      generatorSystemPrompt = String(generatorVersion.system_prompt || '');
+    } else {
+      const generatorPrompt = await queryOne<{ draft_system_prompt: string | null }>(
+        'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+        [generatorPromptId]
+      );
+      if (!generatorPrompt) return NextResponse.json({ error: '生成 Prompt not found' }, { status: 404 });
+      generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+    }
   }
 
   // 生成模型可见字段开关（不传按默认：只给 messages + user_prompt）
@@ -82,16 +114,18 @@ export async function POST(request: Request) {
 
   const run = await executeEvaluationRun({
     promptId: String(body.promptId),
+    promptVersionId,
     datasetId: String(body.datasetId),
     model: String(body.model || ''),
     generatorModel: String(body.generatorModel || ''),
     generatorPromptId,
+    generatorPromptVersionId,
     generatorSystemPrompt,
     generatorFieldVisibility,
     judgeFieldVisibility,
     judgeInputMaxChars,
     useGenerator,
-    systemPrompt: String(body.systemPrompt),
+    systemPrompt,
     runScope: body.runScope || 'single',
     caseIds: Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined,
     filters: body.filters || undefined,

@@ -21,8 +21,10 @@ import {
   type JudgeFieldVisibility,
 } from '@/lib/prompt-eval-types';
 
-type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
-type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string; versionCount?: number; latestVersionName?: string | null; latestVersionSystemPrompt?: string | null };
+/** 工作台 Prompt 选择条目 = 版本条目：id=版本 id，groupId=Prompt 单元 id，groupName=Prompt 名（大类），name=版本名（如 1.0） */
+type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string };
+/** GET /api/prompts 返回的 Prompt 单元（含版本列表），工作台展开成版本条目使用 */
+type PromptUnitRes = { id: string; name: string; description?: string | null; versions?: Array<{ id: string; versionName: string; systemPrompt: string }> };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
 type CaseItem = { id: string; sampleId: string; problemTypes: string[]; severity: string | null; labelComment: string | null; status: string; testable: boolean };
 
@@ -280,9 +282,13 @@ function getCaseStatusMeta(status: string) {
   return map[status] || { label: status || '未知', tone: 'slate' };
 }
 
+/** 版本条目展示名：Prompt 名 + 版本名（如「05｜死循环 1.0」） */
+function promptEntryLabel(entry?: Prompt) {
+  return entry ? `${entry.groupName || ''} ${entry.name}`.trim() : '已选';
+}
+
 export default function WorkbenchPage() {
   const [prompts, setPrompts] = useState<Prompt[]>([]);
-  const [groups, setGroups] = useState<PromptGroup[]>([]);
   const [selectedPromptIds, setSelectedPromptIds] = useState<string[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [cases, setCases] = useState<CaseItem[]>([]);
@@ -358,21 +364,26 @@ export default function WorkbenchPage() {
   async function loadBase(force = false) {
     setMessage('');
     try {
-      const [groupRes, promptRes, datasetRes] = await Promise.all([
-        cachedGet<{ groups?: PromptGroup[]; error?: string }>('/api/prompt-groups', { force }),
-        cachedGet<{ prompts?: Prompt[]; error?: string }>('/api/prompts', { force }),
+      const [promptRes, datasetRes] = await Promise.all([
+        cachedGet<{ prompts?: PromptUnitRes[]; error?: string }>('/api/prompts', { force }),
         cachedGet<{ datasets?: Dataset[]; error?: string }>('/api/datasets', { force }),
       ]);
-      const groupData = groupRes.data;
       const promptData = promptRes.data;
       const datasetData = datasetRes.data;
-      if (!groupRes.ok) throw new Error(groupData?.error || '加载 Prompt 分组失败');
       if (!promptRes.ok) throw new Error(promptData?.error || '加载 Prompt 失败');
       if (!datasetRes.ok) throw new Error(datasetData?.error || '加载 Dataset 失败');
-      const groupList: PromptGroup[] = groupData?.groups || [];
-      const promptList: Prompt[] = promptData?.prompts || [];
+      // Prompt 单元展开成「版本条目」（选择粒度 = 版本；无版本的单元不可评测，跳过）
+      const unitList: PromptUnitRes[] = promptData?.prompts || [];
+      const promptList: Prompt[] = unitList.flatMap((unit) =>
+        (unit.versions || []).map((version) => ({
+          id: version.id,
+          groupId: unit.id,
+          groupName: unit.name,
+          name: version.versionName,
+          draftSystemPrompt: version.systemPrompt || '',
+        }))
+      );
       const datasetList: Dataset[] = datasetData?.datasets || [];
-      setGroups(groupList);
       setPrompts(promptList);
       setDatasets(datasetList);
 
@@ -747,12 +758,17 @@ export default function WorkbenchPage() {
     () => availableModels.filter((item) => (item.category || 'both') === 'both' || item.category === 'eval'),
     [availableModels]
   );
+  // 按 Prompt 单元分组（左 = Prompt 大类，右 = 版本 tag）
   const promptsByGroup = useMemo(() => {
-    return groups.map((group) => ({
-      ...group,
-      prompts: prompts.filter((prompt) => prompt.groupId === group.id),
-    }));
-  }, [groups, prompts]);
+    const map = new Map<string, { id: string; name: string; description: string | null; prompts: Prompt[] }>();
+    for (const prompt of prompts) {
+      const key = prompt.groupId || '';
+      const entry = map.get(key) || { id: key, name: prompt.groupName || '未命名 Prompt', description: null, prompts: [] };
+      entry.prompts.push(prompt);
+      map.set(key, entry);
+    }
+    return Array.from(map.values());
+  }, [prompts]);
   const allPromptsChecked = prompts.length > 0 && prompts.every((item) => selectedPromptIds.includes(item.id));
   const stats = useMemo(
     () => ({
@@ -816,6 +832,8 @@ export default function WorkbenchPage() {
       setMessage('请先选择至少一个评测 Prompt');
       return;
     }
+    // 生成 Prompt 选中的版本条目（提交时拆成 单元 id + 版本 id）
+    const generatorEntry = generatorPromptId ? prompts.find((item) => item.id === generatorPromptId) || null : null;
     const ids = caseId ? [caseId] : selectedCaseIds;
     if ((scope === 'single' || scope === 'selected') && ids.length === 0) {
       setMessage('请先选择可测试 case');
@@ -853,12 +871,16 @@ export default function WorkbenchPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           datasetId: selectedDatasetId,
-          // 始终使用最新草稿（工作台不再提供历史版本切换）
-          prompts: matrixPrompts.map((promptId) => ({ promptId })),
+          // 选择粒度 = 版本：提交 单元 id + 版本 id 钉版
+          prompts: matrixPrompts.flatMap((versionId) => {
+            const entry = prompts.find((item) => item.id === versionId);
+            return entry?.groupId ? [{ promptId: entry.groupId, promptVersionId: entry.id }] : [];
+          }),
           models: matrixModels.map((id) => ({ model: id })),
           generatorModel,
-          // 第一步生成 Prompt 可选：不选 = zero-shot（不带 system prompt）
-          generatorPromptId: generatorPromptId || null,
+          // 第一步生成 Prompt 可选：不选 = zero-shot（不带 system prompt）；选了按 单元 + 版本 钉版
+          generatorPromptId: generatorEntry?.groupId || null,
+          generatorPromptVersionId: generatorEntry?.id || null,
           // 生成模型可见字段开关（默认只给 messages + user_prompt，防泄漏）
           generatorFieldVisibility,
           // 评测模型（第二步）输入可见字段开关 + 长度限制（模型输出恒可见）
@@ -984,7 +1006,7 @@ export default function WorkbenchPage() {
             </div>
             <div className="hidden h-4 w-px bg-slate-200" />
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-500">
-              <span title="第一步生成 Prompt">生成 <b className="text-slate-700">{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot'}</b></span>
+              <span title="第一步生成 Prompt">生成 <b className="text-slate-700">{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot'}</b></span>
               <span>并发 <b className="text-slate-700">{concurrency}</b></span>
               <span>重试 <b className="text-slate-700">{retryCount}</b></span>
               <span>思考 <b className="text-slate-700">{REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}</b></span>
@@ -1105,7 +1127,7 @@ export default function WorkbenchPage() {
                     </div>
                     {overallAcc === 0 && judgedTotal > 0 && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有评审结论（JSON score/pass 或 通过/不通过、正确/错误），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字一致判为正确。请改用评审类 Prompt（如「通用｜评审模板」分组的「评审模板（输出结论）」），再到运行详情页确认判定来源。
+                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有评审结论（JSON score/pass 或 通过/不通过、正确/错误），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字一致判为正确。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」），再到运行详情页确认判定来源。
                       </div>
                     )}
                   </div>
@@ -1160,7 +1182,7 @@ export default function WorkbenchPage() {
                 <div className="space-y-2">
                   <ConfigSection
                     title="① Prompt 与 Dataset"
-                    summary={`评测 Prompt ${selectedPromptIds.length} 个 · 生成 ${generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot'} · ${selectedDataset?.name || '未选 Dataset'}`}
+                    summary={`评测 Prompt ${selectedPromptIds.length} 个 · 生成 ${generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot'} · ${selectedDataset?.name || '未选 Dataset'}`}
                     open={openSections.prompt}
                     onToggle={() => toggleSection('prompt')}
                   >
@@ -1195,14 +1217,14 @@ export default function WorkbenchPage() {
                       <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">评测模型的 Prompt</div>
                       <Badge tone="blue">已选 {selectedPromptIds.length} 个</Badge>
                     </div>
-                    {groups.length === 0 ? (
-                      <div className="rounded-lg bg-slate-100 px-2 py-2 text-xs text-slate-500">暂无 Prompt 分组，请先到 Prompt 管理中新建分组。</div>
+                    {promptsByGroup.length === 0 ? (
+                      <div className="rounded-lg bg-slate-100 px-2 py-2 text-xs text-slate-500">暂无 Prompt，请先到 Prompt 管理中新建 Prompt（可内置多个版本）。</div>
                     ) : (
                       <div className="rounded-lg border border-slate-200 bg-slate-50">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                           <div>
                             <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">按维度选择 Prompt</div>
-                            <div className="mt-0.5 text-[11px] text-slate-400">每个分组 = 一个评测维度；左边是大类，右边是子类版本，点击 tag 选中（高亮 = 已选）。</div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">每个 Prompt = 一个评测维度；左边是 Prompt，右边是它的版本，点击 tag 选中（高亮 = 已选）。</div>
                           </div>
                           <button
                             type="button"
@@ -1218,11 +1240,11 @@ export default function WorkbenchPage() {
                               <div className="flex items-start gap-3 px-2 py-1.5" title={group.description || undefined}>
                                 <div className="w-[36%] shrink-0 pt-0.5">
                                   <div className="truncate text-[11px] font-bold text-slate-600">{group.name}</div>
-                                  <div className="mt-0.5 text-[10px] text-slate-400">{group.prompts.length} 个 Prompt</div>
+                                  <div className="mt-0.5 text-[10px] text-slate-400">{group.prompts.length} 个版本</div>
                                 </div>
                                 <div className="min-w-0 flex-1">
                                   {group.prompts.length === 0 ? (
-                                    <div className="rounded-md border border-dashed border-slate-200 bg-white/60 px-2 py-1.5 text-[11px] text-slate-400">暂无 Prompt</div>
+                                    <div className="rounded-md border border-dashed border-slate-200 bg-white/60 px-2 py-1.5 text-[11px] text-slate-400">暂无版本</div>
                                   ) : (
                                     <div className="flex flex-wrap gap-1">
                                       {group.prompts.map((prompt) => {
@@ -1258,7 +1280,7 @@ export default function WorkbenchPage() {
                       </div>
                     )}
                     <RuleHint>
-                      评测 Prompt 必须让模型<b className="text-slate-500">输出评审结论</b>（JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"pass":true/false,"reason":"原因"}'}</code>，或 通过/不通过、正确/错误、goodcase/badcase）；输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。解析不到结论时会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在「通用｜评审模板」分组选用「评审模板（输出结论）」。
+                      评测 Prompt 必须让模型<b className="text-slate-500">输出评审结论</b>（JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"pass":true/false,"reason":"原因"}'}</code>，或 通过/不通过、正确/错误、goodcase/badcase）；输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。解析不到结论时会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
                     </RuleHint>
                     {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
@@ -1320,7 +1342,7 @@ export default function WorkbenchPage() {
                         </select>
                       </label>
                       <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
-                        Prompt：{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot（不带 system prompt）'}
+                        Prompt：{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot（不带 system prompt）'}
                       </div>
 
                     </div>

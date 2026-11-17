@@ -70,16 +70,26 @@ export async function POST(request: Request) {
   if (judgeVisibilityError) return NextResponse.json({ error: judgeVisibilityError }, { status: 400 });
   const judgeInputMaxChars = normalizeJudgeInputMaxChars(body.judgeInputMaxChars);
 
-  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）
+  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）；钉版本优先用版本内容，缺省回退单元草稿
   const generatorPromptId = body.generatorPromptId ? String(body.generatorPromptId) : null;
+  const generatorPromptVersionId = body.generatorPromptVersionId ? String(body.generatorPromptVersionId) : null;
   let generatorSystemPrompt = body.generatorSystemPrompt != null ? String(body.generatorSystemPrompt) : '';
   if (generatorPromptId && !generatorSystemPrompt) {
-    const generatorPrompt = await queryOne<Record<string, unknown>>(
-      'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
-      [generatorPromptId]
-    );
-    if (!generatorPrompt) return NextResponse.json({ error: `生成 Prompt not found: ${generatorPromptId}` }, { status: 404 });
-    generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+    if (generatorPromptVersionId) {
+      const generatorVersion = await queryOne<Record<string, unknown>>(
+        'select id, system_prompt from jotl97ayswo1_prompt_versions where id = $1 and prompt_id = $2',
+        [generatorPromptVersionId, generatorPromptId]
+      );
+      if (!generatorVersion) return NextResponse.json({ error: `生成 Prompt 版本 not found: ${generatorPromptVersionId}` }, { status: 404 });
+      generatorSystemPrompt = String(generatorVersion.system_prompt || '');
+    } else {
+      const generatorPrompt = await queryOne<Record<string, unknown>>(
+        'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+        [generatorPromptId]
+      );
+      if (!generatorPrompt) return NextResponse.json({ error: `生成 Prompt not found: ${generatorPromptId}` }, { status: 404 });
+      generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+    }
   }
 
   const runs = [];
@@ -121,6 +131,7 @@ export async function POST(request: Request) {
         model: modelInput.model,
         generatorModel,
         generatorPromptId,
+        generatorPromptVersionId,
         generatorSystemPrompt,
         generatorFieldVisibility,
         judgeFieldVisibility,
@@ -141,19 +152,20 @@ export async function POST(request: Request) {
   const ids = runs.map((run) => run.id);
   const detailRows = ids.length
     ? await queryRows<Record<string, unknown>>(
-        `select r.*, p.name as prompt_name, g.name as group_name, d.name as dataset_name, v.version_name
+        `select r.*, p.name as prompt_name, g.name as group_name, d.name as dataset_name, v.version_name, gv.version_name as generator_version_name
          from jotl97ayswo1_evaluation_runs r
          join jotl97ayswo1_prompts p on p.id = r.prompt_id
          left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
          join jotl97ayswo1_datasets d on d.id = r.dataset_id
          left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
+         left join jotl97ayswo1_prompt_versions gv on gv.id = r.generator_prompt_version_id
          where r.id = any($1::uuid[])
          order by r.started_at desc, r.id desc`,
         [ids]
       )
     : [];
 
-  const batchRuns = detailRows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name }));
+  const batchRuns = detailRows.map((row) => ({ ...toRunRecord(row), promptName: row.prompt_name, promptGroupName: row.group_name, datasetName: row.dataset_name, versionName: row.version_name, generatorPromptVersionName: row.generator_version_name }));
 
   return NextResponse.json({ matrixBatchId, runs: batchRuns, details: detailRows }, { status: 201 });
 }

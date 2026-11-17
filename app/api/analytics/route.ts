@@ -45,6 +45,7 @@ export async function GET(request: Request) {
               r.prompt_id,
               p.name as prompt_name,
               g.name as group_name,
+              v.version_name,
               r.model,
               r.dataset_id,
               d.name as dataset_name,
@@ -58,6 +59,7 @@ export async function GET(request: Request) {
        from jotl97ayswo1_evaluation_runs r
        join jotl97ayswo1_prompts p on p.id = r.prompt_id
        left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
+       left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
        join jotl97ayswo1_datasets d on d.id = r.dataset_id
        where ${conditions.join(' and ')}
        order by r.started_at desc, r.id desc`,
@@ -69,6 +71,7 @@ export async function GET(request: Request) {
       promptId: string;
       promptName: string;
       groupName: string | null;
+      versionName: string | null;
       model: string;
       matched: number;
       mismatched: number;
@@ -121,6 +124,7 @@ export async function GET(request: Request) {
         promptId: String(row.prompt_id),
         promptName: (row.prompt_name as string) || '未命名 Prompt',
         groupName: (row.group_name as string) || null,
+        versionName: (row.version_name as string) || null,
         model: row.model as string,
         matched: Number(row.matched_cases),
         mismatched: Number(row.mismatched_cases),

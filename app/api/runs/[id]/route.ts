@@ -16,6 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
        g.name as group_name,
        p.description as prompt_description,
        gp.name as generator_prompt_name,
+       gv.version_name as generator_prompt_version_name,
        d.name as dataset_name,
        d.description as dataset_description,
        v.version_name,
@@ -26,6 +27,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
      join jotl97ayswo1_prompts p on p.id = r.prompt_id
      left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
      left join jotl97ayswo1_prompts gp on gp.id = r.generator_prompt_id
+     left join jotl97ayswo1_prompt_versions gv on gv.id = r.generator_prompt_version_id
      join jotl97ayswo1_datasets d on d.id = r.dataset_id
      left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
      where r.id = $1`,
@@ -66,6 +68,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       promptGroupName: run.group_name,
       promptDescription: run.prompt_description,
       generatorPromptName: run.generator_prompt_name ?? null,
+      generatorPromptVersionName: run.generator_prompt_version_name ?? null,
       datasetName: run.dataset_name,
       datasetDescription: run.dataset_description,
       versionName: run.version_name,

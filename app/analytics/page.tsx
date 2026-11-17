@@ -15,6 +15,7 @@ type RunRow = {
   promptId: string;
   promptName: string;
   groupName: string | null;
+  versionName?: string | null;
   model: string;
   matched: number;
   mismatched: number;
@@ -390,6 +391,10 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
     return [...batch.runs].sort((a, b) => {
       const p = comparePromptName(a.promptName, b.promptName);
       if (p !== 0) return p;
+      // 同一 Prompt 单元内按版本号倒序（如 2.0 在 1.0 前）
+      const va = promptVersionValue(a.versionName || '');
+      const vb = promptVersionValue(b.versionName || '');
+      if (va !== vb) return vb - va;
       return a.model.localeCompare(b.model);
     });
   }, [batch.runs]);
@@ -455,7 +460,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
                     </td>
                     <td className="px-5 py-3">
                       <div className="font-semibold text-slate-900">{r.promptName}</div>
-                      {r.groupName ? <div className="text-xs text-slate-400">{r.groupName}</div> : null}
+                      {(r.versionName || r.groupName) ? <div className="text-xs text-slate-400">{[r.versionName, r.groupName].filter(Boolean).join(' · ')}</div> : null}
                     </td>
                     <td className="px-5 py-3">
                       <span className="font-medium text-slate-800">{r.model}</span>

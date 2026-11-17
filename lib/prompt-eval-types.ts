@@ -295,6 +295,8 @@ export interface EvaluationRunRecord {
   generatorModel: string | null;
   /** 第一步生成模型 Prompt（空 = zero-shot 不带 system prompt） */
   generatorPromptId: string | null;
+  /** 第一步生成模型使用的 Prompt 版本（快照/钉版；空 = 落库时用最新草稿） */
+  generatorPromptVersionId: string | null;
   /** 本次 Run 生成模型可见的 case 字段（老 run 未记录时按默认解释） */
   generatorFieldVisibility: GeneratorFieldVisibility;
   /** 本次 Run 评测模型输入可见的 case 字段（模型输出恒可见；老 run 按默认解释） */

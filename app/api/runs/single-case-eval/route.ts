@@ -27,22 +27,45 @@ export async function POST(request: Request) {
   const useGenerator = normalizeUseGenerator(body.useGenerator);
   if (useGenerator && !generatorModel) return NextResponse.json({ error: 'generatorModel is required：请先选择第一步生成模型' }, { status: 400 });
 
-  const prompt = await queryOne<{ draft_system_prompt: string | null }>(
-    'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
-    [promptId]
-  );
-  if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
+  // 评测 Prompt 内容：钉住版本（promptVersionId）> 单元最新草稿
+  const promptVersionId = body.promptVersionId ? String(body.promptVersionId) : null;
+  let systemPrompt: string;
+  if (promptVersionId) {
+    const version = await queryOne<{ system_prompt: string | null }>(
+      'select system_prompt from jotl97ayswo1_prompt_versions where id = $1 and prompt_id = $2',
+      [promptVersionId, promptId]
+    );
+    if (!version) return NextResponse.json({ error: `Prompt 版本 not found: ${promptVersionId}` }, { status: 404 });
+    systemPrompt = String(version.system_prompt || '');
+  } else {
+    const prompt = await queryOne<{ draft_system_prompt: string | null }>(
+      'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+      [promptId]
+    );
+    if (!prompt) return NextResponse.json({ error: 'Prompt not found' }, { status: 404 });
+    systemPrompt = String(prompt.draft_system_prompt || '');
+  }
 
-  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）
+  // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）；钉版本优先用版本内容，缺省回退单元草稿
   const generatorPromptId = body.generatorPromptId ? String(body.generatorPromptId) : null;
+  const generatorPromptVersionId = body.generatorPromptVersionId ? String(body.generatorPromptVersionId) : null;
   let generatorSystemPrompt = body.generatorSystemPrompt != null ? String(body.generatorSystemPrompt) : '';
   if (generatorPromptId && !generatorSystemPrompt) {
-    const generatorPrompt = await queryOne<{ draft_system_prompt: string | null }>(
-      'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
-      [generatorPromptId]
-    );
-    if (!generatorPrompt) return NextResponse.json({ error: '生成 Prompt not found' }, { status: 404 });
-    generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+    if (generatorPromptVersionId) {
+      const generatorVersion = await queryOne<{ system_prompt: string | null }>(
+        'select system_prompt from jotl97ayswo1_prompt_versions where id = $1 and prompt_id = $2',
+        [generatorPromptVersionId, generatorPromptId]
+      );
+      if (!generatorVersion) return NextResponse.json({ error: '生成 Prompt 版本 not found' }, { status: 404 });
+      generatorSystemPrompt = String(generatorVersion.system_prompt || '');
+    } else {
+      const generatorPrompt = await queryOne<{ draft_system_prompt: string | null }>(
+        'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+        [generatorPromptId]
+      );
+      if (!generatorPrompt) return NextResponse.json({ error: '生成 Prompt not found' }, { status: 404 });
+      generatorSystemPrompt = String(generatorPrompt.draft_system_prompt || '');
+    }
   }
 
   const caseRow = await queryOne<{
@@ -87,7 +110,7 @@ export async function POST(request: Request) {
     judgeFieldVisibility,
     judgeInputMaxChars,
     useGenerator,
-    systemPrompt: String(prompt.draft_system_prompt || ''),
+    systemPrompt,
     messages: chatMessages,
     userPrompt: targetTurn.user_prompt || '',
     originalText: targetTurn.original_text || '',
