@@ -371,7 +371,8 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
   const [data, setData] = useState<CaseMatrixData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [onlyProblems, setOnlyProblems] = useState(true);
+  /** 默认展示全部 case（含通过的）；需要聚焦问题时再手动切「只看有问题的 case」 */
+  const [onlyProblems, setOnlyProblems] = useState(false);
   /** 维度全名图例默认展开：列头只有 #N，需要图例才能对上维度 */
   const [showLegend, setShowLegend] = useState(true);
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
@@ -446,7 +447,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
           onClick={() => setOnlyProblems((v) => !v)}
           className={`ml-auto rounded-lg border px-2.5 py-1 font-bold transition ${onlyProblems ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
         >
-          {onlyProblems ? '只看有问题的 case' : '显示全部 case'}
+          {onlyProblems ? `显示全部 case（${summary.caseCount}）` : '只看有问题的 case'}
         </button>
       </div>
 

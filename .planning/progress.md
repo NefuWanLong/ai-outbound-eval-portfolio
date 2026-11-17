@@ -228,3 +228,10 @@
 - 解释（非 bug）：两个数字口径不同且各自自洽。该批次 14 case × 2 维度，其中 6 个 case 两维度结论不一致（#1✗#2✓ 或 #1✓#2✗）——case 口径下这 6 个都算「有问题」（任一维度未通过即有问题），格口径下贡献 6 通过+6 不通过。差距全部来自这 6 个 case。
 - 改动（CaseDimensionMatrix.tsx MatrixSummary）：删除「判定格：共 N · 通过 N · 不通过 N · 异常 N（格通过率 N%）」整行；顶部说明改为「汇总口径：按单条 case 的最终结论（『是否有问题』列）统计」；新增含异常 case 数的提示。
 - 验证：tsc 0 error；build Compiled successfully；/analytics 200；page-health 通过；无 RUM 错误。
+
+## 2026-11-17 按 Case 矩阵默认展示全部 case
+
+- 需求：矩阵默认展示全部 case（此前默认开着「只看有问题的 case」，导致用户看到列表只有 9 行、汇总卡却是通过 6 / 未通过 9，误以为统计错了）。
+- 改动（components/CaseDimensionMatrix.tsx）：`onlyProblems` 默认值 true → false；切换按钮文案改为在「显示全部 case（N）」与「只看有问题的 case」之间切换，带上总数便于对照。
+- 排序不变：有问题的 case 仍排在最前（问题维度多的更靠前），通过的排在后面。
+- 验证：tsc 0 error；pnpm build Compiled successfully；/analytics 200；page-health 通过；无 RUM 错误。
