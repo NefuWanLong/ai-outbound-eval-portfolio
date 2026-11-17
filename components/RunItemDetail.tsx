@@ -468,7 +468,7 @@ function RetestPanel({ caseId, run }: { caseId: string; run: RunSummary }) {
         </select>
       </div>
       <div>
-        <label className="mb-1.5 block text-xs font-medium text-slate-400">评测模型的 Prompt（第二步评审用）</label>
+        <label className="mb-1.5 block text-xs font-medium text-slate-400">评测模型的 Prompt</label>
         <select value={promptId} onChange={(e) => setPromptId(e.target.value)} className={selectCls}>
           {prompts.length === 0 && <option value="">加载中...</option>}
           {prompts.map((p) => <option key={p.id} value={p.id}>{p.unitName} / {p.versionName}</option>)}

@@ -235,3 +235,9 @@
 - 改动（components/CaseDimensionMatrix.tsx）：`onlyProblems` 默认值 true → false；切换按钮文案改为在「显示全部 case（N）」与「只看有问题的 case」之间切换，带上总数便于对照。
 - 排序不变：有问题的 case 仍排在最前（问题维度多的更靠前），通过的排在后面。
 - 验证：tsc 0 error；pnpm build Compiled successfully；/analytics 200；page-health 通过；无 RUM 错误。
+
+## 2026-11-17 重测面板标签去掉括号说明
+
+- 需求：「评测模型的 Prompt（第二步评审用）」标签带括号说明会折成两行不好看，删掉括号内容。
+- 改动：components/RunItemDetail.tsx 重测面板 label 改为「评测模型的 Prompt」。
+- 验证：tsc 0 error；build Compiled successfully；页面 200；无 RUM 错误。
