@@ -144,3 +144,12 @@
 - **API**：`PUT /api/prompts/reorder`（`{ ids }` 整序单元，guardAdmin）+ `PUT /api/prompts/[id]/versions/reorder`（`{ ids }` 整序该单元版本，guardAdmin）；POST /api/prompts 新单元置顶（`min(sort_order)-1`），import-yaml 自动建单元同步置顶。
 - **UI**（`app/prompts/page.tsx`）：左列单元行改「可点选区 + ↑/↓ 按钮」结构（搜索过滤时隐藏按钮避免歧义；乐观更新 + 失败自动回拉）；版本区新增「← 前移 / 后移 →」按钮调整选中版本 tag 顺序（同乐观更新语义）；页头提示补充「列表与版本顺序都可自己调整」。
 - **验证**：`scripts/test-prompt-store.ts` 扩展至 17/17（版本反转持久化、新版本追加已调顺序末尾、3 单元整序、未知 id 拒绝）；`tsc --noEmit` 与 `pnpm run build` 通过（新路由 /api/prompts/reorder、/api/prompts/[id]/versions/reorder 已注册）；/prompts /workbench 200、未带会话 PUT reorder 返回 401（鉴权正常）、dev-server.log 无报错且可见用户会话 PUT /api/prompts/reorder 多次 200（实机调序成功）。
+
+## 2026-11-17 结果汇总「按 Case」视角
+
+- **问题**：结果汇总原布局是「维度（Prompt × 版本 × 模型）为行 → 该维度下多少 case 有问题」的聚合视角，用户需要的是「单个 case 为行 → 该 case 在各维度上是否有问题」。
+- **新增**：`app/api/analytics/case-matrix/route.ts` —— 按批次（缺省取最近已完成批次）返回 `dimensions`（每个 run = 一个维度，含 Prompt 名/版本/模型/序号）+ `cases`（problemTypes/severity/labelComment/passed/failed/abnormal/cells），判定口径与运行详情页一致（优先评审结论，失败/解析失败归为 abnormal）。支持 datasetId / promptId / model 筛选（与汇总页筛选项对齐）。
+- **新增组件**：`components/CaseDimensionMatrix.tsx` —— case 行 × 维度列矩阵；绿 ✓ 该维度无问题、红 ✗ 该维度有问题、黄 ⚠ 异常/未判定、「–」该 case 未在此维度运行；行可展开、单元格可打开该 case 的维度明细弹窗（score / 评审原因 / 原始评审输出 / 跳转运行详情 `?case=` 深链）。
+- **结果汇总页**：矩阵批次（runCount > 1）默认切到「按 Case」，可一键切回「按维度」；单次运行保持原视图。
+- **运行详情页**：支持 `?case=` 深链，明细加载完成后自动打开该 case 详情弹窗（只应用一次）。
+- **验证**：`npx tsc --noEmit` 0 error；`pnpm run build` 编译通过（含 `/api/analytics/case-matrix`）；dev 日志无编译错误；`/api/page-health` 客户端链路检查通过。

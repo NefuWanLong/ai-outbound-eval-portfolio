@@ -2,8 +2,9 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
+import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
 import ConfirmDialog from '@/components/ConfirmDialog';
 
@@ -296,7 +297,7 @@ export default function AnalyticsPage() {
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
             {pagedBatches.map((b, idx) => (
-              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} expandFirst={idx === 0} />
+              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} expandFirst={idx === 0} promptId={promptId} model={model} />
             ))}
             <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -383,9 +384,13 @@ function ResultBreakdown({ run }: { run: RunRow }) {
   );
 }
 
-// 单个批次卡片：批次头 + 批次内按 Prompt / 模型逐条列出
-function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: Batch; deleting: boolean; onDelete: () => void; expandFirst?: boolean }) {
+// 单个批次卡片：批次头 + 两种视图
+// - 按 Case（默认）：单个 case 为行，横向铺开各维度是否通过（回答「这个 case 在哪些维度上有问题」）
+// - 按维度：维度（Prompt × 模型）为行，看该维度的整体准确率
+function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = '', model = '' }: { batch: Batch; deleting: boolean; onDelete: () => void; expandFirst?: boolean; promptId?: string; model?: string }) {
   const isMatrix = batch.runCount > 1;
+  // 矩阵批次（多维度）默认用「按 Case」视角；单次运行没有横向对比意义，默认「按维度」
+  const [view, setView] = useState<'case' | 'dimension'>(isMatrix ? 'case' : 'dimension');
   // 批次内 run：先按 Prompt 名排序，再按模型名
   const rows = useMemo(() => {
     return [...batch.runs].sort((a, b) => {
@@ -419,15 +424,38 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
         {batch.datasetName ? <span className="text-xs text-slate-400">{batch.datasetName}</span> : null}
+        {isMatrix ? (
+          <div className="ml-auto inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            <button
+              type="button"
+              onClick={() => setView('case')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold transition ${view === 'case' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+              <Grid3x3 className="h-3.5 w-3.5" />按 Case
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('dimension')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold transition ${view === 'dimension' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+              <Rows3 className="h-3.5 w-3.5" />按维度
+            </button>
+          </div>
+        ) : null}
         <button
           onClick={onDelete}
           disabled={deleting}
           title="删除记录"
-          className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+          className={`${isMatrix ? '' : 'ml-auto '}inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50`}
         >
           <Trash2 className="h-3.5 w-3.5" />{deleting ? '删除中' : '删除'}
         </button>
       </div>
+      {view === 'case' ? (
+        <div className="px-5 py-4">
+          <CaseDimensionMatrix batchKey={batch.batchKey} datasetId={batch.datasetId} promptId={promptId} model={model} />
+        </div>
+      ) : (
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -495,6 +523,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false }: { batch: 
           </tbody>
         </table>
       </div>
+      )}
     </section>
   );
 }

@@ -1,0 +1,279 @@
+import { NextResponse } from 'next/server';
+import { queryRows } from '@/lib/db';
+import { guardMember } from '@/lib/current-user';
+import { parseJudgeVerdict } from '@/lib/run-utils';
+
+/**
+ * 结果汇总 · 按 Case 视图（单 case × 多维度）
+ *
+ * 与 /api/analytics（按 run 聚合）互补：这里把「一个 case 在各个维度（Prompt / 版本）上的判定结果」
+ * 横向铺开，回答的是「这个 case 在哪些维度上有问题」，而不是「这个维度下多少 case 有问题」。
+ *
+ * 维度定义：一个 run = 一个维度组合（Prompt 名 + 版本 + 评测模型）。同一 case 在每个 run 里最多一条明细。
+ * 参数：batchKey（可选，缺省取最近一个已完成的批次）
+ */
+
+type DimensionMeta = {
+  key: string;
+  runId: string;
+  promptName: string;
+  versionName: string | null;
+  model: string;
+  /** 该维度在本批次内的序号（用于表头紧凑展示） */
+  index: number;
+};
+
+type CaseCell = {
+  runId: string;
+  /** 判定：pass / fail / abnormal（解析失败 / API 失败 / 未判定） */
+  verdict: 'pass' | 'fail' | 'abnormal';
+  status: string;
+  judgeScore: number | null;
+  judgeReason: string | null;
+  /** 评审原始输出（结构化原因解析不到时兜底展示） */
+  judgeOutput: string | null;
+  latencyMs: number | null;
+  errorMessage: string | null;
+};
+
+type CaseRow = {
+  caseId: string;
+  /** case 自身标注的问题类型（来自数据集标注，不是评测结论） */
+  problemTypes: string[];
+  severity: string | null;
+  labelComment: string | null;
+  /** 通过的维度数 / 判定的维度数 */
+  passed: number;
+  failed: number;
+  abnormal: number;
+  /** 全维度是否都通过（true = 无问题） */
+  allPassed: boolean;
+  /** caseId → 维度 runId → cell */
+  cells: Record<string, CaseCell>;
+};
+
+type MatrixResponse = {
+  batchKey: string | null;
+  datasetId: string | null;
+  datasetName: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  dimensions: DimensionMeta[];
+  cases: CaseRow[];
+  summary: { caseCount: number; dimensionCount: number; cleanCases: number; problemCases: number };
+};
+
+function toIso(value: unknown): string | null {
+  return value ? String(value) : null;
+}
+
+export async function GET(request: Request) {
+  const denied = await guardMember(request);
+  if (denied) return denied;
+
+  const { searchParams } = new URL(request.url);
+  const datasetId = searchParams.get('datasetId');
+  const promptId = searchParams.get('promptId');
+  const model = searchParams.get('model');
+  const requestedBatch = searchParams.get('batchKey');
+
+  const params: unknown[] = [];
+  const conditions: string[] = ["r.status = 'completed'"];
+  if (datasetId) {
+    params.push(datasetId);
+    conditions.push(`r.dataset_id = $${params.length}`);
+  }
+  if (promptId) {
+    params.push(promptId);
+    conditions.push(`r.prompt_id = $${params.length}`);
+  }
+  if (model) {
+    params.push(model);
+    conditions.push(`r.model = $${params.length}`);
+  }
+  if (requestedBatch) {
+    params.push(requestedBatch);
+    conditions.push(`coalesce(r.matrix_batch_id, r.id) = $${params.length}`);
+  }
+
+  try {
+    // 1) 定位批次：显式 batchKey 优先；否则取最近一个已完成批次
+    let batchKey = requestedBatch;
+    if (!batchKey) {
+      const latest = await queryRows<Record<string, unknown>>(
+        `select coalesce(r.matrix_batch_id, r.id) as batch_key
+         from jotl97ayswo1_evaluation_runs r
+         where ${conditions.join(' and ')}
+         order by r.started_at desc, r.id desc
+         limit 1`,
+        params
+      );
+      batchKey = latest[0] ? String(latest[0].batch_key) : null;
+    }
+    if (!batchKey) {
+      const empty: MatrixResponse = {
+        batchKey: null,
+        datasetId: datasetId || null,
+        datasetName: null,
+        startedAt: null,
+        finishedAt: null,
+        dimensions: [],
+        cases: [],
+        summary: { caseCount: 0, dimensionCount: 0, cleanCases: 0, problemCases: 0 },
+      };
+      return NextResponse.json(empty);
+    }
+
+    // 2) 拉批次内全部 run 明细（run = 一个维度）
+    //    promptId / model 与结果汇总页的筛选项保持一致：只在筛选后仍有数据的维度列
+    const detailParams: unknown[] = [batchKey];
+    const detailConditions: string[] = ['coalesce(r.matrix_batch_id, r.id) = $1::uuid'];
+    if (promptId) {
+      detailParams.push(promptId);
+      detailConditions.push(`r.prompt_id = $${detailParams.length}`);
+    }
+    if (model) {
+      detailParams.push(model);
+      detailConditions.push(`r.model = $${detailParams.length}`);
+    }
+    const rows = await queryRows<Record<string, unknown>>(
+      `select coalesce(r.matrix_batch_id, r.id) as batch_key,
+              r.id as run_id,
+              p.name as prompt_name,
+              v.version_name,
+              r.model,
+              r.dataset_id,
+              d.name as dataset_name,
+              r.started_at,
+              r.finished_at,
+              i.case_id,
+              i.status as item_status,
+              i.matched,
+              i.judge_output,
+              i.judge_score,
+              i.latency_ms,
+              i.error_message,
+              c.problem_types,
+              c.severity,
+              c.label_comment
+       from jotl97ayswo1_evaluation_run_items i
+       join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
+       join jotl97ayswo1_prompts p on p.id = r.prompt_id
+       left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
+       join jotl97ayswo1_datasets d on d.id = r.dataset_id
+       left join jotl97ayswo1_cases c on c.id = i.case_db_id
+       where ${detailConditions.join(' and ')}
+       order by p.name asc, v.version_name asc, r.model asc, i.case_id asc`,
+      detailParams
+    );
+
+    // 3) 维度清单（按 Prompt 名 / 版本 / 模型去重，稳定排序）
+    const dimensionMap = new Map<string, DimensionMeta>();
+    for (const row of rows) {
+      const runId = String(row.run_id);
+      if (dimensionMap.has(runId)) continue;
+      dimensionMap.set(runId, {
+        key: runId,
+        runId,
+        promptName: (row.prompt_name as string) || '未命名 Prompt',
+        versionName: row.version_name ? String(row.version_name) : null,
+        model: String(row.model || '-'),
+        index: dimensionMap.size + 1,
+      });
+    }
+    const dimensions = Array.from(dimensionMap.values());
+
+    // 4) 按 case 归集：一个 case 在每个维度上一条判定
+    const caseMap = new Map<string, CaseRow>();
+    let datasetIdResolved: string | null = null;
+    let datasetName: string | null = null;
+    let startedAt: string | null = null;
+    let finishedAt: string | null = null;
+
+    for (const row of rows) {
+      datasetIdResolved = datasetIdResolved || (row.dataset_id ? String(row.dataset_id) : null);
+      datasetName = datasetName || ((row.dataset_name as string) || null);
+      const s = toIso(row.started_at);
+      const f = toIso(row.finished_at);
+      if (s && (!startedAt || s < startedAt)) startedAt = s;
+      if (f && (!finishedAt || f > finishedAt)) finishedAt = f;
+
+      const caseId = String(row.case_id);
+      let entry = caseMap.get(caseId);
+      if (!entry) {
+        entry = {
+          caseId,
+          problemTypes: Array.isArray(row.problem_types) ? (row.problem_types as unknown[]).map(String) : [],
+          severity: row.severity ? String(row.severity) : null,
+          labelComment: row.label_comment ? String(row.label_comment) : null,
+          passed: 0,
+          failed: 0,
+          abnormal: 0,
+          allPassed: true,
+          cells: {},
+        };
+        caseMap.set(caseId, entry);
+      }
+
+      const status = String(row.item_status || '');
+      const judgeOutput = row.judge_output ? String(row.judge_output) : '';
+      const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
+      const matched = row.matched === null || row.matched === undefined ? null : row.matched === true;
+
+      // 判定口径与运行详情页一致：优先评审结论，未给出结论时回退文本比对结果
+      let verdict: CaseCell['verdict'];
+      if (status === 'failed' || status === 'parse_failed') verdict = 'abnormal';
+      else if (matched === true) verdict = 'pass';
+      else if (matched === false) verdict = 'fail';
+      else verdict = 'abnormal';
+
+      entry.cells[String(row.run_id)] = {
+        runId: String(row.run_id),
+        verdict,
+        status,
+        judgeScore: row.judge_score === null || row.judge_score === undefined ? null : Number(row.judge_score),
+        judgeReason: judgeVerdict ? judgeVerdict.reason : null,
+        judgeOutput: judgeOutput || null,
+        latencyMs: row.latency_ms === null || row.latency_ms === undefined ? null : Number(row.latency_ms),
+        errorMessage: row.error_message ? String(row.error_message) : null,
+      };
+
+      if (verdict === 'pass') entry.passed += 1;
+      else if (verdict === 'fail') entry.failed += 1;
+      else entry.abnormal += 1;
+    }
+
+    const cases = Array.from(caseMap.values())
+      .map((entry) => ({ ...entry, allPassed: entry.failed === 0 && entry.abnormal === 0 }))
+      .sort((a, b) => {
+        // 有问题的 case 排前面；问题维度多的更靠前；再按 caseId 自然序
+        const aProblems = a.failed + a.abnormal;
+        const bProblems = b.failed + b.abnormal;
+        if (aProblems !== bProblems) return bProblems - aProblems;
+        return a.caseId.localeCompare(b.caseId, 'zh-CN', { numeric: true });
+      });
+
+    const payload: MatrixResponse = {
+      batchKey,
+      datasetId: datasetIdResolved,
+      datasetName,
+      startedAt,
+      finishedAt,
+      dimensions,
+      cases,
+      summary: {
+        caseCount: cases.length,
+        dimensionCount: dimensions.length,
+        cleanCases: cases.filter((item) => item.allPassed).length,
+        problemCases: cases.filter((item) => !item.allPassed).length,
+      },
+    };
+    return NextResponse.json(payload);
+  } catch (error) {
+    console.error('[api/analytics/case-matrix] GET failed:', error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : '加载按 Case 结果失败' },
+      { status: 500 }
+    );
+  }
+}

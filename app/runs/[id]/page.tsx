@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, BarChart3, Check, CheckCircle2, Clock, Copy, ExternalLink, Play, RefreshCcw, Sparkles, XCircle } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
@@ -592,8 +592,17 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [selectedItem, setSelectedItem] = useState<RunItem | null>(null);
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
+  /** 深链参数 ?case=：加载完成后自动打开该 case 详情（来自结果汇总「按 Case」视图的跳转） */
+  const [deepLinkCase, setDeepLinkCase] = useState('');
+  const deepLinkApplied = useRef(false);
 
   useEffect(() => { params.then(({ id }) => setRunId(id)); }, [params]);
+
+  // 读取深链 ?case=（只读一次；不参与筛选/分页，避免改变列表视图）
+  useEffect(() => {
+    const target = new URLSearchParams(window.location.search).get('case');
+    if (target) setDeepLinkCase(target);
+  }, []);
 
   async function loadDetail(id = runId) {
     if (!id) return;
@@ -613,6 +622,16 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }
 
   useEffect(() => { loadDetail(); }, [runId]);
+
+  // 深链 ?case=：明细加载完成后自动打开该 case 的详情弹窗（只应用一次）
+  useEffect(() => {
+    if (deepLinkApplied.current || !deepLinkCase || items.length === 0) return;
+    const target = items.find((item) => item.caseId === deepLinkCase);
+    if (target) {
+      setSelectedItem(target);
+      deepLinkApplied.current = true;
+    }
+  }, [items, deepLinkCase]);
 
   const filteredItems = useMemo(() => items.filter((item) => {
     if (statusFilter === 'matched' && item.matched !== true) return false;
