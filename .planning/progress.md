@@ -116,3 +116,11 @@
 - **提示瘦身**：新增 `RuleHint`（「规则说明 ▸」默认折叠长段落）收纳评测 Prompt 规则、生成可见规则、评测输入规则；开关行 hint 维持单行 truncate + title；生成 Prompt / useGenerator 说明压成单行 + title。
 - **右列 1234**：① 说明列 `hidden min-[1600px]:table-cell` 响应式隐藏（右列窄时不占宽）；② 说明列 truncate + `title` tooltip；③ case 表 `max-h-[70vh] overflow-auto` + `thead sticky top-0` 表头吸附；④ 顶部 3 摘要卡压成单行 chips（Prompt / Dataset / 模型 / 生成 · 并发 · 重试 · 思考）；表格 `min-w-[760px]` → `min-w-[560px]` 消除常规分辨率横向截断。
 - **验证**：`tsc --noEmit` 与 `pnpm run build` 通过；/workbench /runs /models 全 200；dev-server.log 无新报错；ConfigSection 标签 4/4、RuleHint 3/3 配平。浏览器 MCP 不可用，未做客户端点击级验证。
+
+## 2026-11-17（小屏说明列可见 + 手风琴默认全收起 + 开关按使用者记录）
+
+- **背景**：用户反馈「屏幕小的时候都看不到 caselist 中的说明列了；左边的默认全部堆叠起来，但是会随不同使用者的使用情况改变，记录不同使用者的开关情况」——Phase 21 的说明列 `min-[1600px]` 响应式隐藏在小屏上完全藏掉该列，需恢复可见；手风琴默认改为全收起；展开/收起状态要按登录用户各自记忆。
+- **说明列小屏可见**：去掉 th/td 的 `hidden min-[1600px]:table-cell`，所有屏宽都显示「说明」列；td 内容改 `max-w-[180px] truncate` + `title` tooltip，窄屏挤压时截断展示而非隐藏，保留 hover 看全文。
+- **手风琴默认全收起**：`openSections` 初值由 `{ prompt: true, model: true, input: false, params: false }` 改为 4 组全 `false`（默认全部堆叠），用户展开后才记录。
+- **开关状态按使用者记录**（`app/workbench/page.tsx`）：`WorkbenchPrefs` 增加 `openSections`；偏好键按用户分键 `workbenchPrefsKey(userId)`（`prompteval.workbench.prefs.v3.u:<userId>`，未登录/未识别回落共享键）；`readWorkbenchPrefs(userId)` 用户键缺失时回退读共享键（旧数据一次性认领）；接入 `useCurrentUser`（`lib/use-current-user.ts`），偏好恢复 effect 等 `userLoading` 结束后按 `prefsUserId` 读取（`prefsRestoredRef` 防止二次身份解析重复覆盖）；保存 effect 把 `openSections` 写入并带上 `prefsUserId`；`normalizeOpenSections` 归一化（非 true 一律收起）。`loadBase` 内 prefs 读取改走 `prefsUserIdRef.current` 最新快照。
+- **验证**：`pnpm exec tsc --noEmit` 与 `pnpm run build` 通过；/workbench 200；dev-server.log / rum-events.log 无新报错。浏览器 MCP 不可用，未做客户端切换手风琴的实机验证。

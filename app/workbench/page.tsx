@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Activity, BarChart3, ChevronDown, ChevronRight, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet } from '@/lib/client-cache';
+import { useCurrentUser } from '@/lib/use-current-user';
 import {
   DEFAULT_GENERATOR_FIELD_VISIBILITY,
   DEFAULT_JUDGE_FIELD_VISIBILITY,
@@ -55,6 +56,14 @@ type FinishedResult = {
 
 const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
 
+/** 左列配置卡手风琴分组键 */
+type SectionKey = 'prompt' | 'model' | 'input' | 'params';
+
+/** 按使用者分键：不同登录用户各自记录偏好（含手风琴开关状态） */
+function workbenchPrefsKey(userId?: string | null): string {
+  return userId ? `${WORKBENCH_PREFS_KEY}.u:${userId}` : WORKBENCH_PREFS_KEY;
+}
+
 type AvailableModel = {
   id: string;
   name: string;
@@ -97,22 +106,39 @@ type WorkbenchPrefs = {
   concurrency?: number;
   retryCount?: number;
   reasoningEffort?: ReasoningEffort;
+  /** 左列手风琴展开状态（按使用者记录各自的开关习惯） */
+  openSections?: Partial<Record<SectionKey, boolean>>;
 };
 
-function readWorkbenchPrefs(): WorkbenchPrefs {
+function normalizeOpenSections(raw: Partial<Record<SectionKey, boolean>> | undefined): Record<SectionKey, boolean> {
+  return {
+    prompt: raw?.prompt === true,
+    model: raw?.model === true,
+    input: raw?.input === true,
+    params: raw?.params === true,
+  };
+}
+
+function readWorkbenchPrefs(userId?: string | null): WorkbenchPrefs {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(WORKBENCH_PREFS_KEY);
-    return raw ? (JSON.parse(raw) as WorkbenchPrefs) : {};
+    const raw = window.localStorage.getItem(workbenchPrefsKey(userId));
+    if (raw) return JSON.parse(raw) as WorkbenchPrefs;
+    // 按使用者分键首次读取：回退共享键，兼容旧数据（一次性认领）
+    if (userId) {
+      const legacy = window.localStorage.getItem(WORKBENCH_PREFS_KEY);
+      if (legacy) return JSON.parse(legacy) as WorkbenchPrefs;
+    }
+    return {};
   } catch {
     return {};
   }
 }
 
-function saveWorkbenchPrefs(prefs: WorkbenchPrefs) {
+function saveWorkbenchPrefs(prefs: WorkbenchPrefs, userId?: string | null) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(WORKBENCH_PREFS_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(workbenchPrefsKey(userId), JSON.stringify(prefs));
   } catch {
     // ignore storage errors
   }
@@ -309,16 +335,25 @@ export default function WorkbenchPage() {
   const [finishedResult, setFinishedResult] = useState<FinishedResult | null>(null);
   const [finishedCollapsed, setFinishedCollapsed] = useState(false);
   const [runSessionReady, setRunSessionReady] = useState(false);
-  /** 左列配置卡 4 组手风琴展开状态（①②默认展开，③④收起） */
-  const [openSections, setOpenSections] = useState<Record<'prompt' | 'model' | 'input' | 'params', boolean>>({
-    prompt: true,
-    model: true,
+  /** 左列配置卡 4 组手风琴展开状态（默认全部收起；按使用者记录各自的开关习惯） */
+  const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
+    prompt: false,
+    model: false,
     input: false,
     params: false,
   });
-  function toggleSection(key: 'prompt' | 'model' | 'input' | 'params') {
+  function toggleSection(key: SectionKey) {
     setOpenSections((current) => ({ ...current, [key]: !current[key] }));
   }
+
+  /** 当前登录使用者（偏好按使用者分键记录，互不串扰） */
+  const { member: currentUser, loading: userLoading } = useCurrentUser();
+  const prefsUserId = currentUser?.userId ?? null;
+  /** 最新 userId 快照，供异步回调（如 loadBase）读取，避免闭包过期 */
+  const prefsUserIdRef = useRef<string | null>(null);
+  prefsUserIdRef.current = prefsUserId;
+  /** 偏好只恢复一次（等身份就绪后），避免身份二次解析时重复覆盖用户已改的配置 */
+  const prefsRestoredRef = useRef(false);
 
   async function loadBase(force = false) {
     setMessage('');
@@ -341,7 +376,7 @@ export default function WorkbenchPage() {
       setPrompts(promptList);
       setDatasets(datasetList);
 
-      const savedPrefs = readWorkbenchPrefs();
+      const savedPrefs = readWorkbenchPrefs(prefsUserIdRef.current);
       const promptId = promptList.some((item) => item.id === (savedPrefs.promptId || '')) ? String(savedPrefs.promptId || '') : selectedPromptId;
       const datasetId = datasetList.some((item) => item.id === (savedPrefs.datasetId || '')) ? String(savedPrefs.datasetId || '') : selectedDatasetId;
       const nextPromptId = promptList.some((item) => item.id === promptId)
@@ -383,6 +418,10 @@ export default function WorkbenchPage() {
   }
 
   useEffect(() => {
+    // 等登录身份解析完成后再恢复偏好，确保按使用者分键读取
+    if (userLoading) return;
+    if (prefsRestoredRef.current) return;
+    prefsRestoredRef.current = true;
     // 旧版 prefs / 模型配置缓存已废弃，进入工作台时清理掉
     try {
       window.localStorage.removeItem('prompteval.workbench.prefs.v1');
@@ -391,7 +430,7 @@ export default function WorkbenchPage() {
     } catch {
       // ignore storage errors
     }
-    const prefs = readWorkbenchPrefs();
+    const prefs = readWorkbenchPrefs(prefsUserId);
     if (prefs.promptId) setSelectedPromptId(prefs.promptId);
     if (prefs.datasetId) setSelectedDatasetId(prefs.datasetId);
     if (Array.isArray(prefs.selectedModels)) {
@@ -410,6 +449,8 @@ export default function WorkbenchPage() {
     if (prefs.concurrency) setConcurrency(prefs.concurrency);
     if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
     if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
+    // 手风琴开关状态：默认全部收起，按使用者记录各自的展开习惯
+    setOpenSections(normalizeOpenSections(prefs.openSections));
 
     // 恢复上一次未结束的运行进度（切换页面返回后继续轮询）
     const runState = readWorkbenchRun();
@@ -429,7 +470,7 @@ export default function WorkbenchPage() {
 
     setRunSessionReady(true);
     setPrefsReady(true);
-  }, []);
+  }, [userLoading, prefsUserId]);
 
   useEffect(() => {
     loadBase();
@@ -490,8 +531,9 @@ export default function WorkbenchPage() {
       concurrency,
       retryCount,
       reasoningEffort,
-    });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, judgeFieldVisibility, judgeInputMaxChars, useGenerator, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
+      openSections,
+    }, prefsUserId);
+  }, [prefsReady, prefsUserId, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, judgeFieldVisibility, judgeInputMaxChars, useGenerator, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort, openSections]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -1524,7 +1566,7 @@ export default function WorkbenchPage() {
                         <th className="px-3 py-3">问题类型</th>
                         <th className="whitespace-nowrap px-3 py-3">严重度</th>
                         <th className="whitespace-nowrap px-3 py-3">状态</th>
-                        <th className="hidden px-3 py-3 min-[1600px]:table-cell">说明</th>
+                        <th className="px-3 py-3">说明</th>
                         <th className="whitespace-nowrap px-3 py-3">操作</th>
                       </tr>
                     </thead>
@@ -1549,7 +1591,7 @@ export default function WorkbenchPage() {
                             </td>
                             <td className="whitespace-nowrap px-3 py-3">{item.severity ? <Badge tone={item.severity === '高' ? 'red' : item.severity === '中' ? 'amber' : 'green'}>{item.severity}</Badge> : '-'}</td>
                             <td className="whitespace-nowrap px-3 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
-                            <td className="hidden max-w-xs truncate px-3 py-3 text-slate-500 min-[1600px]:table-cell" title={item.labelComment || undefined}>{item.labelComment || '-'}</td>
+                            <td className="max-w-[180px] truncate px-3 py-3 text-slate-500" title={item.labelComment || undefined}>{item.labelComment || '-'}</td>
                             <td className="whitespace-nowrap px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
                           </tr>
                         );

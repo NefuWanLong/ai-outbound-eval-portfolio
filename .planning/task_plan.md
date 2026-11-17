@@ -161,6 +161,13 @@
 - 表格 `min-w-[760px]` 降为 `min-w-[560px]`，常规分辨率下不再横向截断
 - 验证：tsc / build 通过、/workbench /runs /models 全 200、dev-server.log 无新报错；标签配平（ConfigSection 4/4、RuleHint 3/3）
 
+### Phase 22: 小屏说明列可见 + 手风琴默认全收起 + 开关状态按使用者记录 - complete
+- 背景：用户反馈「屏幕小的时候都看不到 caselist 中的说明列了（Phase 21 的 `min-[1600px]` 隐藏在小屏上把整列藏掉）；左边的默认全部堆叠起来（手风琴默认全收起），但会随不同使用者的使用情况改变，记录不同使用者的开关情况」
+- 说明列小屏可见：去掉 `hidden min-[1600px]:table-cell`（th/td），所有屏宽都渲染；td 改 `max-w-[180px] truncate` + `title` tooltip，窄屏挤压时截断而不是隐藏
+- 手风琴默认全收起：`openSections` 初值改 4 组全 `false`（①Prompt/②模型/③输入/④参数全部堆叠）
+- 按使用者记录开关状态：`WorkbenchPrefs` 增加 `openSections` 字段；偏好存储键按登录用户分键（`prompteval.workbench.prefs.v3.u:<userId>`，未识别用户用共享键）；`readWorkbenchPrefs(userId)` 用户键缺失时回退共享键（一次性认领旧数据）；等 `useCurrentUser` 身份解析完成后再恢复偏好（`userLoading` 门闩 + `prefsRestoredRef` 防重复恢复），`openSections` 随各使用者的 prefs 保存/恢复（`normalizeOpenSections` 非 true 一律收起）
+- 验证：tsc / build 通过、/workbench 200、dev-server.log / rum-events.log 无新报错
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转
