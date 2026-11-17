@@ -1572,7 +1572,6 @@ export default function WorkbenchPage() {
                 <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h2 className="font-bold">Case List</h2>
-                    <p className="text-sm text-slate-500">只有可测试且有 JSON + CSV 答案的 case 会参与评测。</p>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-2">
                     <button onClick={toggleSelectAll} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">{allTestableSelected ? '清空' : '全选'}</button>
