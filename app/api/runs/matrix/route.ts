@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
-import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility } from '@/lib/run-utils';
+import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort } from '@/lib/model-gateway';
-import { normalizeGeneratorFieldVisibility } from '@/lib/prompt-eval-types';
+import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
 
 type MatrixModelInput = {
@@ -62,6 +62,12 @@ export async function POST(request: Request) {
   const visibilityError = validateGeneratorFieldVisibility(generatorFieldVisibility);
   if (visibilityError) return NextResponse.json({ error: visibilityError }, { status: 400 });
 
+  // 评测模型（第二步）输入可见字段开关 + 输入长度限制（不传按默认：messages + user_prompt，不限长）
+  const judgeFieldVisibility = normalizeJudgeFieldVisibility(body.judgeFieldVisibility);
+  const judgeVisibilityError = validateJudgeFieldVisibility(judgeFieldVisibility);
+  if (judgeVisibilityError) return NextResponse.json({ error: judgeVisibilityError }, { status: 400 });
+  const judgeInputMaxChars = normalizeJudgeInputMaxChars(body.judgeInputMaxChars);
+
   // 第一步生成 Prompt 可选：未选 = zero-shot（不带 system prompt）
   const generatorPromptId = body.generatorPromptId ? String(body.generatorPromptId) : null;
   let generatorSystemPrompt = body.generatorSystemPrompt != null ? String(body.generatorSystemPrompt) : '';
@@ -115,6 +121,8 @@ export async function POST(request: Request) {
         generatorPromptId,
         generatorSystemPrompt,
         generatorFieldVisibility,
+        judgeFieldVisibility,
+        judgeInputMaxChars,
         systemPrompt,
         runScope,
         caseIds,

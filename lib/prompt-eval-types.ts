@@ -116,6 +116,84 @@ export function describeGeneratorFieldVisibility(visibility: GeneratorFieldVisib
   return { visible, hidden };
 }
 
+// ── 评测模型（第二步 judge）输入可见字段开关 ──
+// case 各模块对第二步评测模型的输入是否可见。模型输出（generator_output）= 唯一评判对象，
+// 恒定包含、不进开关。默认只给「历史对话 + 用户输入」作参考，敏感/参考模块默认隐藏。
+
+export interface JudgeFieldVisibility {
+  /** 历史对话 messages */
+  messages: boolean;
+  /** 用户输入 target_turn.user_prompt */
+  userPrompt: boolean;
+  /** 当前错的输出 target_turn.original_text（默认隐藏） */
+  originalText: boolean;
+  /** 期望输出 expected_behavior（默认隐藏） */
+  expectedBehavior: boolean;
+  /** 问题类型 problem_types（默认隐藏） */
+  problemTypes: boolean;
+  /** 严重程度 severity（默认隐藏） */
+  severity: boolean;
+  /** 标注备注 label_comment（默认隐藏） */
+  labelComment: boolean;
+  /** 目标轮备注 target_turn.note（默认隐藏） */
+  note: boolean;
+}
+
+/** 默认可见性：只给评测模型「历史对话 + 用户输入」作参考，模型输出恒可见 */
+export const DEFAULT_JUDGE_FIELD_VISIBILITY: JudgeFieldVisibility = {
+  messages: true,
+  userPrompt: true,
+  originalText: false,
+  expectedBehavior: false,
+  problemTypes: false,
+  severity: false,
+  labelComment: false,
+  note: false,
+};
+
+/** 各模块展示名与说明（UI 开关 / Run 详情共用） */
+export const JUDGE_FIELD_VISIBILITY_META: Array<{ key: keyof JudgeFieldVisibility; label: string; hint: string; sensitive: boolean }> = [
+  { key: 'messages', label: '历史对话', hint: 'messages 多轮上下文（参考）', sensitive: false },
+  { key: 'userPrompt', label: '用户输入', hint: 'target_turn.user_prompt 本轮用户话术（参考）', sensitive: false },
+  { key: 'originalText', label: '当前错的输出', hint: 'target_turn.original_text 参考答案', sensitive: true },
+  { key: 'expectedBehavior', label: '期望输出', hint: 'expected_behavior 期望行为描述', sensitive: true },
+  { key: 'problemTypes', label: '问题类型', hint: 'label.problem_types 标注的问题类型', sensitive: true },
+  { key: 'severity', label: '严重程度', hint: 'label.severity 高/中/低', sensitive: true },
+  { key: 'labelComment', label: '标注备注', hint: 'label.comment 标注说明', sensitive: true },
+  { key: 'note', label: '轮次备注', hint: 'target_turn.note 目标轮备注', sensitive: true },
+];
+
+/** 归一化可见性配置：缺失/非法字段回退默认值（老 run 的 null 也按默认解释） */
+export function normalizeJudgeFieldVisibility(input: unknown): JudgeFieldVisibility {
+  const source = (input && typeof input === 'object' ? (input as Record<string, unknown>) : {});
+  const result: JudgeFieldVisibility = { ...DEFAULT_JUDGE_FIELD_VISIBILITY };
+  for (const key of Object.keys(DEFAULT_JUDGE_FIELD_VISIBILITY) as Array<keyof JudgeFieldVisibility>) {
+    if (typeof source[key] === 'boolean') result[key] = source[key] as boolean;
+  }
+  return result;
+}
+
+/** 汇总可见/隐藏模块名，用于展示 */
+export function describeJudgeFieldVisibility(visibility: JudgeFieldVisibility): { visible: string[]; hidden: string[] } {
+  const visible: string[] = [];
+  const hidden: string[] = [];
+  for (const meta of JUDGE_FIELD_VISIBILITY_META) {
+    (visibility[meta.key] ? visible : hidden).push(meta.label);
+  }
+  return { visible, hidden };
+}
+
+// ── 评测模型输入长度限制 ──
+
+/** 默认不限制（null = 不限制）；正整数 = judge 用户消息总长度上限（字符） */
+export const DEFAULT_JUDGE_INPUT_MAX_CHARS: number | null = null;
+
+/** 归一化输入长度上限：0/负数/非法 = 不限制；正整数原样 */
+export function normalizeJudgeInputMaxChars(input: unknown): number | null {
+  const n = typeof input === 'number' ? input : typeof input === 'string' && input.trim() ? Number(input.trim()) : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
+
 export interface PromptRecord {
   id: string;
   name: string;
@@ -199,6 +277,10 @@ export interface EvaluationRunRecord {
   generatorPromptId: string | null;
   /** 本次 Run 生成模型可见的 case 字段（老 run 未记录时按默认解释） */
   generatorFieldVisibility: GeneratorFieldVisibility;
+  /** 本次 Run 评测模型输入可见的 case 字段（模型输出恒可见；老 run 按默认解释） */
+  judgeFieldVisibility: JudgeFieldVisibility;
+  /** 评测模型输入长度上限（字符；null = 不限制） */
+  judgeInputMaxChars: number | null;
   runScope: RunScope;
   concurrency: number;
   retryCount: number;

@@ -3,9 +3,13 @@ import { queryOne, queryRows, query } from './db';
 import { runEvaluation, type ChatMessage, type ReasoningEffort } from './model-gateway';
 import {
   normalizeGeneratorFieldVisibility,
+  normalizeJudgeFieldVisibility,
+  normalizeJudgeInputMaxChars,
+  DEFAULT_JUDGE_FIELD_VISIBILITY,
   type EvaluationRunRecord,
   type EvaluationRunItemRecord,
   type GeneratorFieldVisibility,
+  type JudgeFieldVisibility,
   type RunScope,
   type DialogueMessage,
   type TargetTurn,
@@ -101,6 +105,8 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     generatorModel: row.generator_model ? String(row.generator_model) : null,
     generatorPromptId: row.generator_prompt_id ? String(row.generator_prompt_id) : null,
     generatorFieldVisibility: normalizeGeneratorFieldVisibility(row.generator_field_visibility),
+    judgeFieldVisibility: normalizeJudgeFieldVisibility(row.judge_field_visibility),
+    judgeInputMaxChars: normalizeJudgeInputMaxChars(row.judge_input_max_chars),
     runScope: row.run_scope as RunScope,
     concurrency: Number(row.concurrency),
     retryCount: Number(row.retry_count),
@@ -136,6 +142,10 @@ type RunInput = {
   generatorSystemPrompt?: string | null;
   /** 生成模型可见字段开关（不传按默认：只给 messages + user_prompt） */
   generatorFieldVisibility?: GeneratorFieldVisibility | null;
+  /** 评测模型输入可见字段开关（不传按默认：只给 messages + user_prompt 作参考，模型输出恒可见） */
+  judgeFieldVisibility?: JudgeFieldVisibility | null;
+  /** 评测模型输入长度上限（字符；不传/0 = 不限制） */
+  judgeInputMaxChars?: number | null;
   /** 第二步评测模型的 system prompt */
   systemPrompt: string;
   runScope: RunScope;
@@ -213,23 +223,81 @@ export function buildGeneratorMessages(content: GeneratorCaseContent, visibility
 }
 
 /**
+ * 校验评测模型可见性开关：messages / userPrompt 至少开一个，否则参考输入为空，
+ * 评审只能盲评输出（提示用户开一个；模型输出本身恒可见不受影响）。
+ */
+export function validateJudgeFieldVisibility(visibility: JudgeFieldVisibility): string | null {
+  if (!visibility.messages && !visibility.userPrompt) {
+    return '评测模型可见内容配置无效：「历史对话」「用户输入」至少开启一个';
+  }
+  return null;
+}
+
+/** judge 输入的完整 case 内容（按可见性开关取用；generatorOutput 恒可见） */
+export interface JudgeCaseContent {
+  messages: DialogueMessage[];
+  userPrompt: string;
+  generatorOutput: string;
+  originalText?: string;
+  expectedBehavior?: string;
+  problemTypes?: string[];
+  severity?: string | null;
+  labelComment?: string | null;
+  note?: string | null;
+}
+
+/**
  * 第二步输入：输入（仅供参考）+ 模型输出（唯一评判对象）。
  * 输入仅作为参考写进 prompt，评审只针对输出结果。
+ * - 严格按 JudgeFieldVisibility 取用各模块（模型输出恒可见、不进开关）
+ * - judgeInputMaxChars（字符）＝ 输入总长度上限：超限时先截「输入参考区」保「模型输出区」完整
  */
-export function buildJudgeInput(input: { messages: DialogueMessage[]; userPrompt: string; generatorOutput: string }): string {
-  const lines: string[] = [];
-  lines.push('【输入（仅供参考，不作为评判对象）】');
-  if (input.messages.length === 0) {
-    lines.push('（无历史对话）');
-  } else {
-    for (const m of input.messages) lines.push(`[${m.role}] ${m.content}`);
+export function buildJudgeInput(
+  input: JudgeCaseContent,
+  visibility: JudgeFieldVisibility = DEFAULT_JUDGE_FIELD_VISIBILITY,
+  maxChars?: number | null
+): string {
+  const text = (value: string | null | undefined) => String(value || '').trim();
+  const refLines: string[] = [];
+  if (visibility.messages) {
+    if (input.messages.length === 0) {
+      refLines.push('（无历史对话）');
+    } else {
+      for (const m of input.messages) refLines.push(`[${m.role}] ${m.content}`);
+    }
   }
-  const prompt = String(input.userPrompt || '').trim();
-  if (prompt) lines.push(`[user_prompt] ${prompt}`);
-  lines.push('');
-  lines.push('【模型输出（唯一评判对象）】');
-  lines.push(input.generatorOutput || '（空）');
-  return lines.join('\n');
+  if (visibility.userPrompt) {
+    const prompt = text(input.userPrompt);
+    if (prompt) refLines.push(`[user_prompt] ${prompt}`);
+  }
+  const refs: string[] = [];
+  if (visibility.originalText && text(input.originalText)) refs.push(`【当前错的输出】\n${text(input.originalText)}`);
+  if (visibility.expectedBehavior && text(input.expectedBehavior)) refs.push(`【期望输出】\n${text(input.expectedBehavior)}`);
+  if (visibility.problemTypes && input.problemTypes && input.problemTypes.length > 0) refs.push(`【问题类型】\n${input.problemTypes.join('、')}`);
+  if (visibility.severity && text(input.severity)) refs.push(`【严重程度】\n${text(input.severity)}`);
+  if (visibility.labelComment && text(input.labelComment)) refs.push(`【标注备注】\n${text(input.labelComment)}`);
+  if (visibility.note && text(input.note)) refs.push(`【轮次备注】\n${text(input.note)}`);
+  if (refs.length > 0) refLines.push(`（以下 case 参考信息，仅按可见性开关提供）\n${refs.join('\n')}`);
+
+  const refSection = ['【输入（仅供参考，不作为评判对象）】', ...refLines].join('\n');
+  const outputSection = `【模型输出（唯一评判对象）】\n${input.generatorOutput || '（空）'}`;
+
+  // 输入长度限制：优先保模型输出区完整，先截输入参考区
+  const limit = normalizeJudgeInputMaxChars(maxChars);
+  if (!limit) return `${refSection}\n\n${outputSection}`;
+
+  const sep = '\n\n';
+  const total = refSection.length + sep.length + outputSection.length;
+  if (total <= limit) return `${refSection}${sep}${outputSection}`;
+
+  const marker = '\n…（输入超长已截断）';
+  // 输出区单独就超限：截输出区
+  if (outputSection.length + marker.length >= limit) {
+    return outputSection.slice(0, Math.max(0, limit - marker.length)) + marker;
+  }
+  // 否则截输入参考区，保留输出区
+  const refBudget = limit - sep.length - outputSection.length;
+  return refSection.slice(0, Math.max(0, refBudget - marker.length)) + marker + sep + outputSection;
 }
 
 /**
@@ -395,14 +463,16 @@ async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'fail
 export async function createEvaluationRun(input: RunInput) {
   const promptVersionId = input.promptVersionId || null;
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
+  const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
+  const judgeMaxChars = normalizeJudgeInputMaxChars(input.judgeInputMaxChars);
   const { allCases, runnable } = await getRunnableCases(input);
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_field_visibility, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,'running',$13,$14,$15,$16,$17::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,'running',$15,$16,$17,$18,$19::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, JSON.stringify(fieldVisibility), input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, JSON.stringify(fieldVisibility), JSON.stringify(judgeVisibility), judgeMaxChars, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 
@@ -424,6 +494,8 @@ export async function createEvaluationRun(input: RunInput) {
 
 export async function processEvaluationRun(runId: string, input: RunInput, runnable: Record<string, unknown>[]) {
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
+  const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
+  const judgeMaxChars = normalizeJudgeInputMaxChars(input.judgeInputMaxChars);
   try {
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
       const targetTurn = (item.target_turn || {}) as TargetTurn;
@@ -492,7 +564,21 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         () => runEvaluation({
           model: input.model,
           systemPrompt: input.systemPrompt,
-          messages: [{ role: 'user', content: buildJudgeInput({ messages, userPrompt: targetTurn.user_prompt || '', generatorOutput }) }],
+          messages: [{ role: 'user', content: buildJudgeInput(
+            {
+              messages,
+              userPrompt: targetTurn.user_prompt || '',
+              generatorOutput,
+              originalText,
+              expectedBehavior: item.expected_behavior ? String(item.expected_behavior) : '',
+              problemTypes: Array.isArray(item.problem_types) ? (item.problem_types as unknown[]).map(String) : [],
+              severity: item.severity ? String(item.severity) : null,
+              labelComment: item.label_comment ? String(item.label_comment) : null,
+              note: targetTurn.note || '',
+            },
+            judgeVisibility,
+            judgeMaxChars
+          ) }],
           reasoningEffort: input.reasoningEffort || undefined,
         }),
         input.retryCount,
@@ -581,6 +667,10 @@ export interface SingleCaseEvaluationInput {
   generatorSystemPrompt?: string | null;
   /** 生成模型可见字段开关（不传按默认：只给 messages + user_prompt） */
   generatorFieldVisibility?: GeneratorFieldVisibility | null;
+  /** 评测模型输入可见字段开关（不传按默认：只给 messages + user_prompt 作参考，模型输出恒可见） */
+  judgeFieldVisibility?: JudgeFieldVisibility | null;
+  /** 评测模型输入长度上限（字符；不传/0 = 不限制） */
+  judgeInputMaxChars?: number | null;
   /** 第二步评测模型 system prompt */
   systemPrompt: string;
   messages: ChatMessage[];
@@ -664,7 +754,21 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   const generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, input.originalText) : null;
 
   // ── 第二步：评审 ──
-  const judgeInput = buildJudgeInput({ messages: dialogueMessages, userPrompt, generatorOutput });
+  const judgeInput = buildJudgeInput(
+    {
+      messages: dialogueMessages,
+      userPrompt,
+      generatorOutput,
+      originalText: input.originalText,
+      expectedBehavior: input.expectedBehavior,
+      problemTypes: input.problemTypes,
+      severity: input.severity,
+      labelComment: input.labelComment,
+      note: input.note,
+    },
+    normalizeJudgeFieldVisibility(input.judgeFieldVisibility),
+    normalizeJudgeInputMaxChars(input.judgeInputMaxChars)
+  );
   const judgeRetry = await runWithRetry(
     () => runEvaluation({
       model: input.model,

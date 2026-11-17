@@ -57,9 +57,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     [id]
   );
 
+  const runRecord = toRunRecord(run);
+
   return NextResponse.json({
     run: {
-      ...toRunRecord(run),
+      ...runRecord,
       promptName: run.prompt_name,
       promptGroupName: run.group_name,
       promptDescription: run.prompt_description,
@@ -75,9 +77,23 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       const targetTurn = (row.target_turn || {}) as Record<string, unknown>;
       const generatorOutput = row.generator_output ? String(row.generator_output) : (row.raw_model_output ? String(row.raw_model_output) : '');
       const messages: DialogueMessage[] = Array.isArray(row.messages) ? (row.messages as DialogueMessage[]) : [];
-      // 重建第二步评测模型的用户消息输入（生成失败时第二步不会发起，给 null）
+      // 重建第二步评测模型的用户消息输入（按本 run 的评测输入可见性/长度限制还原；生成失败时第二步不会发起，给 null）
       const judgeInput = generatorOutput.trim() || row.judge_output
-        ? buildJudgeInput({ messages, userPrompt: String(targetTurn.user_prompt || ''), generatorOutput })
+        ? buildJudgeInput(
+            {
+              messages,
+              userPrompt: String(targetTurn.user_prompt || ''),
+              generatorOutput,
+              originalText: targetTurn.original_text ? String(targetTurn.original_text) : undefined,
+              expectedBehavior: row.expected_behavior ? String(row.expected_behavior) : undefined,
+              problemTypes: Array.isArray(row.problem_types) ? (row.problem_types as unknown[]).map(String) : undefined,
+              severity: row.severity ? String(row.severity) : null,
+              labelComment: row.label_comment ? String(row.label_comment) : null,
+              note: targetTurn.note ? String(targetTurn.note) : undefined,
+            },
+            runRecord.judgeFieldVisibility,
+            runRecord.judgeInputMaxChars
+          )
         : null;
       return {
         ...mapRunItem(row),

@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
-import { runSingleCaseEvaluation, validateGeneratorFieldVisibility } from '@/lib/run-utils';
+import { runSingleCaseEvaluation, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort, type ChatMessage } from '@/lib/model-gateway';
-import { normalizeGeneratorFieldVisibility, type DialogueMessage, type TargetTurn } from '@/lib/prompt-eval-types';
+import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, type DialogueMessage, type TargetTurn } from '@/lib/prompt-eval-types';
 import { guardAdmin } from '@/lib/current-user';
 
 // 单 case 临时重测：只跑模型返回结果，不落库（不产生 evaluation_runs / run_items 记录）。
@@ -67,6 +67,12 @@ export async function POST(request: Request) {
   const visibilityError = validateGeneratorFieldVisibility(generatorFieldVisibility);
   if (visibilityError) return NextResponse.json({ error: visibilityError }, { status: 400 });
 
+  // 评测模型（第二步）输入可见字段开关 + 输入长度限制（不传按默认：messages + user_prompt，不限长）
+  const judgeFieldVisibility = normalizeJudgeFieldVisibility(body.judgeFieldVisibility);
+  const judgeVisibilityError = validateJudgeFieldVisibility(judgeFieldVisibility);
+  if (judgeVisibilityError) return NextResponse.json({ error: judgeVisibilityError }, { status: 400 });
+  const judgeInputMaxChars = normalizeJudgeInputMaxChars(body.judgeInputMaxChars);
+
   const messages = (caseRow.messages || []) as DialogueMessage[];
   const targetTurn = (caseRow.target_turn || {}) as TargetTurn;
   const chatMessages: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
@@ -76,6 +82,8 @@ export async function POST(request: Request) {
     generatorModel,
     generatorSystemPrompt,
     generatorFieldVisibility,
+    judgeFieldVisibility,
+    judgeInputMaxChars,
     systemPrompt: String(prompt.draft_system_prompt || ''),
     messages: chatMessages,
     userPrompt: targetTurn.user_prompt || '',

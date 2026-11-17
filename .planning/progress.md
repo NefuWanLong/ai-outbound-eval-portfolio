@@ -87,3 +87,13 @@
 - **评测模型输入输出展示（run 详情）**：CaseConversation 第二步区块与 RetestResult 补齐评测模型（judge）的输入和输出——「评测模型输入」为 `buildJudgeInput` 构造的用户消息（`/api/runs/[id]` 读取时按 case 数据重建 `judgeInput`；`/api/runs/single-case-eval` 直接返回运行时真实 `judgeInput`），与「评测模型输出」显式分块，和第一步生成模型的输入（对话上下文）+ 输出对称可见。
 - **原因/理由解析展示**：`parseJudgeVerdict` 扩展返回 `reason`（JSON 键 reason/reasoning/rationale/explanation/comment/feedback/原因/理由/说明/评价/点评/分析 等取值合并；JSON 不完整时回退正文「原因：…」「理由：…」行）；第二步区块顶部新增结构化「评测结论：通过/不通过 · score · 原因」，RetestResult 同步展示原因；`mapRunItem` 透出 `judgeReason`（历史 run 的 judge_output 也能解析出原因）。
 - **验证**：`parseJudgeVerdict` 冒烟 5/5（JSON reason、中文多键「；」合并、关键词行回退、纯结论 reason=null、comment 键）；`tsc --noEmit` / `pnpm run build` 通过；/workbench /runs/[id] /analytics 全 200；dev-server.log 无报错。浏览器 MCP 不可用，未做客户端点击级验证。
+
+## 2026-11-16（评测模型输入配置 + 输入限制）
+
+- **背景**：用户问「我怎么配置评测模型的输入呢，比如我还想加评测模型的输入限制之类的」——第二步 judge 的输入此前由 `buildJudgeInput` 写死（历史对话 + 用户输入 + 模型输出），无配置入口。
+- **JudgeFieldVisibility**（`lib/prompt-eval-types.ts`）：8 模块可见开关与 GeneratorFieldVisibility 同构——历史对话/用户输入默认可见；当前错的输出/期望输出/问题类型/严重程度/标注备注/轮次备注默认隐藏；模型输出 = 唯一评判对象恒可见、不进开关。配套 `DEFAULT_JUDGE_FIELD_VISIBILITY` / `JUDGE_FIELD_VISIBILITY_META` / `normalizeJudgeFieldVisibility` / `describeJudgeFieldVisibility`。
+- **输入长度限制** `judgeInputMaxChars`（字符，null/0 = 不限制）：`normalizeJudgeInputMaxChars` 归一化；`buildJudgeInput(content, visibility, maxChars)` 超限时先截「输入参考区」保「模型输出区」完整并加 `…（输入超长已截断）` 标记，输出区单独超限才截输出。
+- **落库**：migration `20261116220000_judge_field_visibility.sql` + full-schema.sql 幂等升级——`evaluation_runs.judge_field_visibility jsonb` / `judge_input_max_chars integer`；`createEvaluationRun` INSERT 落两列，`toRunRecord` 读出时归一化（老 run null 按默认解释）。
+- **API**：`/api/runs`、`/api/runs/matrix`、`/api/runs/single-case-eval` 接受 `judgeFieldVisibility` + `judgeInputMaxChars`，`validateJudgeFieldVisibility`（「历史对话」「用户输入」至少开一个）；`/api/runs/[id]` 按 run 存储配置重建 `judgeInput`（含 originalText/expectedBehavior 等全量内容按开关取用）。
+- **UI**：工作台「评测模型配置（第二步）」下新增「评测模型输入配置」面板（8 个 VisibilitySwitch + 敏感徽章 + 长度上限输入 + 一键重置），prefs v3 持久化 `judgeFieldVisibility`/`judgeInputMaxChars`；run 详情头部「第二步评测模型」块展示评测输入可见/隐藏清单徽章 + 「模型输出（恒可见）」+ 长度上限；RetestPanel 重测沿用本次 Run 的评测输入配置。
+- **验证**：`scripts/test-judge-input.ts` 54/54（默认防泄漏、输出恒可见、开关、校验、归一化、截断三场景）；`test-generator-visibility` 23/23、`test-judge-verdict` 全过；db:init 落列实查 3 列在库；tsc / build 通过；/workbench /runs /analytics /models 全 200；dev-server.log 无新报错（promptVersionChoices 残留为历史热重载中间态）。

@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { executeEvaluationRun, toRunRecord, validateGeneratorFieldVisibility } from '@/lib/run-utils';
+import { executeEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 import { isReasoningEffort } from '@/lib/model-gateway';
-import { normalizeGeneratorFieldVisibility } from '@/lib/prompt-eval-types';
+import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars } from '@/lib/prompt-eval-types';
 
 export async function GET(request: Request) {
   const denied = await guardMember(request);
@@ -72,6 +72,12 @@ export async function POST(request: Request) {
   const visibilityError = validateGeneratorFieldVisibility(generatorFieldVisibility);
   if (visibilityError) return NextResponse.json({ error: visibilityError }, { status: 400 });
 
+  // 评测模型（第二步）输入可见字段开关 + 输入长度限制（不传按默认：messages + user_prompt，不限长）
+  const judgeFieldVisibility = normalizeJudgeFieldVisibility(body.judgeFieldVisibility);
+  const judgeVisibilityError = validateJudgeFieldVisibility(judgeFieldVisibility);
+  if (judgeVisibilityError) return NextResponse.json({ error: judgeVisibilityError }, { status: 400 });
+  const judgeInputMaxChars = normalizeJudgeInputMaxChars(body.judgeInputMaxChars);
+
   const run = await executeEvaluationRun({
     promptId: String(body.promptId),
     datasetId: String(body.datasetId),
@@ -80,6 +86,8 @@ export async function POST(request: Request) {
     generatorPromptId,
     generatorSystemPrompt,
     generatorFieldVisibility,
+    judgeFieldVisibility,
+    judgeInputMaxChars,
     systemPrompt: String(body.systemPrompt),
     runScope: body.runScope || 'single',
     caseIds: Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined,

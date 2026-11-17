@@ -7,9 +7,15 @@ import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet } from '@/lib/client-cache';
 import {
   DEFAULT_GENERATOR_FIELD_VISIBILITY,
+  DEFAULT_JUDGE_FIELD_VISIBILITY,
+  DEFAULT_JUDGE_INPUT_MAX_CHARS,
   GENERATOR_FIELD_VISIBILITY_META,
+  JUDGE_FIELD_VISIBILITY_META,
   normalizeGeneratorFieldVisibility,
+  normalizeJudgeFieldVisibility,
+  normalizeJudgeInputMaxChars,
   type GeneratorFieldVisibility,
+  type JudgeFieldVisibility,
 } from '@/lib/prompt-eval-types';
 
 type PromptGroup = { id: string; name: string; description: string | null; promptCount?: number };
@@ -77,6 +83,10 @@ type WorkbenchPrefs = {
   generatorPromptId?: string;
   /** 生成模型可见字段开关（case 各模块对生成模型可见/隐藏） */
   generatorFieldVisibility?: Partial<GeneratorFieldVisibility>;
+  /** 评测模型（第二步）输入可见字段开关（模型输出恒可见） */
+  judgeFieldVisibility?: Partial<JudgeFieldVisibility>;
+  /** 评测模型输入长度上限（字符；空 = 不限制） */
+  judgeInputMaxChars?: number | null;
   search?: string;
   problemTypeFilter?: string;
   severityFilter?: string;
@@ -224,6 +234,10 @@ export default function WorkbenchPage() {
   const [generatorPromptId, setGeneratorPromptId] = useState('');
   /** 生成模型可见字段开关（默认：只给历史对话 + 用户输入，敏感字段全隐藏） */
   const [generatorFieldVisibility, setGeneratorFieldVisibility] = useState<GeneratorFieldVisibility>(DEFAULT_GENERATOR_FIELD_VISIBILITY);
+  /** 评测模型（第二步）输入可见字段开关（默认：只给历史对话 + 用户输入作参考，模型输出恒可见） */
+  const [judgeFieldVisibility, setJudgeFieldVisibility] = useState<JudgeFieldVisibility>(DEFAULT_JUDGE_FIELD_VISIBILITY);
+  /** 评测模型输入长度上限（字符；null = 不限制） */
+  const [judgeInputMaxChars, setJudgeInputMaxChars] = useState<number | null>(DEFAULT_JUDGE_INPUT_MAX_CHARS);
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
@@ -339,6 +353,8 @@ export default function WorkbenchPage() {
     if (prefs.generatorModel) setGeneratorModel(prefs.generatorModel);
     if (prefs.generatorPromptId) setGeneratorPromptId(prefs.generatorPromptId);
     if (prefs.generatorFieldVisibility) setGeneratorFieldVisibility(normalizeGeneratorFieldVisibility(prefs.generatorFieldVisibility));
+    if (prefs.judgeFieldVisibility) setJudgeFieldVisibility(normalizeJudgeFieldVisibility(prefs.judgeFieldVisibility));
+    if (prefs.judgeInputMaxChars !== undefined) setJudgeInputMaxChars(normalizeJudgeInputMaxChars(prefs.judgeInputMaxChars));
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.problemTypeFilter !== undefined) setProblemTypeFilter(prefs.problemTypeFilter);
@@ -417,6 +433,8 @@ export default function WorkbenchPage() {
       generatorModel,
       generatorPromptId,
       generatorFieldVisibility,
+      judgeFieldVisibility,
+      judgeInputMaxChars,
       search,
       problemTypeFilter,
       severityFilter,
@@ -424,7 +442,7 @@ export default function WorkbenchPage() {
       retryCount,
       reasoningEffort,
     });
-  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
+  }, [prefsReady, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, judgeFieldVisibility, judgeInputMaxChars, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -752,6 +770,9 @@ export default function WorkbenchPage() {
           generatorPromptId: generatorPromptId || null,
           // 生成模型可见字段开关（默认只给 messages + user_prompt，防泄漏）
           generatorFieldVisibility,
+          // 评测模型（第二步）输入可见字段开关 + 长度限制（模型输出恒可见）
+          judgeFieldVisibility,
+          judgeInputMaxChars,
           runScope: scope,
           caseIds: ids,
           filters: { problemType: problemTypeFilter, severity: severityFilter, search },
@@ -1273,6 +1294,55 @@ export default function WorkbenchPage() {
                             </label>
                           );
                         })}
+                      </div>
+
+                      <div className="border-t border-slate-200 p-2.5">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">评测模型输入配置</div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setJudgeFieldVisibility(DEFAULT_JUDGE_FIELD_VISIBILITY);
+                              setJudgeInputMaxChars(DEFAULT_JUDGE_INPUT_MAX_CHARS);
+                            }}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-500 hover:bg-slate-50"
+                          >
+                            一键重置
+                          </button>
+                        </div>
+                        <div className="space-y-1">
+                          {JUDGE_FIELD_VISIBILITY_META.map((meta) => (
+                            <div key={meta.key} className="flex items-center gap-2 rounded-md bg-white px-2 py-1">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
+                                  {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
+                                </div>
+                                <div className="truncate text-[10px] leading-3.5 text-slate-400" title={meta.hint}>{meta.hint}</div>
+                              </div>
+                              <VisibilitySwitch
+                                checked={judgeFieldVisibility[meta.key]}
+                                onChange={(next) => setJudgeFieldVisibility((current) => ({ ...current, [meta.key]: next }))}
+                                label={`${meta.label}对评测模型${judgeFieldVisibility[meta.key] ? '可见' : '隐藏'}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <label className="mt-2 block text-[11px] font-bold text-slate-500">
+                          输入长度上限（字符）
+                          <input
+                            type="number"
+                            min={1}
+                            step={100}
+                            value={judgeInputMaxChars ?? ''}
+                            onChange={(e) => setJudgeInputMaxChars(normalizeJudgeInputMaxChars(e.target.value))}
+                            placeholder="不限制"
+                            className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 placeholder:font-normal placeholder:text-slate-400"
+                          />
+                        </label>
+                        <div className="mt-1.5 text-[10px] leading-4 text-slate-400">
+                          <b className="text-slate-500">模型输出</b>为唯一评判对象，恒定包含、不进开关；开启的模块作为「输入参考」放进评测输入。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>作参考，「历史对话」「用户输入」至少开启一个。输入超长时先截参考区、保留模型输出完整，并加截断标记；留空 = 不限制长度。
+                        </div>
                       </div>
                     </div>
                     <div className="mt-2 text-[11px] leading-4 text-slate-500">

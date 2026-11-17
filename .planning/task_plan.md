@@ -130,6 +130,16 @@
 - 原因展示：`parseJudgeVerdict` 扩展返回 `reason`——JSON 键（reason/reasoning/rationale/explanation/comment/feedback/原因/理由/说明/评价/点评/分析 等）优先，正文「原因：…」行回退；第二步区块顶部结构化「评测结论：通过/不通过 · score · 原因」，RetestResult 同步展示原因
 - 验证：`parseJudgeVerdict` 冒烟 5/5（JSON reason、中文多键合并、关键词行回退、纯结论无原因、comment 键）；tsc / build 通过；/workbench /runs/[id] /analytics 全 200；dev-server.log 无报错
 
+### Phase 19: 评测模型输入配置 + 输入限制 - complete
+- 背景：用户问「怎么配置评测模型的输入，比如还想加评测模型的输入限制之类的」——第二步 judge 的输入目前由 `buildJudgeInput` 写死（历史对话+用户输入+模型输出），无配置入口
+- JudgeFieldVisibility：逐模块可见开关（历史对话/用户输入默认可见；当前错的输出/期望输出/问题类型/严重程度/标注备注/轮次备注默认隐藏；模型输出 = 评判对象恒可见、不进开关）；与 GeneratorFieldVisibility 同构（meta/normalize/describe）
+- 输入限制 `judgeInputMaxChars`：judge 用户消息总长度上限（0/空 = 不限制）；超限时先截「输入参考区」、保「模型输出区」完整，加截断标记
+- 落库：migration `20261116220000_judge_field_visibility.sql` 加 `judge_field_visibility jsonb` + `judge_input_max_chars integer`；run 落库、单 case 重测自动沿用（与 generator 可见性同语义）
+- API：runs / runs/matrix / runs/single-case-eval 接受 judgeFieldVisibility + judgeInputMaxChars 并校验；/api/runs/[id] 返回配置并按 run 配置重建 judgeInput
+- 工作台 UI：「评测模型配置（第二步）」下加「评测模型输入配置」面板（8 开关 + 长度上限 + 一键重置）；prefs 持久化
+- Run 详情：头部展示评测输入可见/隐藏清单 + 长度上限徽章；重测沿用 run 的评测输入配置
+- 验证：`scripts/test-judge-input.ts` 54/54；`test-generator-visibility` 23/23、`test-judge-verdict` 全过；db:init 落列确认；tsc / build 通过；页面全 200、dev-server.log 无新报错
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转
