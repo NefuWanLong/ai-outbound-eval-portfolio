@@ -221,3 +221,10 @@
   - 版本标签：去掉「前移/后移」按钮，改为标签自身可拖动（用 span 而非 button，规避 Firefox/Safari 对 button draggable 的不稳定），按 clientX 判断插入前后，蓝色竖线指示；松手调 `PUT /api/prompts/[id]/versions/reorder`。
   - 保存：删除页头「保存 Prompt」与独立 `saveUnit`/`saveVersion`，合并为 `saveAll()` —— 一次 PUT Prompt 信息 + PUT 当前版本内容，任一失败都汇总报错；底部按钮文案改为「保存」并加说明；无选中版本时提供「仅保存 Prompt 信息」。
 - 验证：tsc 0 error；pnpm build Compiled successfully；/prompts 200；page-health 通过；dev 日志无编译错误；无 RUM 错误。
+
+## 2026-11-17 数据汇总口径统一为 case 级
+
+- 问题：用户看到「按 Case」汇总里 Case 通过率 28.6%（4/14）和判定格通过率 50.0%（14/28）不一样，疑惑哪个是对的；要求汇总只按单条 case 的最终结论算。
+- 解释（非 bug）：两个数字口径不同且各自自洽。该批次 14 case × 2 维度，其中 6 个 case 两维度结论不一致（#1✗#2✓ 或 #1✓#2✗）——case 口径下这 6 个都算「有问题」（任一维度未通过即有问题），格口径下贡献 6 通过+6 不通过。差距全部来自这 6 个 case。
+- 改动（CaseDimensionMatrix.tsx MatrixSummary）：删除「判定格：共 N · 通过 N · 不通过 N · 异常 N（格通过率 N%）」整行；顶部说明改为「汇总口径：按单条 case 的最终结论（『是否有问题』列）统计」；新增含异常 case 数的提示。
+- 验证：tsc 0 error；build Compiled successfully；/analytics 200；page-health 通过；无 RUM 错误。

@@ -124,6 +124,9 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
     { label: '未通过', value: summary.problemCases, tone: 'text-rose-700', unit: '个' },
     { label: 'Case 通过率', value: formatPercent(passRate), tone: 'text-blue-700', unit: '' },
   ];
+  // 判定不通过中含异常（解析失败/API 失败）的 case 数：悬浮说明用
+  const withAbnormalHint =
+    summary.abnormalCases > 0 ? `其中 ${summary.abnormalCases} 个含异常/未判定` : '';
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -134,7 +137,7 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
           {summary.caseCount} 个 case × {summary.dimensionCount} 个维度
         </span>
         <span className="text-[11px] text-slate-400">
-          维度并非覆盖全部 case，共 {summary.totalCells} 个有效判定
+          汇总口径：按单条 case 的最终结论（「是否有问题」列）统计
         </span>
         <button
           type="button"
@@ -170,10 +173,7 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />通过 {summary.cleanCases}</span>
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-500" />不通过 {summary.failedCases}</span>
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" />不通过（含异常） {summary.abnormalCases}</span>
-          <span className="ml-auto tabular-nums">
-            判定格：共 {summary.totalCells} · 通过 {summary.passCells} · 不通过 {summary.failCells} · 异常 {summary.abnormalCells}
-            （格通过率 {formatPercent(summary.cellPassRate)}）
-          </span>
+          {withAbnormalHint ? <span className="text-amber-600">{withAbnormalHint}</span> : null}
         </div>
       </div>
 
