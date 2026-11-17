@@ -108,3 +108,11 @@
 - **API**：runs / runs/matrix / runs/single-case-eval 接受 `useGenerator`（关闭时 generatorModel 非必填）+ 新可见性键；`/api/runs/[id]` 按 run 配置重建 `judgeInput`（`buildGeneratorMessages` 还原生成模型输入块；skip 模式评判对象 = original_text）。
 - **UI**：工作台「是否经过生成模型」流程开关（关 = 生成配置盒「已跳过」徽章、generatorOutput 开关置灰、Badge `生成 0`）+ 评测输入配置多出「生成模型输入（参考）/生成模型输出（评判对象）」2 开关，prefs 持久化；run 详情两步/直接评测区块切换、original_text 加「本次评判对象」徽章、重测沿用 run 的 useGenerator。
 - **验证**：`scripts/test-judge-input.ts` 扩展至 82/82（生成输入块、useGenerator 标题切换、useGenerator 校验、normalizeUseGenerator）；`test-generator-visibility` 23/23、`test-judge-verdict` 全过；tsc / build 通过；/workbench /runs /runs/[id] 全 200、API 401 鉴权正常；dev-server.log 无新报错。浏览器 MCP 不可用，未做客户端运行时验证。
+
+## 2026-11-17（工作台布局优化：方案 A 手风琴 + 右列 1234）
+
+- **背景**：用户反馈「评测工作台界面感觉有点不太好了左列特别长，右列 caselist 也会出现展示不完全的情况」，要求先出方案；给出方案 A（手风琴分组）/ B（抽屉）+ 右列 4 项优化与概念说明后，用户拍板「你先按照 a+1234 直接改吧我看看效果」，直接实施。
+- **方案 A（左列「运行配置」卡）**：新增 `ConfigSection` 可折叠分组组件（标题 + 折叠态一行摘要 + 展开内容），拆成 ① Prompt 与 Dataset / ② 模型与流程 / ③ 输入配置 / ④ 运行参数；默认 ①②展开、③④收起；摘要行动态汇总（评测 Prompt N 个 · 生成 zero-shot/名 · Dataset 名 / 流程 两步或直接评测 · 生成模型 · 评测 N 个 / 生成 n/8 · 评测 n/10 · ≤N 字 / 并发 · 重试 · 思考）。
+- **提示瘦身**：新增 `RuleHint`（「规则说明 ▸」默认折叠长段落）收纳评测 Prompt 规则、生成可见规则、评测输入规则；开关行 hint 维持单行 truncate + title；生成 Prompt / useGenerator 说明压成单行 + title。
+- **右列 1234**：① 说明列 `hidden min-[1600px]:table-cell` 响应式隐藏（右列窄时不占宽）；② 说明列 truncate + `title` tooltip；③ case 表 `max-h-[70vh] overflow-auto` + `thead sticky top-0` 表头吸附；④ 顶部 3 摘要卡压成单行 chips（Prompt / Dataset / 模型 / 生成 · 并发 · 重试 · 思考）；表格 `min-w-[760px]` → `min-w-[560px]` 消除常规分辨率横向截断。
+- **验证**：`tsc --noEmit` 与 `pnpm run build` 通过；/workbench /runs /models 全 200；dev-server.log 无新报错；ConfigSection 标签 4/4、RuleHint 3/3 配平。浏览器 MCP 不可用，未做客户端点击级验证。

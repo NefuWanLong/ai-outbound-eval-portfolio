@@ -153,6 +153,14 @@
 - Run 详情：头部流程徽章（两步 / 直接评测）；关闭时第一步区块显示「未经过生成模型」；重测沿用 run 的 useGenerator
 - 回归：扩展 `scripts/test-judge-input.ts`（生成输入块、useGenerator 评判对象切换、校验）
 
+### Phase 21: 工作台布局优化（方案 A 手风琴 + 右列 1234）- complete
+- 背景：用户反馈「评测工作台界面感觉有点不太好了左列特别长，右列 caselist 也会出现展示不完全的情况」，要求先出方案；给出方案 A（手风琴分组）/ B（抽屉）+ 右列 4 项优化的概念图后，用户拍板「你先按照 a+1234 直接改吧我看看效果」
+- 方案 A（左列「运行配置」卡 ~1700px 竖排过高）：拆成 4 组可折叠手风琴 `ConfigSection`（标题 + 折叠态摘要行 + 展开内容），① Prompt 与 Dataset / ② 模型与流程 / ③ 输入配置 / ④ 运行参数；①②默认展开、③④默认收起；折叠行摘要：`评测 Prompt N 个 · 生成 xxx · Dataset`、`流程 两步/直接评测 · 生成 xxx · 评测 N 个`、`生成 n/8 · 评测 n/10 · ≤N 字`、`并发 n · 重试 n · 思考 x`
+- 长提示折叠：开关行 hint 保留单行 truncate + title tooltip；「评测 Prompt 规则 / 生成可见规则 / 评测输入规则」长段落收进 `RuleHint`（「规则说明 ▸」点击展开）；生成 Prompt 与 useGenerator 的说明压缩为单行 + title
+- 右列优化 1234：①「说明」列响应式隐藏（`min-[1600px]:table-cell`，右列 <900px 时不占宽，保留 选择/sample_id/类型/严重度/状态/操作）；② 说明列 truncate + `title` tooltip；③ case 表 `thead` sticky（`max-h-[70vh] overflow-auto` 表格滚动容器 + `sticky top-0`）；④ 顶部 3 张摘要卡压成单行紧凑 chips（Prompt/生成 Prompt/Dataset/模型/并发/重试/思考 一段式）
+- 表格 `min-w-[760px]` 降为 `min-w-[560px]`，常规分辨率下不再横向截断
+- 验证：tsc / build 通过、/workbench /runs /models 全 200、dev-server.log 无新报错；标签配平（ConfigSection 4/4、RuleHint 3/3）
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转

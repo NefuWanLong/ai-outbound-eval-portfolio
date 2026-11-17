@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Activity, BarChart3, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
+import { Activity, BarChart3, ChevronDown, ChevronRight, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { cachedGet } from '@/lib/client-cache';
 import {
@@ -212,6 +212,36 @@ function VisibilitySwitch({ checked, onChange, label, disabled }: { checked: boo
   );
 }
 
+/** 左列配置卡可折叠分组：标题 + 折叠态摘要行 + 展开内容 */
+function ConfigSection({ title, summary, open, onToggle, children }: { title: string; summary: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50">
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-bold text-slate-700">{title}</div>
+          <div className="mt-0.5 truncate text-[11px] font-medium text-slate-400" title={summary}>{summary}</div>
+        </div>
+        <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && <div className="space-y-3 border-t border-slate-100 px-3 py-3">{children}</div>}
+    </div>
+  );
+}
+
+/** 长篇规则说明：默认折叠为「规则说明 ▸」一行 */
+function RuleHint({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(!open)} className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-400 transition hover:text-slate-600">
+        <ChevronRight className={`h-3 w-3 transition-transform ${open ? 'rotate-90' : ''}`} />
+        规则说明
+      </button>
+      {open && <div className="mt-1 rounded-md bg-slate-50 px-2 py-1.5 text-[10px] leading-4 text-slate-400">{children}</div>}
+    </div>
+  );
+}
+
 function getCaseStatusMeta(status: string) {
   const map: Record<string, { label: string; tone: 'slate' | 'green' | 'red' | 'amber' | 'blue' }> = {
     ready: { label: '可测试', tone: 'green' },
@@ -279,6 +309,16 @@ export default function WorkbenchPage() {
   const [finishedResult, setFinishedResult] = useState<FinishedResult | null>(null);
   const [finishedCollapsed, setFinishedCollapsed] = useState(false);
   const [runSessionReady, setRunSessionReady] = useState(false);
+  /** 左列配置卡 4 组手风琴展开状态（①②默认展开，③④收起） */
+  const [openSections, setOpenSections] = useState<Record<'prompt' | 'model' | 'input' | 'params', boolean>>({
+    prompt: true,
+    model: true,
+    input: false,
+    params: false,
+  });
+  function toggleSection(key: 'prompt' | 'model' | 'input' | 'params') {
+    setOpenSections((current) => ({ ...current, [key]: !current[key] }));
+  }
 
   async function loadBase(force = false) {
     setMessage('');
@@ -854,61 +894,58 @@ export default function WorkbenchPage() {
         </header>
 
         <div className="px-5 py-5 md:px-8">
-          <section className="mb-5 grid gap-4 lg:grid-cols-3">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-bold text-slate-500">评测模型的 Prompt</div>
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">{selectedPromptList.length} 个</span>
-              </div>
+          <section className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0 font-bold text-slate-400">Prompt</span>
               {selectedPromptList.length === 0 ? (
-                <div className="mt-2 text-xl font-black text-slate-950">未选择</div>
+                <span className="font-semibold text-slate-500">未选择</span>
               ) : (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {selectedPromptList.map((prompt) => {
-                    const categoryLabel = prompt.groupName || prompt.name;
-                    return (
-                      <span
-                        key={prompt.id}
-                        title={`${prompt.groupName ? `${prompt.groupName} · ` : ''}${prompt.name}`}
-                        className={`max-w-full truncate rounded-lg px-2 py-1 text-xs font-bold ${prompt.id === selectedPromptId ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
-                      >
-                        {categoryLabel}
-                        {prompt.groupName && (
-                          <span className={`ml-1 font-medium ${prompt.id === selectedPromptId ? 'text-blue-100' : 'text-slate-400'}`}>· {prompt.name}</span>
-                        )}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-              <div className="mt-2 text-xs text-slate-500">生成 Prompt：{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot（不带 system prompt）'}</div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="text-xs font-bold text-slate-500">当前 Dataset</div>
-              <div className="mt-2 truncate text-xl font-black text-slate-950">{selectedDataset?.name || '未选择'}</div>
-              <div className="mt-1 text-xs text-slate-500">可测试 {stats.ready} / 总计 {stats.total}</div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-bold text-slate-500">选中的模型</div>
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">{selectedModelLabels.length} 个</span>
-              </div>
-              {selectedModelLabels.length === 0 ? (
-                <div className="mt-2 text-xl font-black text-slate-950">未选择</div>
-              ) : (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {selectedModelLabels.map((item) => (
+                selectedPromptList.map((prompt) => {
+                  const categoryLabel = prompt.groupName || prompt.name;
+                  return (
                     <span
-                      key={item.key}
-                      title={`${item.vendor} · ${item.name}`}
-                      className="max-w-full truncate rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700"
+                      key={prompt.id}
+                      title={`${prompt.groupName ? `${prompt.groupName} · ` : ''}${prompt.name}`}
+                      className={`max-w-[160px] truncate rounded-md px-1.5 py-0.5 font-bold ${prompt.id === selectedPromptId ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
                     >
-                      {item.name}
+                      {categoryLabel}
+                      {prompt.groupName && (
+                        <span className={`ml-1 font-medium ${prompt.id === selectedPromptId ? 'text-blue-100' : 'text-slate-400'}`}>· {prompt.name}</span>
+                      )}
                     </span>
-                  ))}
-                </div>
+                  );
+                })
               )}
-              <div className="mt-2 text-xs text-slate-500">Prompt {selectedPromptIds.length || 0} 个 × 模型 {selectedModelLabels.length} 个 / 并发 {concurrency} × / 重试 {retryCount} 次 / 思考 {REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}</div>
+            </div>
+            <div className="hidden h-4 w-px bg-slate-200" />
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="shrink-0 font-bold text-slate-400">Dataset</span>
+              <span className="max-w-[200px] truncate font-semibold text-slate-700" title={selectedDataset?.name || undefined}>{selectedDataset?.name || '未选择'}</span>
+              <span className="shrink-0 text-slate-400">可测试 {stats.ready}/{stats.total}</span>
+            </div>
+            <div className="hidden h-4 w-px bg-slate-200" />
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0 font-bold text-slate-400">模型</span>
+              {selectedModelLabels.length === 0 ? (
+                <span className="font-semibold text-slate-500">未选择</span>
+              ) : (
+                selectedModelLabels.map((item) => (
+                  <span
+                    key={item.key}
+                    title={`${item.vendor} · ${item.name}`}
+                    className="max-w-[140px] truncate rounded-md bg-slate-100 px-1.5 py-0.5 font-bold text-slate-700"
+                  >
+                    {item.name}
+                  </span>
+                ))
+              )}
+            </div>
+            <div className="hidden h-4 w-px bg-slate-200" />
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-500">
+              <span title="第一步生成 Prompt">生成 <b className="text-slate-700">{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot'}</b></span>
+              <span>并发 <b className="text-slate-700">{concurrency}</b></span>
+              <span>重试 <b className="text-slate-700">{retryCount}</b></span>
+              <span>思考 <b className="text-slate-700">{REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}</b></span>
             </div>
           </section>
 
@@ -1077,8 +1114,14 @@ export default function WorkbenchPage() {
           <section className="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
             <aside className="space-y-4 pb-6 xl:pr-1">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <h2 className="mb-4 font-bold">运行配置</h2>
-                <div className="space-y-4">
+                <h2 className="mb-2 px-0.5 font-bold">运行配置</h2>
+                <div className="space-y-2">
+                  <ConfigSection
+                    title="① Prompt 与 Dataset"
+                    summary={`评测 Prompt ${selectedPromptIds.length} 个 · 生成 ${generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot'} · ${selectedDataset?.name || '未选 Dataset'}`}
+                    open={openSections.prompt}
+                    onToggle={() => toggleSection('prompt')}
+                  >
                   <div>
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">生成模型的 Prompt（可选）</div>
@@ -1100,8 +1143,8 @@ export default function WorkbenchPage() {
                         )
                       ))}
                     </select>
-                    <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
-                      第一步生成模型的 system prompt；不选 = 不带 system prompt，直接测模型 zero-shot 能力。
+                    <div className="mt-1 truncate text-[10px] leading-4 text-slate-400" title="第一步生成模型的 system prompt；不选 = 不带 system prompt，直接测模型 zero-shot 能力。">
+                      不选 = zero-shot（不带 system prompt）
                     </div>
                   </div>
 
@@ -1172,9 +1215,9 @@ export default function WorkbenchPage() {
                         </div>
                       </div>
                     )}
-                    <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
+                    <RuleHint>
                       评测 Prompt 必须让模型<b className="text-slate-500">输出评审结论</b>（JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"pass":true/false,"reason":"原因"}'}</code>，或 通过/不通过、正确/错误、goodcase/badcase）；输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。解析不到结论时会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在「通用｜评审模板」分组选用「评审模板（输出结论）」。
-                    </div>
+                    </RuleHint>
                     {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
                         生成 Prompt 与评测 Prompt 选了同一个：第二步会按生成指令继续作答，评不出结论，最终只能回退文本比对。请把评测 Prompt 换成评审类指令。
@@ -1193,21 +1236,22 @@ export default function WorkbenchPage() {
                       {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                     </select>
                   </label>
+                  </ConfigSection>
 
-                  <div className="rounded-xl border border-slate-200 bg-white p-3">
-                    <div className="mb-3 flex items-center justify-between gap-2">
-                      <div className="text-xs font-bold text-slate-500">模型配置</div>
-                      <Badge tone="blue">生成 {useGenerator ? 1 : 0} · 评测 {selectedModels.length}</Badge>
-                    </div>
-
-                    <div className="mb-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                  <ConfigSection
+                    title="② 模型与流程"
+                    summary={`流程 ${useGenerator ? '两步（生成→评测）' : '直接评测'} · 生成 ${useGenerator ? (generatorModel || '未选') : '跳过'} · 评测 ${selectedModels.length} 个`}
+                    open={openSections.model}
+                    onToggle={() => toggleSection('model')}
+                  >
+                    <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1">
                           <span className="text-[11px] font-semibold text-slate-700">是否经过生成模型</span>
                           <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">流程开关</span>
                         </div>
-                        <div className="text-[10px] leading-3.5 text-slate-400">
-                          关闭 = 跳过第一步生成，直接用 case 错误轮次输出（original_text）作为唯一评判对象，单独测试评测模型 + 评测 Prompt 的效果；此时生成模型非必填
+                        <div className="truncate text-[10px] leading-3.5 text-slate-400" title="关闭 = 跳过第一步生成，直接用 case 错误轮次输出（original_text）作为唯一评判对象，单独测试评测模型 + 评测 Prompt 的效果；此时生成模型非必填">
+                          关闭 = 直接用 case 错误输出评测，跳过生成模型
                         </div>
                       </div>
                       <VisibilitySwitch
@@ -1237,45 +1281,12 @@ export default function WorkbenchPage() {
                         Prompt：{generatorPromptId ? (prompts.find((item) => item.id === generatorPromptId)?.name || '已选') : 'zero-shot（不带 system prompt）'}
                       </div>
 
-                      <div className="mt-2.5 border-t border-slate-200 pt-2.5">
-                        <div className="mb-1.5 flex items-center justify-between gap-2">
-                          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">生成可见的 Case 内容</div>
-                          <button
-                            type="button"
-                            onClick={() => setGeneratorFieldVisibility(DEFAULT_GENERATOR_FIELD_VISIBILITY)}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-500 hover:bg-slate-50"
-                          >
-                            仅核心字段
-                          </button>
-                        </div>
-                        <div className="space-y-1">
-                          {GENERATOR_FIELD_VISIBILITY_META.map((meta) => (
-                            <div key={meta.key} className="flex items-center gap-2 rounded-md bg-white px-2 py-1">
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
-                                  {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
-                                </div>
-                                <div className="truncate text-[10px] leading-3.5 text-slate-400" title={meta.hint}>{meta.hint}</div>
-                              </div>
-                              <VisibilitySwitch
-                                checked={generatorFieldVisibility[meta.key]}
-                                onChange={(next) => setGeneratorFieldVisibility((current) => ({ ...current, [meta.key]: next }))}
-                                label={`${meta.label}对生成模型${generatorFieldVisibility[meta.key] ? '可见' : '隐藏'}`}
-                              />
-                            </div>
-                          ))}
-                        </div>
-                        <div className="mt-1.5 text-[10px] leading-4 text-slate-400">
-                          开启 = 该模块作为「case 参考信息」放进生成输入；关闭 = 完全不发给生成模型。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>，当前错的输出 / 期望输出等敏感内容默认隐藏，防止泄漏答案。
-                        </div>
-                      </div>
                     </div>
 
                     <div className="rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                          评测模型配置（第二步）{evalModelOptions.length > 0 ? ` (${evalModelOptions.length})` : ''}
+                          评测模型（第二步）{evalModelOptions.length > 0 ? ` (${evalModelOptions.length})` : ''}
                         </span>
                         <div className="flex items-center gap-1">
                           <button
@@ -1323,108 +1334,155 @@ export default function WorkbenchPage() {
                           );
                         })}
                       </div>
-
-                      <div className="border-t border-slate-200 p-2.5">
-                        <div className="mb-1.5 flex items-center justify-between gap-2">
-                          <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">评测模型输入配置</div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setJudgeFieldVisibility(DEFAULT_JUDGE_FIELD_VISIBILITY);
-                              setJudgeInputMaxChars(DEFAULT_JUDGE_INPUT_MAX_CHARS);
-                            }}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-500 hover:bg-slate-50"
-                          >
-                            一键重置
-                          </button>
-                        </div>
-                        <div className="space-y-1">
-                          {JUDGE_FIELD_VISIBILITY_META.map((meta) => {
-                            // 「生成模型输出」= 经过生成模型时的唯一评判对象，需保持开启；不经过生成模型时置灰（无生成输出）
-                            const toggleDisabled = meta.key === 'generatorOutput' && !useGenerator;
-                            return (
-                            <div key={meta.key} className={`flex items-center gap-2 rounded-md bg-white px-2 py-1 ${toggleDisabled ? 'opacity-50' : ''}`}>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
-                                  {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
-                                  {meta.key === 'generatorOutput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">{useGenerator ? '评判对象' : '无生成输出'}</span>}
-                                  {meta.key === 'generatorInput' && <span className="rounded bg-slate-100 px-1 text-[9px] font-bold text-slate-500 ring-1 ring-slate-200">参考</span>}
-                                </div>
-                                <div className="truncate text-[10px] leading-3.5 text-slate-400" title={meta.hint}>{meta.hint}</div>
-                              </div>
-                              <VisibilitySwitch
-                                checked={toggleDisabled ? true : judgeFieldVisibility[meta.key]}
-                                disabled={toggleDisabled}
-                                onChange={(next) => setJudgeFieldVisibility((current) => ({ ...current, [meta.key]: next }))}
-                                label={`${meta.label}对评测模型${judgeFieldVisibility[meta.key] ? '可见' : '隐藏'}`}
-                              />
-                            </div>
-                            );
-                          })}
-                        </div>
-                        <label className="mt-2 block text-[11px] font-bold text-slate-500">
-                          输入长度上限（字符）
-                          <input
-                            type="number"
-                            min={1}
-                            step={100}
-                            value={judgeInputMaxChars ?? ''}
-                            onChange={(e) => setJudgeInputMaxChars(normalizeJudgeInputMaxChars(e.target.value))}
-                            placeholder="不限制"
-                            className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 placeholder:font-normal placeholder:text-slate-400"
-                          />
-                        </label>
-                        <div className="mt-1.5 text-[10px] leading-4 text-slate-400">
-                          <b className="text-slate-500">待评输出</b>（经过生成模型 = 生成模型输出；不经过 = case 错误轮次输出）为唯一评判对象，恒定包含；开启的模块作为「输入参考」放进评测输入。<b className="text-slate-500">生成模型输入</b>＝第一步生成模型收到的完整输入（参考），<b className="text-slate-500">生成模型输出</b>＝第一步输出（经过生成模型时为评判对象）。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>作参考，「历史对话」「用户输入」至少开启一个。输入超长时先截参考区、保留评判对象完整，并加截断标记；留空 = 不限制长度。
-                        </div>
-                      </div>
                     </div>
-                    <div className="mt-2 text-[11px] leading-4 text-slate-500">
+                    <div className="text-[11px] leading-4 text-slate-500">
                       {selectedModels.length === 0
                         ? '尚未选择评测模型，请勾选第二步要参与评测的模型。'
                         : `第一步生成模型：${generatorModel || '未选'}；将按 Prompt × 评测模型生成多次 Run。`}
                     </div>
-                  </div>
+                  </ConfigSection>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="text-xs font-bold text-slate-500">
-                      并发
-                      <select value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5">
-                        <option>1</option>
-                        <option>3</option>
-                        <option>5</option>
-                        <option>10</option>
-                      </select>
-                    </label>
-                    <label className="text-xs font-bold text-slate-500">
-                      重试
-                      <select value={retryCount} onChange={(e) => setRetryCount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5">
-                        <option>0</option>
-                        <option>1</option>
-                        <option>2</option>
-                      </select>
-                    </label>
-                  </div>
+                  <ConfigSection
+                    title="③ 输入配置"
+                    summary={`生成 ${GENERATOR_FIELD_VISIBILITY_META.filter((m) => generatorFieldVisibility[m.key]).length}/8 开启 · 评测 ${JUDGE_FIELD_VISIBILITY_META.filter((m) => judgeFieldVisibility[m.key]).length}/10${judgeInputMaxChars ? ` · ≤${judgeInputMaxChars} 字` : ' · 不限长'}`}
+                    open={openSections.input}
+                    onToggle={() => toggleSection('input')}
+                  >
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">生成可见的 Case 内容</div>
+                        <button
+                          type="button"
+                          onClick={() => setGeneratorFieldVisibility(DEFAULT_GENERATOR_FIELD_VISIBILITY)}
+                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-500 hover:bg-slate-50"
+                        >
+                          仅核心字段
+                        </button>
+                      </div>
+                      <div className="space-y-1">
+                        {GENERATOR_FIELD_VISIBILITY_META.map((meta) => (
+                          <div key={meta.key} className="flex items-center gap-2 rounded-md bg-white px-2 py-1">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1">
+                                <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
+                                {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
+                              </div>
+                              <div className="truncate text-[10px] leading-3.5 text-slate-400" title={meta.hint}>{meta.hint}</div>
+                            </div>
+                            <VisibilitySwitch
+                              checked={generatorFieldVisibility[meta.key]}
+                              onChange={(next) => setGeneratorFieldVisibility((current) => ({ ...current, [meta.key]: next }))}
+                              label={`${meta.label}对生成模型${generatorFieldVisibility[meta.key] ? '可见' : '隐藏'}`}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <RuleHint>
+                        开启 = 该模块作为「case 参考信息」放进生成输入；关闭 = 完全不发给生成模型。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>，当前错的输出 / 期望输出等敏感内容默认隐藏，防止泄漏答案。
+                      </RuleHint>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">评测模型输入配置</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setJudgeFieldVisibility(DEFAULT_JUDGE_FIELD_VISIBILITY);
+                            setJudgeInputMaxChars(DEFAULT_JUDGE_INPUT_MAX_CHARS);
+                          }}
+                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-500 hover:bg-slate-50"
+                        >
+                          一键重置
+                        </button>
+                      </div>
+                      <div className="space-y-1">
+                        {JUDGE_FIELD_VISIBILITY_META.map((meta) => {
+                          // 「生成模型输出」= 经过生成模型时的唯一评判对象，需保持开启；不经过生成模型时置灰（无生成输出）
+                          const toggleDisabled = meta.key === 'generatorOutput' && !useGenerator;
+                          return (
+                          <div key={meta.key} className={`flex items-center gap-2 rounded-md bg-white px-2 py-1 ${toggleDisabled ? 'opacity-50' : ''}`}>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1">
+                                <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
+                                {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
+                                {meta.key === 'generatorOutput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">{useGenerator ? '评判对象' : '无生成输出'}</span>}
+                                {meta.key === 'generatorInput' && <span className="rounded bg-slate-100 px-1 text-[9px] font-bold text-slate-500 ring-1 ring-slate-200">参考</span>}
+                              </div>
+                              <div className="truncate text-[10px] leading-3.5 text-slate-400" title={meta.hint}>{meta.hint}</div>
+                            </div>
+                            <VisibilitySwitch
+                              checked={toggleDisabled ? true : judgeFieldVisibility[meta.key]}
+                              disabled={toggleDisabled}
+                              onChange={(next) => setJudgeFieldVisibility((current) => ({ ...current, [meta.key]: next }))}
+                              label={`${meta.label}对评测模型${judgeFieldVisibility[meta.key] ? '可见' : '隐藏'}`}
+                            />
+                          </div>
+                          );
+                        })}
+                      </div>
+                      <label className="mt-2 block text-[11px] font-bold text-slate-500">
+                        输入长度上限（字符）
+                        <input
+                          type="number"
+                          min={1}
+                          step={100}
+                          value={judgeInputMaxChars ?? ''}
+                          onChange={(e) => setJudgeInputMaxChars(normalizeJudgeInputMaxChars(e.target.value))}
+                          placeholder="不限制"
+                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 placeholder:font-normal placeholder:text-slate-400"
+                        />
+                      </label>
+                      <RuleHint>
+                        <b className="text-slate-500">待评输出</b>（经过生成模型 = 生成模型输出；不经过 = case 错误轮次输出）为唯一评判对象，恒定包含；开启的模块作为「输入参考」放进评测输入。<b className="text-slate-500">生成模型输入</b>＝第一步生成模型收到的完整输入（参考），<b className="text-slate-500">生成模型输出</b>＝第一步输出（经过生成模型时为评判对象）。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>作参考，「历史对话」「用户输入」至少开启一个。输入超长时先截参考区、保留评判对象完整，并加截断标记；留空 = 不限制长度。
+                      </RuleHint>
+                    </div>
+                  </ConfigSection>
 
-                  <label className="mt-3 block text-xs font-bold text-slate-500">
-                    思考程度
-                    <select
-                      value={reasoningEffort}
-                      onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-medium text-slate-700"
-                    >
-                      {REASONING_EFFORT_OPTIONS.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="mt-1 block text-[11px] font-medium leading-4 text-slate-400">
-                      {REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.note}
-                      {reasoningEffort !== 'default' ? '；已自动放宽输出 token 上限，避免思考挤占最终答案' : ''}
-                    </span>
-                  </label>
+                  <ConfigSection
+                    title="④ 运行参数"
+                    summary={`并发 ${concurrency} · 重试 ${retryCount} · 思考 ${REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}`}
+                    open={openSections.params}
+                    onToggle={() => toggleSection('params')}
+                  >
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="text-xs font-bold text-slate-500">
+                        并发
+                        <select value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                          <option>1</option>
+                          <option>3</option>
+                          <option>5</option>
+                          <option>10</option>
+                        </select>
+                      </label>
+                      <label className="text-xs font-bold text-slate-500">
+                        重试
+                        <select value={retryCount} onChange={(e) => setRetryCount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                          <option>0</option>
+                          <option>1</option>
+                          <option>2</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <label className="block text-xs font-bold text-slate-500">
+                      思考程度
+                      <select
+                        value={reasoningEffort}
+                        onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
+                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-medium text-slate-700"
+                      >
+                        {REASONING_EFFORT_OPTIONS.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="mt-1 block text-[11px] font-medium leading-4 text-slate-400">
+                        {REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.note}
+                        {reasoningEffort !== 'default' ? '；已自动放宽输出 token 上限，避免思考挤占最终答案' : ''}
+                      </span>
+                    </label>
+                  </ConfigSection>
                 </div>
               </div>
 
@@ -1457,16 +1515,16 @@ export default function WorkbenchPage() {
                     <Badge>{selectedCaseIds.length} 已选</Badge>
                   </div>
                 </div>
-                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full min-w-[760px] text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[560px] text-left text-sm">
+                    <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase text-slate-500 shadow-[inset_0_-1px_0_rgba(226,232,240,1)]">
                       <tr>
                         <th className="whitespace-nowrap px-3 py-3">选择</th>
                         <th className="whitespace-nowrap px-3 py-3">sample_id</th>
                         <th className="px-3 py-3">问题类型</th>
                         <th className="whitespace-nowrap px-3 py-3">严重度</th>
                         <th className="whitespace-nowrap px-3 py-3">状态</th>
-                        <th className="px-3 py-3">说明</th>
+                        <th className="hidden px-3 py-3 min-[1600px]:table-cell">说明</th>
                         <th className="whitespace-nowrap px-3 py-3">操作</th>
                       </tr>
                     </thead>
@@ -1491,7 +1549,7 @@ export default function WorkbenchPage() {
                             </td>
                             <td className="whitespace-nowrap px-3 py-3">{item.severity ? <Badge tone={item.severity === '高' ? 'red' : item.severity === '中' ? 'amber' : 'green'}>{item.severity}</Badge> : '-'}</td>
                             <td className="whitespace-nowrap px-3 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
-                            <td className="max-w-xs truncate px-3 py-3 text-slate-500">{item.labelComment || '-'}</td>
+                            <td className="hidden max-w-xs truncate px-3 py-3 text-slate-500 min-[1600px]:table-cell" title={item.labelComment || undefined}>{item.labelComment || '-'}</td>
                             <td className="whitespace-nowrap px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
                           </tr>
                         );
