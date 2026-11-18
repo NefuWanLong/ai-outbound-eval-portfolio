@@ -420,3 +420,7 @@
   - 新增锚点：`#run-actions`（页头按钮组）、`#run-config`（左列配置卡）、`#case-list`（Case List 卡），均 `scroll-mt-4`。
   - 重新引入 Compass 图标。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；`GET /workbench` 200；dev-server.log 无新错误（历史 `selectedModels is not defined` 为旧 HMR 残留，代码中已无裸引用）。
+## 2026-11-18 结果汇总页「准确率」改为「通过率」
+- app/analytics/page.tsx: 按维度视图表头 th「准确率」→「通过率」（行459），对应注释同步（行382），与矩阵视图「Case 通过率」口径对齐
+- 结果汇总页（app/analytics）已无「准确率」残留（grep 验证）
+- 验证：npx tsc --noEmit 通过；pnpm run build 通过；curl /analytics → 200
