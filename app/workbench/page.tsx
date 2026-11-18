@@ -1013,8 +1013,9 @@ export default function WorkbenchPage() {
             )}
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
               <span className="shrink-0 font-bold text-slate-400">评测</span>
+              <span className="shrink-0 text-slate-400">Prompt</span>
               {selectedPromptList.length === 0 ? (
-                <span className="font-semibold text-slate-500">Prompt 未选择</span>
+                <span className="font-semibold text-slate-500">未选择</span>
               ) : (
                 selectedPromptList.map((prompt) => {
                   const categoryLabel = prompt.groupName || prompt.name;
