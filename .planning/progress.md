@@ -326,3 +326,10 @@
 - 实现：
   - app/runs/[id]/page.tsx + components/RunItemDetail.tsx 两处 Badge 统一改为：rounded-md 小圆角、px-2 py-0.5 更紧凑、font-semibold、whitespace-nowrap 防止中文折行、gap-1 统一图标间距；去掉 ring-1 描边（更清爽）；图标 mr-1 移除（由 gap-1 接管）。
 - 验证：tsc --noEmit 0 错误；pnpm build 通过；dev-server.log 真实浏览器 GET /runs/[id]、/workbench 均 200。
+
+## 2026-11-18 屏幕小尺寸兼容性修复
+- **Dataset 管理页（用户截图问题）**：`app/datasets/page.tsx` Case List 表格的「操作」列原来是 `sticky right-0`，小屏横向滚动时右侧固定列叠在「审查状态」列上方，把 approved 徽章盖住（截图中红框）。改为普通列 + `min-w-[120px]`，表格本身有 `min-w-[900px]` + `overflow-x-auto`，小屏时整体横向滚动，不再互相遮挡。
+- **运行详情页**：`app/runs/[id]/page.tsx` 同样的 sticky「操作」列问题（窄屏盖住「耗时」列），同样去掉 sticky + 加 `min-w-[104px]`。
+- **成员管理页**：`app/members/page.tsx` 成员表无 overflow 包裹（userid 长串会撑破布局），包上 `overflow-x-auto` + 表格 `min-w-[640px]`。
+- **风格预览页**：`app/style-preview/page.tsx` 三处固定两栏 grid（`grid-cols-[0.9fr_1.1fr]`、`[0.95fr_1.05fr]`、`[380px_1fr]`）在小屏挤压，改 `grid-cols-1` + `lg:` 恢复两栏；顶部指标 `grid-cols-4` 改 `grid-cols-2 md:grid-cols-4`。
+- **验证**：`npx tsc --noEmit` 通过；`pnpm run build` 通过；7 个页面 curl 均 200；page-health（datasets/style-preview）ok；dev-server.log 无新增报错（line 5391 的 useLayoutEffect 报错为历史遗留）。

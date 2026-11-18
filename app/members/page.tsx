@@ -214,7 +214,8 @@ export default function MembersPage() {
               ) : members.length === 0 ? (
                 <div className="px-5 py-6 text-sm text-slate-500">暂无成员。</div>
               ) : (
-                <table className="w-full text-left text-sm">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-100 text-xs font-semibold uppercase tracking-wide text-slate-400">
                       <th className="px-5 py-3">userid</th>
@@ -267,6 +268,7 @@ export default function MembersPage() {
                     })}
                   </tbody>
                 </table>
+                </div>
               )}
             </section>
           </div>

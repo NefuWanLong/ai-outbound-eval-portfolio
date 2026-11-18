@@ -664,7 +664,7 @@ export default function DatasetsPage() {
                           <th className="whitespace-nowrap px-4 py-2.5 font-semibold">状态</th>
                           <th className="px-4 py-2.5 font-semibold">问题描述</th>
                           <th className="whitespace-nowrap px-4 py-2.5 font-semibold">审查状态</th>
-                          <th className="sticky right-0 z-10 bg-slate-50 px-4 py-2.5 text-right font-semibold shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.08)]">操作</th>
+                          <th className="min-w-[120px] px-4 py-2.5 text-right font-semibold">操作</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -684,7 +684,7 @@ export default function DatasetsPage() {
                               <div className="line-clamp-2 leading-5">{item.labelComment || '-'}</div>
                             </td>
                             <td className="whitespace-nowrap px-4 py-3 align-middle"><ReviewBadge review={item.reviewStatus} /></td>
-                            <td className="sticky right-0 z-10 bg-inherit px-4 py-3 align-middle shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.06)]">
+                            <td className="min-w-[120px] px-4 py-3 align-middle">
                               <div className="flex items-center justify-end gap-1.5">
                                 <button onClick={() => viewCaseDetail(item)} title="查看详情" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
                                   <FileText className="h-3.5 w-3.5" />

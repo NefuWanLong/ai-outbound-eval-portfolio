@@ -87,7 +87,7 @@ function ProfessionalPreview() {
             </button>
           </header>
 
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {metrics.map((item) => (
               <div key={item.label} className="rounded-2xl border border-slate-200 bg-white p-4">
                 <div className="text-xs text-slate-500">{item.label}</div>
@@ -97,7 +97,7 @@ function ProfessionalPreview() {
             ))}
           </div>
 
-          <div className="mt-5 grid grid-cols-[0.9fr_1.1fr] gap-5">
+          <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[0.9fr_1.1fr]">
             <div className="space-y-5">
               <div className="rounded-2xl border border-slate-200 bg-white p-5">
                 <div className="mb-4 flex items-center justify-between">
@@ -210,7 +210,7 @@ function AiToolPreview() {
           </div>
         </header>
 
-        <div className="grid grid-cols-[0.95fr_1.05fr] gap-6">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[0.95fr_1.05fr]">
           <div className="space-y-5">
             <div className="rounded-[28px] border border-white/80 bg-white/75 p-6 shadow-xl shadow-violet-100/50 backdrop-blur">
               <div className="mb-4 inline-flex rounded-full bg-violet-100 px-3 py-1 text-xs font-semibold text-violet-700">Chat Prompt MVP</div>
@@ -303,7 +303,7 @@ function MinimalPreview() {
           </div>
         </header>
 
-        <div className="grid grid-cols-[380px_1fr] gap-6">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(300px,380px)_1fr]">
           <aside className="space-y-4">
             <div className="border border-zinc-300 p-4">
               <div className="mb-3 text-sm font-bold">CONFIG</div>
