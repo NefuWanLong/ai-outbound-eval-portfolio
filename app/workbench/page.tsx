@@ -1391,11 +1391,9 @@ export default function WorkbenchPage() {
                         })}
                       </div>
                     </div>
-                    <div className="text-[11px] leading-4 text-slate-500">
-                      {!judgeModel
-                        ? '尚未选择评测模型，请选择第二步要参与评测的模型。'
-                        : `第一步生成模型：${generatorModel || '未选'}；将按 Prompt × 评测模型 ${selectedModelLabels[0]?.name || judgeModel} 生成 Run。`}
-                    </div>
+                    {!judgeModel && (
+                      <div className="text-[11px] leading-4 text-slate-500">尚未选择评测模型，请选择第二步要参与评测的模型。</div>
+                    )}
                   </ConfigSection>
 
                   <ConfigSection

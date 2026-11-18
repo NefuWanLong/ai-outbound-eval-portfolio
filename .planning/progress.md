@@ -382,3 +382,9 @@
   - 运行 payload 仍为 `models: [judgeModel]`（后端接口不变，数组单元素）。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；dev-server.log 无新增报错；构建产物含 `judge-model` radio。
 - 备注：preview/production 需重新部署后生效。
+
+## 2026-11-18 删除工作台「模型与流程」底部说明文字
+- 需求：删掉「第一步生成模型：ai-call；将按 Prompt × 评测模型 X 生成 Run。」这段说明。
+- 改动（app/workbench/page.tsx ② 模型与流程 ConfigSection 底部）：移除该动态拼接段落，仅在未选择评测模型时保留「尚未选择评测模型，请选择第二步要参与评测的模型。」提示。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；/workbench 返回 200，page-health 通过。
+- 备注：preview/production 需重新部署后可见。
