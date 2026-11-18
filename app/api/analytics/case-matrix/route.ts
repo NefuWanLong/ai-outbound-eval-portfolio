@@ -277,7 +277,11 @@ export async function GET(request: Request) {
         runId: String(row.run_id),
         verdict,
         status,
-        judgeScore: row.judge_score === null || row.judge_score === undefined ? null : Number(row.judge_score),
+        // 与运行详情页同一口径：入库分数为 null 时用当前解析器补出分数（历史数据也能显示分）
+        judgeScore:
+          row.judge_score === null || row.judge_score === undefined
+            ? (judgeVerdict?.score ?? null)
+            : Number(row.judge_score),
         judgeReason: judgeVerdict ? judgeVerdict.reason : null,
         judgeOutput: judgeOutput || null,
         latencyMs: row.latency_ms === null || row.latency_ms === undefined ? null : Number(row.latency_ms),

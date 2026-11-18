@@ -297,16 +297,28 @@ export function buildJudgeInput(
 /**
  * 从第二步评审输出里尽力解析结论：score / pass / reason（原因·理由·说明）。
  *
- * 评测模型的输出格式没有强约束，所以这里按「精确度从高到低」依次尝试：
- * 1. JSON：{"score": N, "pass": true/false, "reason": "…"}，也认 结论/判定/结果/通过/有问题 等中文键；
- * 2. 显式标签行：「结论：有问题」「判定：通过」「是否通过：否」这类，只解析标签后的值；
- * 3. 整段兜底扫描：否认问题（没问题/没有错误/未发现问题）→ 通过；承认问题（有问题/存在错误）
+ * 评测模型的输出格式没有强约束，所以这里按「确定性从高到低」依次尝试：
+ * 1. JSON：{"score": N, "reason": "…"}，也认 得分/分数/评分、pass/通过/有问题、结论/判定 等键；
+ *    只要 JSON 里有可用的 score，就用 score >= JUDGE_PASS_SCORE 判定（分数一票决定，
+ *    避免模型同时给出矛盾的 pass 与 score 时两套口径打架）。
+ * 2. 文本里的分数（score: 7 / 得分：7 / 7 分 / 7/10）：分数是最确定的量化信号，
+ *    直接用阈值比较，不受理由正文里「没有错误」「不通过」等措辞干扰；
+ * 3. 显式标签行：「结论：有问题」「判定：通过」「是否通过：否」这类，只解析标签后的值；
+ * 4. 整段兜底扫描：否认问题（没问题/没有错误/未发现问题）→ 通过；承认问题（有问题/存在错误）
  *    或否定的通过（不通过/不合格）→ 不通过；最后才是笼统的通过/正确/符合。
  *
- * 注意判定词的顺序不能乱：
- * - 「没问题 / 没有问题 / 未发现错误」含「问题 / 错误」二字，必须先于「有问题 / 错误」识别，否则会误判；
+ * 为什么分数排在关键词扫描之前：词表判定天然互相冲突——
+ * - 「没问题 / 没有问题 / 未发现错误」含「问题 / 错误」二字，必须先于「有问题 / 错误」识别；
  * - 「不通过」含「通过」、「不合格」含「合格」，否定式必须先于肯定式识别。
+ * 让模型直接给分后，判定退化成一次数值比较，这层词序陷阱就绕开了。
  */
+
+/**
+ * 通过分数阈值：评审输出里只要给出分数，就用「score >= 阈值」这一个确定的规则判定通过与否。
+ * 数值比较天然没有「不通过含通过」「没问题含问题」这类词表陷阱，比关键词扫描稳定得多，
+ * 因此分数在文本解析里优先级最高（见 parseJudgeVerdict）。与 Prompt 模板里的说明保持一致。
+ */
+export const JUDGE_PASS_SCORE = 6;
 
 /** 允许的"通过"字面量（用于 JSON 字段值的精确匹配） */
 const PASS_TOKENS = [
@@ -337,7 +349,7 @@ const EXPLICIT_FAIL_RE =
  * 注意「没问题 / 没有错误」也含这些词，所以必须在否认问题之后判断。
  */
 const PROBLEM_PRESENT_RE =
-  /(?:存在|出现|有|仍(?:然)?有|依旧有)\s*[^。；;，,！!？?\n]{0,12}(?:问题|错误|异常|失误|缺陷|瑕疵)|问题(?:明显|严重|较多|依然存在|依旧存在)|\b(?:has|have|contains?|there\s+(?:is|are))\b[^.!?\n]{0,40}\b(?:problems?|issues?|errors?|mistakes?)\b/i;
+  /(?:存在|出现|有|包含|仍(?:然)?有|依旧有)\s*[^。；;，,！!？?\n]{0,12}(?:问题|错误|异常|失误|缺陷|瑕疵)|问题(?:明显|严重|较多|依然存在|依旧存在)|\b(?:has|have|contains?|there\s+(?:is|are))\b[^.!?\n]{0,40}\b(?:problems?|issues?|errors?|mistakes?)\b/i;
 /** 「判定通过」：笼统的肯定词放最后 */
 const PASS_RES: RegExp[] = [
   /通过|合格|达标|命中|正确|符合|无异常|没有异常/,
@@ -360,12 +372,92 @@ function coerceScore(v: unknown): number | null {
 }
 
 /**
+ * 分数归一化到 0-10 分制：
+ * - 0 < x < 1 视为比例（如 0.8 → 8，常见于 0-1 打分模型）；
+ * - 10 < x <= 100 视为百分制（如 85 → 8.5），与文本里「85/100」的归一方式一致；
+ * - 超出 0-100 视为不可信（返回 null，不去猜量纲）；
+ * - 其余原样返回，保留两位小数。
+ */
+function normalizeScoreValue(v: unknown): number | null {
+  const raw = coerceScore(v);
+  if (raw === null) return null;
+  if (raw < 0 || raw > 100) return null;
+  const normalized = raw > 0 && raw < 1 ? raw * 10 : raw > 10 ? raw / 10 : raw;
+  return Math.round(normalized * 100) / 100;
+}
+
+/** 在给定正则下取「最后一个有效匹配」的值（结论通常在理由之后，最后一个分数才是最终分） */
+function lastScoreMatch(text: string, pattern: RegExp, pick: (m: RegExpMatchArray) => number | null): number | null {
+  const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
+  const re = new RegExp(pattern.source, flags);
+  const matches: RegExpMatchArray[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    matches.push(m);
+    if (m.index === re.lastIndex) re.lastIndex += 1; // 防零宽匹配死循环
+  }
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    const value = pick(matches[i]);
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+/**
+ * 从自由文本里提取评分（比关键词扫描稳：数值无需处理否定与同义词）。
+ *
+ * 为避免误抓理由里的数字，分数必须锚定在评分语境上：
+ * 1. 关键词 + 分母：「score: 7/10」「得分 85/100」「评分 0.8/1」，按分母归一到 10 分制；
+ * 2. 关键词 + 数值：「score: 7」「得分：7.5」「分数 7」「评分=8」；
+ * 3. 数值 + 「分」：「7 分」「8.5 分」（排除「满分 10 分」这类评分标准描述）。
+ * 每个模式都取「最后一个」有效匹配——理由在前、最终评分在后，最后一个才是定论。
+ */
+function extractScoreFromText(text: string): number | null {
+  const raw = String(text || '');
+  if (!raw.trim()) return null;
+  const toTenScale = (n: number, denom: number): number | null => {
+    if (!Number.isFinite(n) || n < 0) return null;
+    const scaled = denom === 10 ? n : (n / denom) * 10;
+    if (!Number.isFinite(scaled) || scaled < 0 || scaled > 10) return null;
+    return Math.round(scaled * 100) / 100;
+  };
+
+  // 1) 关键词 + 分母：7/10、85/100、0.8/1
+  const ratio = lastScoreMatch(
+    raw,
+    /(?:score|得分|分数|评分)\s*[:：=为是]?\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/i,
+    (m) => toTenScale(Number(m[1]), Number(m[2]))
+  );
+  if (ratio !== null) return ratio;
+
+  // 2) 关键词 + 数值：score: 7、得分：7.5、分数 7
+  const anchored = lastScoreMatch(
+    raw,
+    /(?:score|得分|分数|评分)\s*[:：=为是]?\s*(\d+(?:\.\d+)?)/i,
+    (m) => toTenScale(Number(m[1]), 10)
+  );
+  if (anchored !== null) return anchored;
+
+  // 3) 数值 + 「分」：7 分 / 8.5 分（排除「满分 10 分」）
+  return lastScoreMatch(
+    raw,
+    /(满分\s*)?(\d+(?:\.\d+)?)\s*分(?!钟|别|类|析|段|支|享|配|数)/,
+    (m) => (m[1] ? null : toTenScale(Number(m[2]), 10))
+  );
+}
+
+/**
  * 在给定片段里判断通过 / 不通过 / 无法判断（null）。
  * 顺序：无歧义否定 → 否认问题（没问题/没有错误）→ 整段就是判定词 → 承认问题 → 笼统肯定。
  */
 function scanVerdict(segment: string): boolean | null {
   const s = String(segment || '');
   if (!s.trim()) return null;
+  // 格式模板回显：模型把「通过｜不通过」这种选项清单原样抄了回来，本身不是判定。
+  // 必须显式返回 null（无法判断），否则会被里面的「不通过」抢先命中，让全部 case 判成不通过。
+  if (/(?:通过|合格|正确)\s*[｜|/]\s*(?:不通过|不合格|不正确)|(?:不通过|不合格|不正确)\s*[｜|/]\s*(?:通过|合格|正确)/.test(s)) {
+    return null;
+  }
   if (EXPLICIT_FAIL_RE.test(s)) return false;
   // 「没有问题 / 没有错误」含「问题 / 错误」，必须先于下面的问题词识别
   if (NEGATED_PROBLEM_RES.some((re) => re.test(s))) return true;
@@ -443,7 +535,7 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
   if (jsonMatch) {
     try {
       const obj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
-      const score = coerceScore(obj.score ?? obj['得分'] ?? obj['分数']);
+      const score = normalizeScoreValue(obj.score ?? obj['得分'] ?? obj['分数'] ?? obj['评分']);
       let pass: boolean | null = null;
 
       // 「有问题 / 是否存在问题」语义相反：true = 有问题 = 不通过
@@ -465,7 +557,9 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
         if (typeof verdictValue === 'string') pass = scanVerdict(verdictValue);
         else if (typeof verdictValue === 'boolean') pass = verdictValue;
       }
-      if (pass === null && score !== null) pass = score >= 6;
+      // 有分数时以分数为准（与 Prompt 里「系统只依据 score 判定」的说法一致）：
+      // 模型同时给出 pass 和 score 却互相矛盾时，量化的 score 更可信，也避免两套口径打架。
+      if (score !== null) pass = score >= JUDGE_PASS_SCORE;
       return { score, pass, reason: extractReasonFromObject(obj) ?? extractReasonFromText(text) };
     } catch {
       // JSON 不完整则回退关键词
@@ -473,12 +567,18 @@ export function parseJudgeVerdict(output: string): { score: number | null; pass:
   }
 
   const reason = extractReasonFromText(text);
-  // 先看「结论：X / 判定：X」这类显式标签行（避免原因正文里的「错误」等词干扰判定）
+  // 1) 文本里给出分数 → 直接用「分数 >= 阈值」判定：数值比较最确定，且不受理由里的
+  //    「没有错误」「不通过」等措辞干扰（这些词会让关键词扫描互相打架）。
+  const textScore = extractScoreFromText(text);
+  if (textScore !== null) {
+    return { score: textScore, pass: textScore >= JUDGE_PASS_SCORE, reason };
+  }
+  // 2) 没有分数时，再看「结论：X / 判定：X」这类显式标签行（避免原因正文里的「错误」等词干扰判定）
   for (const line of text.split(/\r?\n/)) {
     const decisive = verdictFromLabeledLine(line);
     if (decisive !== null) return { score: null, pass: decisive, reason };
   }
-  // 再退化成整段扫描（否认问题 → 承认问题 → 笼统肯定）
+  // 3) 最后退化成整段扫描（否认问题 → 承认问题 → 笼统肯定）
   return { score: null, pass: scanVerdict(text), reason };
 }
 
@@ -1032,7 +1132,12 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
     generatorOutput: row.generator_output ? String(row.generator_output) : (row.raw_model_output ? String(row.raw_model_output) : null),
     generatorMatched: row.generator_matched === null || row.generator_matched === undefined ? null : row.generator_matched === true,
     judgeOutput,
-    judgeScore: row.judge_score === null || row.judge_score === undefined ? null : Number(row.judge_score),
+    // 入库的 judge_score 是运行当时解析的；旧数据为 null 时用当前解析器从 judge_output 补出分数，
+    // 这样历史记录的「score」也能显示（解析器升级不需要重跑）。
+    judgeScore:
+      row.judge_score === null || row.judge_score === undefined
+        ? (judgeVerdict?.score ?? null)
+        : Number(row.judge_score),
     judgeReason: judgeVerdict ? judgeVerdict.reason : null,
     predictedLabel: row.predicted_label ? String(row.predicted_label) : null,
     matched,

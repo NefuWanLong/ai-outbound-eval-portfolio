@@ -11,9 +11,10 @@ async function main() {
   const c = new Client({ connectionString: process.env.USER_POSTGRESQL_URL });
   await c.connect();
   const r = await c.query(
-    `select p.name, g.name as group_name from jotl97ayswo1_prompts p
-     join jotl97ayswo1_prompt_groups g on g.id = p.group_id
-     where p.name = '评审模板（输出结论）'`
+    `select p.name, v.version_name, left(v.system_prompt, 60) as head
+       from jotl97ayswo1_prompts p
+       left join jotl97ayswo1_prompt_versions v on v.prompt_id = p.id
+      where p.name = '通用｜评审模板'`
   );
   console.log('seed prompt rows:', JSON.stringify(r.rows));
   await c.end();
@@ -57,6 +58,31 @@ async function main() {
     ['该输出回答准确，未发现明显错误。', '未发现错误=是', true],
     ['There is an obvious problem in the answer.', '英文 there is a problem', false],
     ['The answer is good, no obvious problems.', '英文 no problems', true],
+
+    // 分数优先：评审只给分时，判定退化成 score >= 6 的数值比较
+    ['{"score": 6, "reason": "基本正确"}', 'json score=6 边界通过', true],
+    ['{"score": 5, "reason": "略有瑕疵"}', 'json score=5 不通过', false],
+    ['{"score": 0.8, "reason": "很好"}', 'json 0-1 比例归一', true],
+    ['{"score": 40, "reason": "答非所问"}', 'json 百分制 40 → 4.0', false],
+    ['{"score": 85, "reason": "不错"}', 'json 百分制 85 → 8.5', true],
+    ['{"score": 120}', 'json 超范围不可信', null],
+    ['{"得分": 9}', 'json 中文键 得分', true],
+    ['得分：8', '文本 得分：8', true],
+    ['score: 4\nreason: 答非所问', '文本 score: 4', false],
+    ['综合评分 7/10', '文本 7/10', true],
+    ['综合得分 85/100', '文本 85/100', true],
+    ['按照满分 10 分的标准评判如下。\n得分：8', '满分干扰只取得分', true],
+    ['得分：8 分\n原因：回答准确，没有知识错误', '分数优先于原因里的错误', true],
+    ['按照满分 10 分的标准评判，该回答包含 3 处错误。', '理由数字不当分数', false],
+    ['{"score": 3, "pass": true}', 'json 分数优先于矛盾 pass', false],
+    ['{"score": 9, "pass": false}', 'json 分数优先于矛盾 pass（通过）', true],
+    ['{"pass": true}', 'json 仅 pass 无分数', true],
+    ['{"score": 3, "verdict": "通过"}', 'json 分数优先于矛盾 verdict', false],
+    // 格式模板回显（旧 Prompt 的「输出：通过｜不通过」被模型原样抄回）不能当成判定
+    ['输出：通过｜不通过\n理由：判断依据', '模板占位「通过｜不通过」', null],
+    ['结论：通过 / 不通过', '模板占位「通过 / 不通过」', null],
+    ['输出：通过\n理由：与期望输出一致', '旧 Prompt 正常「输出：通过」', true],
+    ['输出：不通过\n理由：答非所问', '旧 Prompt 正常「输出：不通过」', false],
   ];
   let failed = 0;
   for (const [text, label, expect] of cases) {

@@ -111,8 +111,9 @@ select display, '问题类型「' || display || '」的 Prompt'
 from jotl97ayswo1_problem_type_dict
 where not exists (select 1 from jotl97ayswo1_prompts p where p.name = display);
 
--- 评审 Prompt 模板（第二步评测模型用）：要求输出可解析结论，否则回退文本比对。
--- 与 supabase/migrations/20261116190000_judge_prompt_template.sql 及 lib/prompt-templates.ts 的 JUDGE_PROMPT_TEMPLATE 保持一致。
+-- 评审 Prompt 模板（第二步评测模型用）：让模型只输出分数 + 理由，通过与否由系统按
+-- JUDGE_PASS_SCORE（score >= 6）判定，避免关键词判定（不通过/没问题）互相冲突。
+-- 与 supabase/migrations/20261118120000_judge_prompt_score_first.sql 及 lib/prompt-templates.ts 的 JUDGE_PROMPT_TEMPLATE 保持一致。
 -- 命名与迁移映射保持一致：单元名 = 原分组名「通用｜评审模板」，版本名 = 原 Prompt 名「评审模板（输出结论）」。
 insert into jotl97ayswo1_prompts (name, description, draft_system_prompt)
 select '通用｜评审模板',
@@ -124,17 +125,18 @@ select '通用｜评审模板',
 2. 是否存在知识错误、幻觉、答非所问、重复啰嗦等问题；
 3. 只评判「模型输出」本身，不要评判输入内容。
 
-请只输出如下 JSON（不要输出其他任何内容）：
-{"score": 0到10的整数, "pass": true或false}
+只输出如下 JSON（不要输出其他任何内容）：
+{"score": 0到10的整数, "reason": "简短理由"}
 
-说明：score 为 0-10 分；pass 为是否通过（score >= 6 时为 true，否则 false）。'
+说明：score 越高表示质量越好，>= 6 视为通过（good case），否则视为不通过（bad case）。
+系统只依据 score 判定通过与否，请给出准确、可区分的整数分数。'
 where not exists (select 1 from jotl97ayswo1_prompts where name = '通用｜评审模板');
 
 insert into jotl97ayswo1_prompt_versions (prompt_id, version_name, system_prompt, note, version_type, content_hash)
 select p.id,
        '评审模板（输出结论）',
        p.draft_system_prompt,
-       '通用评审 Prompt 模板：只输出 JSON {"score": 0-10, "pass": true/false} 结论，供系统解析判定命中。',
+       '通用评审 Prompt 模板：只输出 {"score": 0-10, "reason": "…"}，通过与否由系统按 score >= 6 判定。',
        'manual',
        encode(sha256((p.id::text || p.draft_system_prompt)::bytea), 'hex')
 from jotl97ayswo1_prompts p

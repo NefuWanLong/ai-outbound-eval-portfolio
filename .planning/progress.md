@@ -431,3 +431,18 @@
 - components/RunItemDetail.tsx：Case 基础信息「结果」与重测「本次结果」绿标「没问题」→「通过」
 - components/RunItemDetail.tsx：目标轮次区块重做——头部展示「新的回复通过/不通过/失败」Badge + 判定来源（评审判定/文本比对）；内容区依次为 轮次/角色 → user_prompt → 原始回复（original_text）→ 新的回复（生成模型输出，useGenerator=false 时取 original_text，不通过标红底）→ 判别原因（item.judgeReason，由 mapRunItem 读取时用当前解析器重算）+ score
 - 验证：npx tsc --noEmit 通过；pnpm run build 通过；dev server :8000 /runs 200 无报错（:3000 401 为本地无登录态，非页面错误）
+
+## 2026-11-18 评审判定改为「分数制」：模型只输出 score，系统按 score >= 6 判定
+- 动因：判定原本依赖关键词正则（通过/不通过、有问题/没问题），词表天然冲突（「不通过」含「通过」、「没问题」含「问题」）；更早的模板还写成「输出：通过｜不通过」，模型会把两个选项原样抄回，被「不通过」抢先命中 → 全量判不通过。改为让模型给分后，判定退化成一次数值比较。
+- lib/run-utils.ts：
+  - 新增导出常量 `JUDGE_PASS_SCORE = 6`；新增 `normalizeScoreValue`（0-1 比例归一 ×10，超 0-10 视为不可信）、`lastScoreMatch`（取最后一个匹配，防零宽死循环）、`extractScoreFromText`（关键词+分母 7/10、关键词+数值 得分：7.5、N 分；排除「满分 10 分」与缘由里的裸数字）。
+  - `parseJudgeVerdict` 优先级改为：JSON（有 score 即按阈值判定，分数一票决定）→ 文本分数 → 「结论：X」标签行 → 整段关键词兜底。
+  - `scanVerdict` 增加格式模板回显识别：「通过｜不通过」这类选项清单返回 null，不再被「不通过」误命中。
+  - `PROBLEM_PRESENT_RE` 补「包含」：理由里「该回答包含 3 处错误」能判为有问题。
+  - `mapRunItem` / case-matrix 接口：入库 `judge_score` 为 null 时用当前解析器从 judge_output 补出分数，历史记录也能显示 score。
+- lib/prompt-templates.ts：`JUDGE_PROMPT_TEMPLATE` 改为只输出 `{"score": 0到10的整数, "reason": "简短理由"}`，去掉 pass 字段，说明「>= 6 通过」。
+- supabase/migrations/20261118120000_judge_prompt_score_first.sql：按内容分段迁移存量模板（初版 JSON 版 score+pass、更早纯文本版「输出：通过｜不通过」），只更新未被用户编辑过的种子；已在本地库执行成功（prompts 与 prompt_versions 均更新为分数版）。
+- supabase/full-schema.sql：种子同步为分数版模板与新 note 文案。
+- 文案：app/workbench/page.tsx 两处提示、app/runs/[id]/page.tsx 「评审未给出结论」横幅改为「只输出分数 / score >= 6 判定」，并列出兼容写法 得分：7、7/10、7 分。
+- scripts/test-judge-verdict.ts：补分数相关用例（边界 6、0-1 归一、7/10、85/100、满分干扰、理由裸数字、分数优先于矛盾 pass/verdict、模板占位回显、旧 Prompt 正常输出）。
+- 验证：全部用例通过；扫描库内 339 条 judge_output，0 条解析不出结论、64 条解析出分数；`pnpm run build` 通过；/workbench 200。

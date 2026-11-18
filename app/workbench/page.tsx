@@ -1462,7 +1462,7 @@ export default function WorkbenchPage() {
                     </div>
                     {overallAcc === 0 && judgedTotal > 0 && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有评审结论（JSON score/pass 或 通过/不通过、正确/错误），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字一致判为正确。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」），再到运行详情页确认判定来源。
+                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定（分数 <code className="rounded bg-slate-100 px-1">score/得分</code>，或 通过/不通过、正确/错误），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字一致判为正确。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」），再到运行详情页确认判定来源。
                       </div>
                     )}
                   </div>
@@ -1665,7 +1665,7 @@ export default function WorkbenchPage() {
                       </div>
                     )}
                     <RuleHint>
-                      评测 Prompt 必须让模型<b className="text-slate-500">输出评审结论</b>（JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"pass":true/false,"reason":"原因"}'}</code>，或 通过/不通过、正确/错误、goodcase/badcase）；输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。解析不到结论时会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
+                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出分数</b>（如 JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"reason":"原因"}'}</code>），系统按 <code className="rounded bg-slate-100 px-1">score &gt;= 6</code> 判定通过——数值比较比 通过/不通过 关键词更稳；也兼容文本里的 <code className="rounded bg-slate-100 px-1">得分：7</code>、<code className="rounded bg-slate-100 px-1">7/10</code>、<code className="rounded bg-slate-100 px-1">7 分</code>。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。完全解析不到判定时才会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
                     </RuleHint>
                     {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
