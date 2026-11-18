@@ -52,8 +52,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
      left join jotl97ayswo1_cases c on c.id = i.case_db_id
      where i.run_id = $1
      order by
-       regexp_replace(i.case_id, '\\d+', '', 'g') asc,
-       coalesce(nullif(substring(i.case_id from '(\\d+)$'), '')::int, 0) asc,
+       -- 自然排序：把 case_id 里每段数字提取成整型数组逐位比较（case_1041_7 < case_1084_1 < case_1085_1）
+       (select array_agg(m[1]::int) from regexp_matches(i.case_id, '(\\d+)', 'g') m) asc,
        i.case_id asc,
        i.id asc`,
     [id]

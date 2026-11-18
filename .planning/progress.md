@@ -363,3 +363,10 @@
   - 行点击前检查 `window.getSelection()?.toString()`：用户拖选/复制 sample_id 等文本时不触发切换，避免误操作。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；`/workbench` curl 200；page-health ok（HMR websocket open）；dev-server.log 无新增报错。
 - 备注：preview/production 需重新部署后生效。
+
+## 2026-11-18 运行详情页 case 顺序修复
+- 问题：/runs/[id] 结果列表按 case_id 末尾数字（轮次号）排序，case_1084_1 排在 case_1041_7 前面。
+  原排序 SQL 用 substring('(\d+)$') 只取最后一个数字组，前缀 regexp_replace 后无区分度。
+- 修复：app/api/runs/[id]/route.ts 改为自然排序 —— regexp_matches 提取全部数字段成整型数组逐位比较（case 编号优先，其次轮次号），已用真实 run 数据（107 条）验证顺序正确。
+- 前端 /runs/[id]/page.tsx 只有 filter 无 sort，保留 API 顺序；npx tsc --noEmit 通过。
+- 注意：需重新部署后线上可见。
