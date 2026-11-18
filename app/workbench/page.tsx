@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Activity, BarChart3, ChevronDown, ChevronRight, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
+import { Activity, BarChart3, Check, ChevronDown, ChevronRight, Compass, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select, type SelectEntry } from '@/components/Select';
 import { cachedGet } from '@/lib/client-cache';
@@ -71,6 +71,8 @@ const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
 
 /** 左列配置卡手风琴分组键 */
 type SectionKey = 'prompt' | 'model' | 'input' | 'params';
+/** 使用流程步骤：done 由当前配置状态推导，点击可跳到对应区块 */
+type GuideStep = { key: string; label: string; detail: string; done: boolean; target: string; section?: SectionKey };
 
 /** 按使用者分键：不同登录用户各自记录偏好（含手风琴开关状态） */
 function workbenchPrefsKey(userId?: string | null): string {
@@ -369,6 +371,8 @@ export default function WorkbenchPage() {
   function toggleSection(key: SectionKey) {
     setOpenSections((current) => ({ ...current, [key]: !current[key] }));
   }
+  /** 使用流程引导条是否收起（记住状态） */
+  const [guideCollapsed, setGuideCollapsed] = useState(false);
 
   /** 当前登录使用者（偏好按使用者分键记录，互不串扰） */
   const { member: currentUser, loading: userLoading } = useCurrentUser();
@@ -951,6 +955,64 @@ export default function WorkbenchPage() {
     setSelectedCaseIds(allTestableSelected ? [] : testableCaseIds);
   }
 
+  // ---- 使用流程引导：步骤完成度完全由当前配置状态推导 ----
+  const guideSteps: GuideStep[] = [
+    {
+      key: 'dataset',
+      label: '选择 Dataset',
+      detail: selectedDataset ? `${selectedDataset.name} · 可测 ${stats.ready}` : '先选数据集',
+      done: Boolean(selectedDatasetId),
+      target: 'case-list',
+    },
+    {
+      key: 'prompt',
+      label: '选择评测 Prompt',
+      detail: selectedPromptIds.length ? `${selectedPromptIds.length} 个维度` : '至少 1 个',
+      done: selectedPromptIds.length > 0,
+      target: 'run-config',
+      section: 'prompt',
+    },
+    {
+      key: 'model',
+      label: '确认模型与流程',
+      detail: useGenerator ? `${generatorModel ? '生成已选' : '生成未选'} · 评测${judgeModel ? '已选' : '未选'}` : `直接评测 · 评测${judgeModel ? '已选' : '未选'}`,
+      done: Boolean(judgeModel) && (!useGenerator || Boolean(generatorModel)),
+      target: 'run-config',
+      section: 'model',
+    },
+    {
+      key: 'cases',
+      label: '勾选 Case',
+      detail: selectedCaseIds.length ? `已选 ${selectedCaseIds.length} 个` : '或在 Case List 里筛选',
+      done: selectedCaseIds.length > 0,
+      target: 'case-list',
+    },
+    {
+      key: 'run',
+      label: '开始运行',
+      detail: running ? '运行中…' : finishedResult ? '本次已跑完' : '运行选中 / 筛选 / 全部',
+      done: Boolean(finishedResult),
+      target: 'run-actions',
+    },
+  ];
+  // 第一个未完成的步骤 = 当前该做的下一步；全部完成时指向结果
+  const guideNextKey = guideSteps.find((step) => !step.done)?.key ?? 'result';
+  const guideDoneCount = guideSteps.filter((step) => step.done).length;
+
+  function gotoGuideStep(step: GuideStep) {
+    if (step.section) {
+      // 展开对应配置分组，滚动到左列配置卡
+      setOpenSections((current) => ({ ...current, [step.section as SectionKey]: true }));
+      document.getElementById(step.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (step.target === 'run-actions') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    document.getElementById(step.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   return (
     <main className="flex min-h-screen bg-slate-100 text-slate-950">
       <Sidebar />
@@ -961,7 +1023,7 @@ export default function WorkbenchPage() {
               <div className="mb-1 flex items-center gap-2 text-xs font-bold tracking-wide text-blue-700"><Activity className="h-4 w-4" />AI 外呼模型评测平台</div>
               <h1 className="text-2xl font-bold tracking-tight">评测工作台</h1>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div id="run-actions" className="flex flex-wrap gap-2 scroll-mt-4">
               <button onClick={() => run('selected')} disabled={running} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />运行选中</button>
               <button onClick={() => run('filtered')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行筛选</button>
               <button onClick={() => run('all')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行全部</button>
@@ -971,6 +1033,85 @@ export default function WorkbenchPage() {
         </header>
 
         <div className="px-5 py-5 md:px-8">
+          {(() => {
+            const nextStep = guideSteps.find((step) => step.key === guideNextKey);
+            return (
+              <section className="mb-4 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Compass className="h-4 w-4 shrink-0 text-blue-600" />
+                    <span className="text-xs font-bold text-slate-700">使用流程</span>
+                    <span className="text-[11px] font-semibold text-slate-400">{guideDoneCount}/{guideSteps.length} 已完成</span>
+                    {nextStep && (
+                      <span className="truncate text-[11px] font-semibold text-blue-700" title={nextStep.detail}>
+                        下一步：{nextStep.label}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setGuideCollapsed((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 transition hover:text-slate-600"
+                  >
+                    {guideCollapsed ? '展开' : '收起'}
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${guideCollapsed ? '' : 'rotate-180'}`} />
+                  </button>
+                </div>
+                {!guideCollapsed && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    {guideSteps.map((step, index) => {
+                      const isNext = step.key === guideNextKey;
+                      return (
+                        <div key={step.key} className="flex items-center gap-1.5">
+                          {index > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" />}
+                          <button
+                            type="button"
+                            onClick={() => gotoGuideStep(step)}
+                            title={step.detail}
+                            className={[
+                              'inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition',
+                              step.done
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : isNext
+                                  ? 'border-blue-300 bg-blue-50 text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100'
+                                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50',
+                            ].join(' ')}
+                          >
+                            <span
+                              className={[
+                                'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold',
+                                step.done ? 'bg-emerald-500 text-white' : isNext ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500',
+                              ].join(' ')}
+                            >
+                              {step.done ? <Check className="h-2.5 w-2.5" /> : index + 1}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate font-bold">{step.label}</span>
+                              <span className="block truncate text-[10px] font-medium opacity-80">{step.detail}</span>
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+                    {finishedResult ? (
+                      <Link
+                        href={finishedResult.datasetId ? `/runs?datasetId=${finishedResult.datasetId}` : '/runs'}
+                        prefetch
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                      >
+                        查看结果
+                      </Link>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-400">
+                        查看结果
+                      </span>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
           <section className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="shrink-0 font-bold text-slate-400">Dataset</span>
@@ -1193,7 +1334,7 @@ export default function WorkbenchPage() {
           })()}
 
           <section className="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
-            <aside className="space-y-4 pb-6 xl:pr-1">
+            <aside id="run-config" className="scroll-mt-4 space-y-4 pb-6 xl:pr-1">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <h2 className="mb-2 px-0.5 font-bold">运行配置</h2>
                 <div className="space-y-2">
@@ -1542,7 +1683,7 @@ export default function WorkbenchPage() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div id="case-list" className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-3">
                     <h2 className="font-bold">Case List</h2>

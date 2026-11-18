@@ -409,3 +409,14 @@
 - 改动（app/workbench/page.tsx）：删除页面顶部 USAGE_STEPS 常量与页头下方步骤条渲染块；移除随之不再使用的 Compass 图标导入（ChevronRight 仍在手风琴中使用，保留）。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过。
 - 备注：preview/production 需重新部署后可见。
+
+## 工作台「使用流程」改为状态驱动的真实引导
+- 问题：上一版是静态步骤条，没有引导价值（用户质疑后曾误删）。需要的是跟着当前配置状态走的流程。
+- 改动（app/workbench/page.tsx）：
+  - 新增 `GuideStep` 类型与 `guideSteps` 派生（dataset / prompt / model / cases / run 五步），`done` 完全由真实状态推导（selectedDatasetId、selectedPromptIds、judgeModel+generatorModel+useGenerator、selectedCaseIds、finishedResult）。
+  - 第一个未完成步骤即「下一步」，蓝色高亮；已完成步骤绿色打勾；全部完成时「查看结果」变为可点链接（带 datasetId 跳 /runs）。
+  - 每个步骤可点击跳转：展开对应配置手风琴（setOpenSections）并 smooth 滚动到 `#run-config`；dataset/cases 跳 `#case-list`；run 跳 `#run-actions`（页头运行按钮区）。
+  - 顶部显示「已完成 x/5」与「下一步：xxx」；支持收起/展开。
+  - 新增锚点：`#run-actions`（页头按钮组）、`#run-config`（左列配置卡）、`#case-list`（Case List 卡），均 `scroll-mt-4`。
+  - 重新引入 Compass 图标。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；`GET /workbench` 200；dev-server.log 无新错误（历史 `selectedModels is not defined` 为旧 HMR 残留，代码中已无裸引用）。
