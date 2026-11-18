@@ -72,7 +72,7 @@ export async function GET(request: Request) {
     const runIds = rows.map((row) => String(row.id));
     const items = runIds.length
       ? await queryRows<Record<string, unknown>>(
-          `select run_id, status, matched, judge_output
+          `select run_id, status, matched, judge_verdict, judge_output
            from jotl97ayswo1_evaluation_run_items
            where run_id = any($1::uuid[])`,
           [runIds]
@@ -95,6 +95,10 @@ export async function GET(request: Request) {
       model: string;
       matched: number;
       mismatched: number;
+      /** 无法判断（-1） */
+      undecided: number;
+      /** 无法评测（/）：解析失败 + API 失败 */
+      unscorable: number;
       parseFailed: number;
       apiFailed: number;
       actualCases: number;
@@ -149,6 +153,8 @@ export async function GET(request: Request) {
         model: row.model as string,
         matched: stats.matchedCases,
         mismatched: stats.mismatchedCases,
+        undecided: stats.undecidedCases,
+        unscorable: stats.unscorableCases,
         parseFailed: stats.parseFailedCases,
         apiFailed: stats.apiFailedCases,
         actualCases: stats.actualCases,

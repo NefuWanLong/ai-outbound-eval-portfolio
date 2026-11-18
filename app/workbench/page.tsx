@@ -48,11 +48,11 @@ type ProblemTypeDict = {
   sortOrder: number;
   enabled: boolean;
 };
-type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; originalText?: string | null };
-type Run = { id: string; matrixBatchId?: string | null; batchKey?: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
+type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; judgeVerdictCode?: '1' | '0' | '-1' | '/' | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; originalText?: string | null };
+type Run = { id: string; matrixBatchId?: string | null; batchKey?: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; undecidedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
 type RunMeta = { id: string; promptId?: string; promptName?: string; model?: string };
-type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; model: string; totalRuns?: number; runIds?: string[]; runs?: RunMeta[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; parseFailedCases?: number; completedRuns?: number };
-type PromptProgress = { key: string; promptName: string; model?: string; matched: number; mismatched: number; parseFailed: number; failed: number; completed: number; total: number };
+type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; model: string; totalRuns?: number; runIds?: string[]; runs?: RunMeta[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; undecidedCases?: number; parseFailedCases?: number; completedRuns?: number };
+type PromptProgress = { key: string; promptName: string; model?: string; matched: number; mismatched: number; undecided: number; parseFailed: number; failed: number; completed: number; total: number };
 type FinishedResult = {
   finishedAt: number;
   datasetId: string;
@@ -61,6 +61,7 @@ type FinishedResult = {
   total: number;
   matched: number;
   mismatched: number;
+  undecided: number;
   parseFailed: number;
   failed: number;
   firstRunId?: string;
@@ -186,6 +187,7 @@ type RunProgressState = {
   completed: number;
   matched: number;
   mismatched: number;
+  undecided: number;
   parseFailed: number;
   failed: number;
 };
@@ -394,6 +396,7 @@ export default function WorkbenchPage() {
     completed: number;
     matched: number;
     mismatched: number;
+    undecided: number;
     parseFailed: number;
     failed: number;
   } | null>(null);
@@ -721,6 +724,7 @@ export default function WorkbenchPage() {
           const meta = runMetaList.find((entry) => entry.id === run?.id) || runMetaList[index];
           const matched = Number(item.matched || 0);
           const mismatched = Number(item.mismatched || 0);
+          const undecided = Number(item.undecided || 0);
           const parseFailed = Number(item.parseFailed || 0);
           const failed = Number(item.failed || 0);
           return {
@@ -729,6 +733,7 @@ export default function WorkbenchPage() {
             model: meta?.model || run?.model,
             matched,
             mismatched,
+            undecided,
             parseFailed,
             failed,
             completed: Number(item.completed || 0) + parseFailed + failed,
@@ -745,15 +750,18 @@ export default function WorkbenchPage() {
             completed: acc.completed + Number(item.completed || 0) + Number(item.parseFailed || 0) + Number(item.failed || 0),
             matched: acc.matched + Number(item.matched || 0),
             mismatched: acc.mismatched + Number(item.mismatched || 0),
+            undecided: acc.undecided + Number(item.undecided || 0),
             parseFailed: acc.parseFailed + Number(item.parseFailed || 0),
             failed: acc.failed + Number(item.failed || 0),
           }),
-          { total: 0, running: 0, pending: 0, completed: 0, matched: 0, mismatched: 0, parseFailed: 0, failed: 0 }
+          { total: 0, running: 0, pending: 0, completed: 0, matched: 0, mismatched: 0, undecided: 0, parseFailed: 0, failed: 0 }
         );
         const completedCases = aggregateProgress.completed;
         const runningCases = aggregateProgress.running;
         const pendingCases = aggregateProgress.pending;
         const matchedCases = aggregateProgress.matched;
+        const undecidedCases = aggregateProgress.undecided;
+        // 失败 = 0 有问题 + 无法评测（解析/API 失败）；-1 无法判断单列，不计入失败
         const failedCases = aggregateProgress.mismatched + aggregateProgress.parseFailed + aggregateProgress.failed;
         const parseFailedCases = aggregateProgress.parseFailed;
         const completedRuns = runs.filter((run) => run.status === 'completed' || run.status === 'failed').length;
@@ -768,6 +776,7 @@ export default function WorkbenchPage() {
           pendingCases,
           matchedCases,
           failedCases,
+          undecidedCases,
           parseFailedCases,
           completedRuns,
         } : current);
@@ -784,6 +793,7 @@ export default function WorkbenchPage() {
             total: aggregateProgress.total,
             matched: aggregateProgress.matched,
             mismatched: aggregateProgress.mismatched,
+            undecided: aggregateProgress.undecided,
             parseFailed: aggregateProgress.parseFailed,
             failed: aggregateProgress.failed,
             firstRunId: firstRun?.id || metaSnapshot?.runIds?.[0],
@@ -942,7 +952,7 @@ export default function WorkbenchPage() {
     const totalRuns = matrixPrompts.length * matrixModels.length;
     setRunning(true);
     setFinishedResult(null);
-    setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, parseFailed: 0, failed: 0 });
+    setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, undecided: 0, parseFailed: 0, failed: 0 });
     setPromptProgress([]);
     setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), model: matrixModels.join(', ') });
     setMessage(
@@ -1359,6 +1369,7 @@ export default function WorkbenchPage() {
               completed: runningMeta.completedCases || 0,
               matched: runningMeta.matchedCases || 0,
               mismatched: 0,
+              undecided: runningMeta.undecidedCases || 0,
               parseFailed: runningMeta.parseFailedCases || 0,
               failed: 0,
             };
@@ -1374,14 +1385,15 @@ export default function WorkbenchPage() {
                     </div>
                     <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次 / 已运行 {elapsedSeconds}s</div>
                   </div>
-                  <div className="grid grid-cols-4 gap-2 text-center text-xs font-bold text-slate-600 md:grid-cols-7">
+                  <div className="grid grid-cols-4 gap-2 text-center text-xs font-bold text-slate-600 md:grid-cols-8">
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.total}</div><div>总数</div></div>
                     <div className="rounded-xl bg-blue-50 px-3 py-2 text-blue-700"><div className="text-lg">{done}</div><div>完成</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700"><div className="text-lg">{progress.running}</div><div>运行中</div></div>
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.pending}</div><div>待运行</div></div>
-                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700"><div className="text-lg">{progress.matched}</div><div>没问题</div></div>
-                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700"><div className="text-lg">{progress.mismatched}</div><div>有问题</div></div>
-                    <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.failed}</div><div>失败</div></div>
+                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700" title="1 = 没问题"><div className="text-lg">{progress.matched}</div><div>1 · 没问题</div></div>
+                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700" title="0 = 有问题"><div className="text-lg">{progress.mismatched}</div><div>0 · 有问题</div></div>
+                    <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700" title="-1 = 无法判断（信息不足，不计入通过率）"><div className="text-lg">{progress.undecided}</div><div>-1 · 无法判断</div></div>
+                    <div className="rounded-xl bg-slate-100 px-3 py-2 text-slate-600" title="/ = 无法评测（解析失败 + API 失败，不计入通过率）"><div className="text-lg">{progress.failed + progress.parseFailed}</div><div>/ · 无法评测</div></div>
                   </div>
                 </div>
                 {promptProgress.length > 1 && (
@@ -1401,9 +1413,10 @@ export default function WorkbenchPage() {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
                               {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
-                              <span className="text-emerald-600">没问题 {item.matched}</span>
-                              <span className="text-rose-600">有问题 {item.mismatched}</span>
-                              {(item.parseFailed + item.failed) > 0 && <span className="text-amber-600">异常 {item.parseFailed + item.failed}（不计权重）</span>}
+                              <span className="text-emerald-600">1 · 没问题 {item.matched}</span>
+                              <span className="text-rose-600">0 · 有问题 {item.mismatched}</span>
+                              {item.undecided > 0 && <span className="text-amber-600">-1 · 无法判断 {item.undecided}</span>}
+                              {(item.parseFailed + item.failed) > 0 && <span className="text-slate-500">/ · 无法评测 {item.parseFailed + item.failed}</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
                             </div>
                           </div>
@@ -1428,7 +1441,7 @@ export default function WorkbenchPage() {
           {!running && finishedResult && (() => {
             const judgedTotal = finishedResult.matched + finishedResult.mismatched;
             const overallAcc = judgedTotal > 0 ? Math.round((finishedResult.matched / judgedTotal) * 100) : null;
-            const anomalies = finishedResult.parseFailed + finishedResult.failed;
+            const unscorable = finishedResult.parseFailed + finishedResult.failed;
             if (finishedCollapsed) {
               return (
                 <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-white px-4 py-2.5 shadow-sm">
@@ -1458,11 +1471,11 @@ export default function WorkbenchPage() {
                       {finishedResult.totalRuns} 组 Run · {finishedResult.total} 个 case 调用 · 整体准确率 {overallAcc === null ? '—' : `${overallAcc}%`}
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
-                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}没问题 {finishedResult.matched} · 有问题 {finishedResult.mismatched}{anomalies > 0 ? ` · 异常 ${anomalies}（不计权重）` : ''}
+                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}1 没问题 {finishedResult.matched} · 0 有问题 {finishedResult.mismatched}{finishedResult.undecided > 0 ? ` · -1 无法判断 ${finishedResult.undecided}` : ''}{unscorable > 0 ? ` · / 无法评测 ${unscorable}` : ''}（-1 与 / 不计入准确率）
                     </div>
                     {overallAcc === 0 && judgedTotal > 0 && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定（分数 <code className="rounded bg-slate-100 px-1">score/得分</code>，或 通过/不通过、正确/错误），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字一致判为正确。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」），再到运行详情页确认判定来源。
+                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定码（<code className="rounded bg-slate-100 px-1">1 / 0 / -1 / /</code>），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字一致判为正确。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」，要求只输出 <code className="rounded bg-slate-100 px-1">{'{"verdict": 1}'}</code>），再到运行详情页确认判定来源。
                       </div>
                     )}
                   </div>
@@ -1495,9 +1508,10 @@ export default function WorkbenchPage() {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
                               {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
-                              <span className="text-emerald-600">没问题 {item.matched}</span>
-                              <span className="text-rose-600">有问题 {item.mismatched}</span>
-                              {(item.parseFailed + item.failed) > 0 && <span className="text-amber-600">异常 {item.parseFailed + item.failed}（不计权重）</span>}
+                              <span className="text-emerald-600">1 · 没问题 {item.matched}</span>
+                              <span className="text-rose-600">0 · 有问题 {item.mismatched}</span>
+                              {item.undecided > 0 && <span className="text-amber-600">-1 · 无法判断 {item.undecided}</span>}
+                              {(item.parseFailed + item.failed) > 0 && <span className="text-slate-500">/ · 无法评测 {item.parseFailed + item.failed}</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
                             </div>
                           </div>
@@ -1665,7 +1679,7 @@ export default function WorkbenchPage() {
                       </div>
                     )}
                     <RuleHint>
-                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出分数</b>（如 JSON <code className="rounded bg-slate-100 px-1">{'{"score":0-10,"reason":"原因"}'}</code>），系统按 <code className="rounded bg-slate-100 px-1">score &gt;= 6</code> 判定通过——数值比较比 通过/不通过 关键词更稳；也兼容文本里的 <code className="rounded bg-slate-100 px-1">得分：7</code>、<code className="rounded bg-slate-100 px-1">7/10</code>、<code className="rounded bg-slate-100 px-1">7 分</code>。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。完全解析不到判定时才会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
+                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出四态判定码</b>：<code className="rounded bg-slate-100 px-1">1</code> 没问题 / <code className="rounded bg-slate-100 px-1">0</code> 有问题 / <code className="rounded bg-slate-100 px-1">-1</code> 无法判断 / <code className="rounded bg-slate-100 px-1">/</code> 无法评测（如 JSON <code className="rounded bg-slate-100 px-1">{'{"verdict":1,"reason":"原因"}'}</code>）。系统按判定码归类，<code className="rounded bg-slate-100 px-1">-1</code> 与 <code className="rounded bg-slate-100 px-1">/</code> 不计入通过率；也兼容整段只输出一个判定码、<code className="rounded bg-slate-100 px-1">结论：1</code> 标签行，以及历史的分数 / 通过不通过写法。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。完全解析不到判定时才会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
                     </RuleHint>
                     {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">

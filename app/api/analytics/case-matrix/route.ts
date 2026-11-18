@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { guardMember } from '@/lib/current-user';
 import { resolveItemVerdict } from '@/lib/run-utils';
+import type { VerdictCode } from '@/lib/verdict';
 
 /**
  * 结果汇总 · 按 Case 视图（单 case × 多维度）
@@ -25,13 +26,16 @@ type DimensionMeta = {
   coverage: number;
   passed: number;
   failed: number;
-  abnormal: number;
+  /** 无法判断（-1） */
+  undecided: number;
+  /** 无法评测（/） */
+  unscorable: number;
 };
 
 type CaseCell = {
   runId: string;
-  /** 判定：pass / fail / abnormal（解析失败 / API 失败 / 未判定） */
-  verdict: 'pass' | 'fail' | 'abnormal';
+  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
+  verdict: VerdictCode;
   status: string;
   judgeScore: number | null;
   judgeReason: string | null;
@@ -50,7 +54,8 @@ type CaseRow = {
   /** 通过的维度数 / 判定的维度数 */
   passed: number;
   failed: number;
-  abnormal: number;
+  undecided: number;
+  unscorable: number;
   /** 全维度是否都通过（true = 无问题） */
   allPassed: boolean;
   /** caseId → 维度 runId → cell */
@@ -76,16 +81,19 @@ type MatrixResponse = {
     problemCases: number;
     /** 其中「有问题」里全部是确定不通过（无异常）的 case 数 */
     failedCases: number;
-    /** 其中「有问题」里包含异常/未判定（解析失败、API 失败）的 case 数 */
+    /** 其中「有问题」里包含无法判断 / 无法评测的 case 数 */
     abnormalCases: number;
     /** 判定格总数 = Σ 每个 case 实际跑过的维度数 */
     totalCells: number;
     passCells: number;
     failCells: number;
-    abnormalCells: number;
+    /** 无法判断（-1）的判定格数 */
+    undecidedCells: number;
+    /** 无法评测（/）的判定格数 */
+    unscorableCells: number;
     /** case 级通过率 = cleanCases / caseCount（0~1，无数据为 null） */
     casePassRate: number | null;
-    /** 判定格级通过率 = passCells / totalCells（0~1，无数据为 null） */
+    /** 判定格级通过率 = passCells / 有效判定格数（不含无法判断 / 无法评测） */
     cellPassRate: number | null;
   };
 };
@@ -156,7 +164,8 @@ export async function GET(request: Request) {
           totalCells: 0,
           passCells: 0,
           failCells: 0,
-          abnormalCells: 0,
+          undecidedCells: 0,
+          unscorableCells: 0,
           casePassRate: null,
           cellPassRate: null,
         },
@@ -190,6 +199,7 @@ export async function GET(request: Request) {
               i.status,
               i.status as item_status,
               i.matched,
+              i.judge_verdict,
               i.judge_output,
               i.judge_score,
               i.latency_ms,
@@ -223,7 +233,8 @@ export async function GET(request: Request) {
         coverage: 0,
         passed: 0,
         failed: 0,
-        abnormal: 0,
+        undecided: 0,
+        unscorable: 0,
       });
     }
     const dimensions = Array.from(dimensionMap.values());
@@ -253,7 +264,8 @@ export async function GET(request: Request) {
           labelComment: row.label_comment ? String(row.label_comment) : null,
           passed: 0,
           failed: 0,
-          abnormal: 0,
+          undecided: 0,
+          unscorable: 0,
           allPassed: true,
           cells: {},
         };
@@ -262,16 +274,11 @@ export async function GET(request: Request) {
 
       const status = String(row.item_status || '');
       // 判定口径与运行详情页一致（同一个 resolveItemVerdict）：
-      // 优先用当前解析器重新解析评审输出，未给出结论时才回退入库的文本比对结果
+      // 优先用当前解析器重新解析评审输出，未给出结论时才回退入库结果
       const resolved = resolveItemVerdict(row);
       const judgeOutput = resolved.judgeOutput || '';
       const judgeVerdict = resolved.judgeVerdict;
-      const matched = resolved.matched;
-      let verdict: CaseCell['verdict'];
-      if (status === 'failed' || status === 'parse_failed') verdict = 'abnormal';
-      else if (matched === true) verdict = 'pass';
-      else if (matched === false) verdict = 'fail';
-      else verdict = 'abnormal';
+      const verdict: VerdictCode = resolved.code;
 
       entry.cells[String(row.run_id)] = {
         runId: String(row.run_id),
@@ -288,26 +295,28 @@ export async function GET(request: Request) {
         errorMessage: row.error_message ? String(row.error_message) : null,
       };
 
-      if (verdict === 'pass') entry.passed += 1;
-      else if (verdict === 'fail') entry.failed += 1;
-      else entry.abnormal += 1;
+      if (verdict === '1') entry.passed += 1;
+      else if (verdict === '0') entry.failed += 1;
+      else if (verdict === '-1') entry.undecided += 1;
+      else entry.unscorable += 1;
 
-      // 维度侧统计：每个维度跑到多少 case、其中通过/不通过/异常各多少
+      // 维度侧统计：每个维度跑到多少 case、其中四态各多少
       const dimStat = dimensionMap.get(String(row.run_id));
       if (dimStat) {
         dimStat.coverage += 1;
-        if (verdict === 'pass') dimStat.passed += 1;
-        else if (verdict === 'fail') dimStat.failed += 1;
-        else dimStat.abnormal += 1;
+        if (verdict === '1') dimStat.passed += 1;
+        else if (verdict === '0') dimStat.failed += 1;
+        else if (verdict === '-1') dimStat.undecided += 1;
+        else dimStat.unscorable += 1;
       }
     }
 
     const cases = Array.from(caseMap.values())
-      .map((entry) => ({ ...entry, allPassed: entry.failed === 0 && entry.abnormal === 0 }))
+      .map((entry) => ({ ...entry, allPassed: entry.failed === 0 && entry.undecided === 0 && entry.unscorable === 0 }))
       .sort((a, b) => {
         // 有问题的 case 排前面；问题维度多的更靠前；再按 caseId 自然序
-        const aProblems = a.failed + a.abnormal;
-        const bProblems = b.failed + b.abnormal;
+        const aProblems = a.failed + a.undecided + a.unscorable;
+        const bProblems = b.failed + b.undecided + b.unscorable;
         if (aProblems !== bProblems) return bProblems - aProblems;
         return a.caseId.localeCompare(b.caseId, 'zh-CN', { numeric: true });
       });
@@ -323,12 +332,15 @@ export async function GET(request: Request) {
       summary: (() => {
         const cleanCases = cases.filter((item) => item.allPassed).length;
         const problemList = cases.filter((item) => !item.allPassed);
-        const failedCases = problemList.filter((item) => item.abnormal === 0).length;
+        // 纯「有问题」（0）且没有无法判断 / 无法评测的 case
+        const failedCases = problemList.filter((item) => item.undecided === 0 && item.unscorable === 0).length;
         const abnormalCases = problemList.length - failedCases;
         const passCells = cases.reduce((sum, item) => sum + item.passed, 0);
         const failCells = cases.reduce((sum, item) => sum + item.failed, 0);
-        const abnormalCells = cases.reduce((sum, item) => sum + item.abnormal, 0);
-        const totalCells = passCells + failCells + abnormalCells;
+        const undecidedCells = cases.reduce((sum, item) => sum + item.undecided, 0);
+        const unscorableCells = cases.reduce((sum, item) => sum + item.unscorable, 0);
+        const totalCells = passCells + failCells + undecidedCells + unscorableCells;
+        const decisiveCells = passCells + failCells;
         return {
           caseCount: cases.length,
           dimensionCount: dimensions.length,
@@ -339,9 +351,10 @@ export async function GET(request: Request) {
           totalCells,
           passCells,
           failCells,
-          abnormalCells,
+          undecidedCells,
+          unscorableCells,
           casePassRate: cases.length > 0 ? cleanCases / cases.length : null,
-          cellPassRate: totalCells > 0 ? passCells / totalCells : null,
+          cellPassRate: decisiveCells > 0 ? passCells / decisiveCells : null,
         };
       })(),
     };

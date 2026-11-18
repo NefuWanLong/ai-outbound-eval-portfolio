@@ -16,6 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
        r.actual_run_cases,
        r.matched_cases,
        r.mismatched_cases,
+       r.undecided_cases,
        r.parse_failed_cases,
        r.api_failed_cases,
        r.skipped_cases,
@@ -29,8 +30,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
        count(*) filter (where i.status = 'completed')::int as completed_items,
        count(*) filter (where i.status = 'parse_failed')::int as parse_failed_items,
        count(*) filter (where i.status = 'failed')::int as failed_items,
-       count(*) filter (where i.matched is true)::int as matched_items,
-       count(*) filter (where i.matched is false)::int as mismatched_items
+       count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '-1' end) = '1')::int as matched_items,
+       count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '-1' end) = '0')::int as mismatched_items,
+       -- 四态判定码口径（与 lib/verdict.ts / run-utils 的读取路径一致）：
+       -- 判定码优先，旧数据按 matched 反推；失败 / 无可评输出一律算「/ 无法评测」
+       count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '-1' end) = '-1')::int as undecided_items
      from jotl97ayswo1_evaluation_runs r
      left join jotl97ayswo1_evaluation_run_items i on i.run_id = r.id
      where r.id = $1
@@ -49,6 +53,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       actualRunCases: Number(run.actual_run_cases || 0),
       matchedCases: Number(run.matched_cases || 0),
       mismatchedCases: Number(run.mismatched_cases || 0),
+      undecidedCases: Number(run.undecided_cases || 0),
       parseFailedCases: Number(run.parse_failed_cases || 0),
       apiFailedCases: Number(run.api_failed_cases || 0),
       skippedCases: Number(run.skipped_cases || 0),
@@ -63,6 +68,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       completed: Number(run.completed_items || 0),
       matched: Number(run.matched_items || 0),
       mismatched: Number(run.mismatched_items || 0),
+      undecided: Number(run.undecided_items || 0),
       parseFailed: Number(run.parse_failed_items || 0),
       failed: Number(run.failed_items || 0),
     },

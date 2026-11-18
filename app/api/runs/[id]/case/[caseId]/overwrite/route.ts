@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryOne, query } from '@/lib/db';
 import { mapRunItem, refreshRunCounts } from '@/lib/run-utils';
 import { guardAdmin } from '@/lib/current-user';
+import { coerceVerdictCode, matchedToCode, type VerdictCode } from '@/lib/verdict';
 
 /**
  * 用重测结果覆盖 run 里该 case 的既有明细。
@@ -32,8 +33,15 @@ export async function POST(
 
   const generatorOutput = result.generatorOutput != null ? String(result.generatorOutput) : null;
   const judgeOutput = result.judgeOutput != null ? String(result.judgeOutput) : null;
-  const matched = result.matched === true ? true : result.matched === false ? false : null;
   const status = ['completed', 'failed', 'parse_failed'].includes(String(result.status)) ? String(result.status) : 'completed';
+  // 判定码是权威存储值：优先取重测返回的 verdictCode，缺省时按 matched 反推；
+  // 失败 / 无可评输出一律落成「/ 无法评测」，与写入路径口径一致
+  const verdictCode: VerdictCode =
+    status === 'failed' || status === 'parse_failed'
+      ? '/'
+      : (coerceVerdictCode(result.verdictCode) ?? matchedToCode(result.matched === true ? true : result.matched === false ? false : null));
+  const matched =
+    verdictCode === '1' ? true : verdictCode === '0' ? false : null;
 
   await query(
     `update jotl97ayswo1_evaluation_run_items set
@@ -42,6 +50,7 @@ export async function POST(
        generator_matched = $4,
        judge_output = $5,
        judge_score = $6,
+       judge_verdict = $12,
        predicted_label = $3,
        matched = $7,
        status = $8,
@@ -60,6 +69,7 @@ export async function POST(
       Number.isFinite(Number(result.latencyMs)) ? Math.round(Number(result.latencyMs)) : null,
       Number.isFinite(Number(result.retryAttempts)) ? Math.round(Number(result.retryAttempts)) : 0,
       result.errorMessage ? String(result.errorMessage) : null,
+      verdictCode,
     ]
   );
 

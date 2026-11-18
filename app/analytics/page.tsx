@@ -24,6 +24,10 @@ type RunRow = {
   model: string;
   matched: number;
   mismatched: number;
+  /** 无法判断（-1）：评审跑通但信息不足 */
+  undecided: number;
+  /** 无法评测（/）：解析失败 + API 失败 */
+  unscorable: number;
   parseFailed: number;
   apiFailed: number;
   actualCases: number;
@@ -343,17 +347,18 @@ export default function AnalyticsPage() {
   );
 }
 
-// 结果构成：两步评测（生成 → 评审）下按 没问题 / 有问题 / 异常 展示明细构成
+// 结果构成：两步评测（生成 → 评审）下按四态判定码 1 / 0 / -1 / / 展示明细构成
 function ResultBreakdown({ run }: { run: RunRow }) {
-  const total = run.matched + run.mismatched + run.parseFailed + run.apiFailed;
+  const total = run.matched + run.mismatched + run.undecided + run.parseFailed + run.apiFailed;
   if (total === 0) {
     return <div className="text-xs text-slate-400">该次运行没有可统计的评测明细。</div>;
   }
   const segs = [
-    { label: '没问题', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
-    { label: '有问题', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
-    { label: '解析异常', value: run.parseFailed, cls: 'bg-amber-400', text: 'text-amber-600' },
-    { label: 'API 异常', value: run.apiFailed, cls: 'bg-slate-400', text: 'text-slate-500' },
+    { label: '1 · 没问题', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
+    { label: '0 · 有问题', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
+    { label: '-1 · 无法判断', value: run.undecided, cls: 'bg-amber-400', text: 'text-amber-600' },
+    { label: '/ · 解析失败', value: run.parseFailed, cls: 'bg-slate-300', text: 'text-slate-500' },
+    { label: '/ · API 失败', value: run.apiFailed, cls: 'bg-slate-500', text: 'text-slate-600' },
   ].filter((s) => s.value > 0);
   return (
     <div className="flex flex-wrap items-start gap-5">
@@ -457,9 +462,10 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
               <th className="px-5 py-3">Prompt</th>
               <th className="px-5 py-3">模型</th>
               <th className="px-5 py-3">通过率</th>
-              <th className="px-5 py-3 text-right">没问题</th>
-              <th className="px-5 py-3 text-right">有问题</th>
-              <th className="px-5 py-3 text-right">异常</th>
+              <th className="px-5 py-3 text-right">1 · 没问题</th>
+              <th className="px-5 py-3 text-right">0 · 有问题</th>
+              <th className="px-5 py-3 text-right">-1 · 无法判断</th>
+              <th className="px-5 py-3 text-right">/ · 无法评测</th>
               <th className="px-5 py-3 text-right">评测次数</th>
               <th className="px-5 py-3 text-right">操作</th>
             </tr>
@@ -489,7 +495,8 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
                     <td className="px-5 py-3"><AccuracyBar value={r.accuracy} /></td>
                     <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">{r.matched}</td>
                     <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">{r.mismatched}</td>
-                    <td className="px-5 py-3 text-right text-slate-400 tabular-nums">{r.parseFailed + r.apiFailed}</td>
+                    <td className="px-5 py-3 text-right font-semibold text-amber-600 tabular-nums">{r.undecided}</td>
+                    <td className="px-5 py-3 text-right text-slate-400 tabular-nums" title={`解析失败 ${r.parseFailed} / API 失败 ${r.apiFailed}`}>{r.parseFailed + r.apiFailed}</td>
                     <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
                     <td className="px-5 py-3 text-right">
                       <Link
@@ -504,7 +511,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
                   {isOpen ? (
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
-                      <td colSpan={8} className="px-5 py-4">
+                      <td colSpan={9} className="px-5 py-4">
                         <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（生成 → 评审两步评测的明细分布）</div>
                         <ResultBreakdown run={r} />
                       </td>

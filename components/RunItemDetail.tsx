@@ -9,8 +9,9 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Play, RefreshCcw, Sparkles, Upload, XCircle } from 'lucide-react';
+import { Ban, Check, CheckCircle2, CircleHelp, Copy, Play, RefreshCcw, Sparkles, Upload, XCircle } from 'lucide-react';
 import { serializeYamlSample } from '@/lib/case-utils';
+import { VERDICT_META, matchedToCode, type VerdictCode } from '@/lib/verdict';
 import { Select } from '@/components/Select';
 import {
   describeGeneratorFieldVisibility,
@@ -68,6 +69,8 @@ export type RunItemDetailData = {
   generatorMatched?: boolean | null;
   judgeOutput?: string | null;
   judgeScore?: number | null;
+  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
+  judgeVerdictCode?: VerdictCode | null;
   judgeReason?: string | null;
   judgeInput?: string | null;
   matched: boolean | null;
@@ -92,6 +95,38 @@ type PromptOption = { id: string; unitId: string; unitName: string; versionName:
 function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?: 'slate' | 'green' | 'red' | 'amber' | 'blue' | 'purple' }) {
   const cls = { slate: 'bg-slate-100 text-slate-600', green: 'bg-emerald-50 text-emerald-700', red: 'bg-rose-50 text-rose-600', amber: 'bg-amber-50 text-amber-700', blue: 'bg-blue-50 text-blue-700', purple: 'bg-violet-50 text-violet-700' }[tone];
   return <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${cls}`}>{children}</span>;
+}
+
+/** 判定码对应的图标（1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测） */
+export function VerdictIcon({ code, className = 'h-3 w-3' }: { code: VerdictCode; className?: string }) {
+  if (code === '1') return <CheckCircle2 className={className} />;
+  if (code === '0') return <XCircle className={className} />;
+  if (code === '-1') return <CircleHelp className={className} />;
+  return <Ban className={className} />;
+}
+
+/**
+ * 四态判定徽标：`1 · 没问题` / `0 · 有问题` / `-1 · 无法判断` / `/ · 无法评测`
+ * 统一从 lib/verdict.ts 取文案与配色，避免各处各写一套标签。
+ */
+export function VerdictBadge({ code, withCode = true }: { code: VerdictCode | null | undefined; withCode?: boolean }) {
+  const resolved: VerdictCode = code ?? '-1';
+  const meta = VERDICT_META[resolved];
+  return (
+    <span
+      title={meta.hint}
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${meta.badge}`}
+    >
+      <VerdictIcon code={resolved} />
+      {withCode ? `${resolved} · ${meta.label}` : meta.label}
+    </span>
+  );
+}
+
+/** 从 run item 取判定码（新数据直接有 judgeVerdictCode，老数据按 matched 反推） */
+export function itemVerdictCode(item: Pick<RunItemDetailData, 'judgeVerdictCode' | 'matched'>): VerdictCode {
+  if (item.judgeVerdictCode) return item.judgeVerdictCode;
+  return matchedToCode(item.matched);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -208,7 +243,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
       <div className="grid gap-3 text-sm md:grid-cols-3">
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">描述</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">通过</Badge> : item.matched === false ? <Badge tone="red">有问题</Badge> : <Badge tone="amber">失败</Badge>}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1"><VerdictBadge code={itemVerdictCode(item)} /></div></div>
       </div>
       {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}
     </section>
@@ -248,8 +283,9 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         <div className="mb-3 flex items-center justify-between gap-3">
           <div className="text-xs font-bold uppercase tracking-wide text-violet-700">第二步 · Prompt + 评测模型评审（只评输出，输入仅参考）</div>
           <div className="flex items-center gap-2">
+            <VerdictBadge code={itemVerdictCode(item)} />
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
-            {item.matchedBy === 'text_match' && <Badge tone="amber">评审未给出结论 · 回退文本比对</Badge>}
+            {item.matchedBy === 'text_match' && <Badge tone="amber">评审未给出判定码 · 回退文本比对</Badge>}
             <Badge tone="purple">Judge</Badge>
           </div>
         </div>
@@ -282,7 +318,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">目标轮次（target_turn）</h3>
           <div className="flex items-center gap-2">
-            {item.matched === true ? <Badge tone="green"><CheckCircle2 className="h-3 w-3" />新的回复通过</Badge> : item.matched === false ? <Badge tone="red"><XCircle className="h-3 w-3" />新的回复不通过</Badge> : <Badge tone="amber">失败</Badge>}
+            <VerdictBadge code={itemVerdictCode(item)} />
             {item.matchedBy && <Badge tone={item.matchedBy === 'judge' ? 'blue' : 'amber'}>{item.matchedBy === 'judge' ? '评审判定' : '文本比对'}</Badge>}
           </div>
         </div>
@@ -295,13 +331,14 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
           <div className="mb-1 text-xs font-bold text-emerald-700">原始回复（original_text）</div>
           <div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.original_text ?? item.originalText ?? '') || '-'}</div>
         </div>
-        <div className={`mt-3 rounded-xl p-3 text-sm ${item.matched === false ? 'bg-rose-50' : 'bg-blue-50'}`}>
-          <div className={`mb-1 text-xs font-bold ${item.matched === false ? 'text-rose-700' : 'text-blue-700'}`}>{useGenerator ? '新的回复（生成模型输出）' : '新的回复（取 case 错误轮次输出）'}</div>
+        <div className={`mt-3 rounded-xl p-3 text-sm ${itemVerdictCode(item) === '0' ? 'bg-rose-50' : itemVerdictCode(item) === '1' ? 'bg-emerald-50' : 'bg-blue-50'}`}>
+          <div className={`mb-1 text-xs font-bold ${itemVerdictCode(item) === '0' ? 'text-rose-700' : itemVerdictCode(item) === '1' ? 'text-emerald-700' : 'text-blue-700'}`}>{useGenerator ? '新的回复（生成模型输出）' : '新的回复（取 case 错误轮次输出）'}</div>
           <div className="whitespace-pre-wrap text-slate-800">{useGenerator ? (item.generatorOutput || item.rawModelOutput || item.errorMessage || '-') : (item.originalText || '-')}</div>
         </div>
         <div className="mt-3 rounded-xl bg-violet-50 p-3 text-sm">
           <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-bold text-violet-700">
-            判别原因
+            判定码与判别原因
+            <VerdictBadge code={itemVerdictCode(item)} withCode={false} />
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
           </div>
           <div className="whitespace-pre-wrap text-slate-800">{item.judgeReason || (item.judgeOutput ? '（评审输出里未解析到明确的判别原因，完整输出见上方「两步评测」）' : '（本次无评审输出）')}</div>
@@ -457,6 +494,7 @@ function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run:
         judgeInput: r.judgeInput ?? null,
         matched: r.matched ?? null,
         matchedBy: r.matchedBy ?? null,
+        judgeVerdictCode: r.verdictCode ?? null,
         status: r.status,
         latencyMs: r.latencyMs ?? null,
         errorMessage: r.errorMessage ?? null,
@@ -560,11 +598,10 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
   overwriteError?: string;
   onOverwrite?: () => void;
 }) {
-  const matched = item.matched === true;
   return <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
-      {matched ? <Badge tone="green"><CheckCircle2 className="h-3 w-3" />通过</Badge> : <Badge tone="red"><XCircle className="h-3 w-3" />有问题</Badge>}
+      <VerdictBadge code={itemVerdictCode(item)} />
       {item.matchedBy ? <Badge tone={item.matchedBy === 'judge' ? 'blue' : 'amber'}>{item.matchedBy === 'judge' ? '评审结论判定' : '文本精确比对（评审未给出结论）'}</Badge> : null}
       <span className="ml-auto flex items-center gap-2">
         {canOverwrite && !overwritten && (

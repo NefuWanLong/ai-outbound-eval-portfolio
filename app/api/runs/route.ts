@@ -51,7 +51,7 @@ export async function GET(request: Request) {
   const runIds = rows.map((row) => String(row.id));
   const items = runIds.length
     ? await queryRows<Record<string, unknown>>(
-        `select run_id, status, matched, judge_output
+        `select run_id, status, matched, judge_verdict, judge_output
          from jotl97ayswo1_evaluation_run_items
          where run_id = any($1::uuid[])`,
         [runIds]
@@ -90,8 +90,10 @@ export async function GET(request: Request) {
           ? {
               matchedCases: stats.matchedCases,
               mismatchedCases: stats.mismatchedCases,
+              undecidedCases: stats.undecidedCases,
               parseFailedCases: stats.parseFailedCases,
               apiFailedCases: stats.apiFailedCases,
+              unscorableCases: stats.unscorableCases,
               actualRunCases: stats.actualCases,
               accuracy: stats.accuracy,
             }

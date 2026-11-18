@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Grid3x3, Loader2, X, XCircle } from 'lucide-react';
-import { RunConfigChips, RunItemDetailView, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
+import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, Grid3x3, Loader2, X } from 'lucide-react';
+import { RunConfigChips, RunItemDetailView, VerdictIcon, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
+import { VERDICT_CODES, VERDICT_META, type VerdictCode } from '@/lib/verdict';
 
 /**
  * 结果汇总 · 按 Case 视图
@@ -13,7 +14,8 @@ import { RunConfigChips, RunItemDetailView, type RunItemDetailData, type RunSumm
 
 export type MatrixCell = {
   runId: string;
-  verdict: 'pass' | 'fail' | 'abnormal';
+  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
+  verdict: VerdictCode;
   status: string;
   judgeScore: number | null;
   judgeReason: string | null;
@@ -34,7 +36,10 @@ export type MatrixDimension = {
   coverage: number;
   passed: number;
   failed: number;
-  abnormal: number;
+  /** 无法判断（-1） */
+  undecided: number;
+  /** 无法评测（/） */
+  unscorable: number;
 };
 
 export type MatrixCase = {
@@ -44,7 +49,8 @@ export type MatrixCase = {
   labelComment: string | null;
   passed: number;
   failed: number;
-  abnormal: number;
+  undecided: number;
+  unscorable: number;
   allPassed: boolean;
   cells: Record<string, MatrixCell>;
 };
@@ -63,11 +69,13 @@ export type CaseMatrixData = {
     cleanCases: number;
     problemCases: number;
     failedCases: number;
+    /** 「有问题」里包含无法判断 / 无法评测的 case 数 */
     abnormalCases: number;
     totalCells: number;
     passCells: number;
     failCells: number;
-    abnormalCells: number;
+    undecidedCells: number;
+    unscorableCells: number;
     casePassRate: number | null;
     cellPassRate: number | null;
   };
@@ -77,25 +85,11 @@ function dimensionLabel(dim: MatrixDimension) {
   return dim.versionName ? `${dim.promptName} · ${dim.versionName}` : dim.promptName;
 }
 
-function VerdictIcon({ verdict, size = 'md' }: { verdict: MatrixCell['verdict']; size?: 'sm' | 'md' }) {
+/** 判定码在矩阵里的图标（尺寸更大，颜色取自共享元数据） */
+function CellIcon({ code, size = 'md' }: { code: VerdictCode; size?: 'sm' | 'md' }) {
   const cls = size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4';
-  if (verdict === 'pass') return <CheckCircle2 className={`${cls} text-emerald-600`} />;
-  if (verdict === 'fail') return <XCircle className={`${cls} text-rose-600`} />;
-  return <AlertTriangle className={`${cls} text-amber-500`} />;
+  return <span className={VERDICT_META[code].text}><VerdictIcon code={code} className={cls} /></span>;
 }
-
-/**
- * 维度判定语义：每个维度是一个「问题类型」评审 Prompt，回答的是
- * 「这个 case 的模型输出在该维度上有没有问题」。
- * - pass：该维度判定无此问题
- * - fail：该维度判定存在此问题
- * - abnormal：解析失败 / API 失败 / 未给出结论
- */
-const VERDICT_META: Record<MatrixCell['verdict'], { label: string; cell: string; text: string }> = {
-  pass: { label: '该维度无问题', cell: 'bg-emerald-50 hover:bg-emerald-100 ring-emerald-200', text: 'text-emerald-700' },
-  fail: { label: '该维度有问题', cell: 'bg-rose-50 hover:bg-rose-100 ring-rose-200', text: 'text-rose-700' },
-  abnormal: { label: '异常/未判定', cell: 'bg-amber-50 hover:bg-amber-100 ring-amber-200', text: 'text-amber-700' },
-};
 
 function severityTone(severity: string | null) {
   if (severity === '高') return 'bg-rose-50 text-rose-700 ring-rose-200';
@@ -120,13 +114,13 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
 
   const metrics = [
     { label: 'Case 总数', value: summary.caseCount, tone: 'text-slate-900', unit: '个' },
-    { label: '通过', value: summary.cleanCases, tone: 'text-emerald-700', unit: '个' },
+    { label: '通过（全维度 1）', value: summary.cleanCases, tone: 'text-emerald-700', unit: '个' },
     { label: '未通过', value: summary.problemCases, tone: 'text-rose-700', unit: '个' },
     { label: 'Case 通过率', value: formatPercent(passRate), tone: 'text-blue-700', unit: '' },
   ];
-  // 判定不通过中含异常（解析失败/API 失败）的 case 数：悬浮说明用
+  // 判定不通过中含 -1 无法判断 / 无法评测 的 case 数：悬浮说明用
   const withAbnormalHint =
-    summary.abnormalCases > 0 ? `其中 ${summary.abnormalCases} 个含异常/未判定` : '';
+    summary.abnormalCases > 0 ? `其中 ${summary.abnormalCases} 个含 -1 无法判断 / / 无法评测` : '';
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -166,13 +160,13 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
       <div className="mt-2">
         <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
           <div className="h-full bg-emerald-500" style={{ width: `${cleanPct}%` }} title={`通过 ${summary.cleanCases} 个`} />
-          <div className="h-full bg-rose-500" style={{ width: `${failedPct}%` }} title={`不通过 ${summary.failedCases} 个`} />
-          <div className="h-full bg-amber-400" style={{ width: `${abnormalPct}%` }} title={`不通过（含异常） ${summary.abnormalCases} 个`} />
+          <div className="h-full bg-rose-500" style={{ width: `${failedPct}%` }} title={`不通过（纯 0） ${summary.failedCases} 个`} />
+          <div className="h-full bg-amber-400" style={{ width: `${abnormalPct}%` }} title={`不通过（含 -1 / /） ${summary.abnormalCases} 个`} />
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
           <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />通过 {summary.cleanCases}</span>
-          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-500" />不通过 {summary.failedCases}</span>
-          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" />不通过（含异常） {summary.abnormalCases}</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-500" />不通过（纯 0） {summary.failedCases}</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" />不通过（含 -1 / /） {summary.abnormalCases}</span>
           {withAbnormalHint ? <span className="text-amber-600">{withAbnormalHint}</span> : null}
         </div>
       </div>
@@ -185,15 +179,18 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
               <tr>
                 <th className="px-2 py-1.5">维度</th>
                 <th className="px-2 py-1.5 text-center">覆盖 case</th>
-                <th className="px-2 py-1.5 text-center">通过</th>
-                <th className="px-2 py-1.5 text-center">不通过</th>
-                <th className="px-2 py-1.5 text-center">异常</th>
+                <th className="px-2 py-1.5 text-center">1 · 没问题</th>
+                <th className="px-2 py-1.5 text-center">0 · 有问题</th>
+                <th className="px-2 py-1.5 text-center">-1 · 无法判断</th>
+                <th className="px-2 py-1.5 text-center">/ · 无法评测</th>
                 <th className="w-40 px-2 py-1.5">通过率</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {dimensions.map((dim) => {
-                const rate = dim.coverage > 0 ? dim.passed / dim.coverage : null;
+                // 通过率只看有效判定格（1 / 0）：-1 无法判断、/ 无法评测不拉低通过率
+                const decisive = dim.passed + dim.failed;
+                const rate = decisive > 0 ? dim.passed / decisive : null;
                 const pct = rate === null ? 0 : rate * 100;
                 return (
                   <tr key={dim.runId} className="text-slate-600">
@@ -206,7 +203,8 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
                     <td className="px-2 py-1.5 text-center tabular-nums">{dim.coverage}</td>
                     <td className="px-2 py-1.5 text-center tabular-nums text-emerald-700">{dim.passed}</td>
                     <td className="px-2 py-1.5 text-center tabular-nums text-rose-700">{dim.failed}</td>
-                    <td className="px-2 py-1.5 text-center tabular-nums text-amber-600">{dim.abnormal}</td>
+                    <td className="px-2 py-1.5 text-center tabular-nums text-amber-600">{dim.undecided}</td>
+                    <td className="px-2 py-1.5 text-center tabular-nums text-slate-500">{dim.unscorable}</td>
                     <td className="px-2 py-1.5">
                       <div className="flex items-center gap-1.5">
                         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
@@ -270,9 +268,9 @@ function CaseDimensionDetail({ item, dimensions, datasetId, onOpenRun }: { item:
                   </td>
                   <td className="px-3 py-2">
                     {cell ? (
-                      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-bold ring-1 ${VERDICT_META[cell.verdict].cell} ${VERDICT_META[cell.verdict].text}`}>
-                        <VerdictIcon verdict={cell.verdict} size="sm" />
-                        {VERDICT_META[cell.verdict].label}
+                      <span title={VERDICT_META[cell.verdict].hint} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 font-bold ring-1 ${VERDICT_META[cell.verdict].cell} ${VERDICT_META[cell.verdict].text}`}>
+                        <CellIcon code={cell.verdict} size="sm" />
+                        {cell.verdict} · {VERDICT_META[cell.verdict].label}
                       </span>
                     ) : (
                       <span className="text-slate-400">未运行</span>
@@ -486,9 +484,9 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
             {showLegend ? '收起' : `展开（${dimensions.length}）`}
           </button>
           <span className="ml-auto flex items-center gap-2 font-medium text-slate-400">
-            <span className="inline-flex items-center gap-0.5"><VerdictIcon verdict="pass" size="sm" />无问题</span>
-            <span className="inline-flex items-center gap-0.5"><VerdictIcon verdict="fail" size="sm" />有问题</span>
-            <span className="inline-flex items-center gap-0.5"><VerdictIcon verdict="abnormal" size="sm" />异常/未判定</span>
+            {VERDICT_CODES.map((code) => (
+              <span key={code} className="inline-flex items-center gap-0.5"><CellIcon code={code} size="sm" />{code} · {VERDICT_META[code].label}</span>
+            ))}
             <span>– 未运行</span>
           </span>
         </div>
@@ -522,15 +520,18 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
           <tbody className="divide-y divide-slate-100">
             {cases.map((item) => {
               const isExpanded = expandedCase === item.caseId;
-              const problems = item.failed + item.abnormal;
+              const problems = item.failed + item.undecided + item.unscorable;
               // 该 case 实际参与评测的维度数（批次内不同维度可能只跑了部分 case）
               const coverage = item.passed + problems;
-              // 出问题的维度（含异常），用于悬浮提示
+              // 非 1 的维度（0 / -1 / /），用于悬浮提示
               const problemDims = dimensions.filter((dim) => {
                 const cell = item.cells[dim.runId];
-                return cell && cell.verdict !== 'pass';
+                return cell && cell.verdict !== '1';
               });
-              const hasAbnormal = problemDims.some((dim) => item.cells[dim.runId].verdict === 'abnormal');
+              const hasAbnormal = problemDims.some((dim) => {
+                const code = item.cells[dim.runId].verdict;
+                return code === '-1' || code === '/';
+              });
               return (
                 <React.Fragment key={item.caseId}>
                   <tr className={`align-top transition-colors ${isExpanded ? 'bg-blue-50/40' : 'hover:bg-slate-50/60'}`}>
@@ -553,7 +554,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
                       const meta = VERDICT_META[cell.verdict];
                       const tip = [
                         `${dimensionLabel(dim)}（${dim.model}）`,
-                        `判定：${meta.label}${cell.judgeScore !== null ? ` · score ${cell.judgeScore}` : ''}`,
+                        `判定：${cell.verdict} · ${meta.label}${cell.judgeScore !== null ? ` · score ${cell.judgeScore}` : ''}`,
                         cell.judgeReason ? `原因：${cell.judgeReason}` : '',
                         cell.errorMessage ? `错误：${cell.errorMessage}` : '',
                       ].filter(Boolean).join('\n');
@@ -565,28 +566,33 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
                             onClick={() => setActiveCase(item)}
                             className={`inline-flex h-6 w-6 items-center justify-center rounded-md ring-1 transition ${meta.cell}`}
                           >
-                            <VerdictIcon verdict={cell.verdict} size="sm" />
+                            <CellIcon code={cell.verdict} size="sm" />
                           </button>
                         </td>
                       );
                     })}
-                    {/* 是否有问题：只看总体结论——所有跑的维度都通过 = 没问题，任一维度没通过 = 有问题 */}
+                    {/* 总体结论：全维度 1 = 没问题；任一维度 0 = 有问题；只有 -1 / / = 未判定 */}
                     <td className="border-l border-slate-100 px-1.5 py-2 text-center align-middle">
                       {item.allPassed ? (
                         <span
-                          title={`该 case 跑的 ${coverage} 个维度全部通过`}
+                          title={`该 case 跑的 ${coverage} 个维度全部判为 1（没问题）`}
                           className="inline-block whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
                         >
-                          没问题
+                          1 · 没问题
+                        </span>
+                      ) : item.failed > 0 ? (
+                        <span
+                          title={`${problems} / ${coverage} 个维度非 1${item.undecided + item.unscorable > 0 ? `（其中 -1 无法判断 ${item.undecided} / / 无法评测 ${item.unscorable}）` : ''}${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
+                          className="inline-block whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200"
+                        >
+                          0 · 有问题
                         </span>
                       ) : (
                         <span
-                          title={`${problems} / ${coverage} 个维度未通过${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)}`).join('\n')}` : ''}`}
-                          className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${
-                            hasAbnormal ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-rose-50 text-rose-700 ring-rose-200'
-                          }`}
+                          title={`该 case 的 ${coverage} 个维度都未给出有效判定（-1 无法判断 ${item.undecided} / / 无法评测 ${item.unscorable}）${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
+                          className="inline-block whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 ring-1 ring-amber-200"
                         >
-                          有问题
+                          {item.unscorable > 0 && item.undecided === 0 ? '/ · 无法评测' : '-1 · 无法判断'}
                         </span>
                       )}
                     </td>
@@ -609,7 +615,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
       </div>
 
       <p className="text-[11px] leading-4 text-slate-400">
-        行 = 单个 case；列 #N = 一个维度（见上方图例）。点击行展开该 case 在各维度的 score 与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度通过 =「没问题」，任一维度未通过 =「有问题」。
+        行 = 单个 case；列 #N = 一个维度（见上方图例）。判定码：<b>1</b> 没问题 / <b>0</b> 有问题 / <b>-1</b> 无法判断（信息不足）/ <b>/</b> 无法评测（解析或 API 失败），-1 与 / 不计入通过率。点击行展开该 case 在各维度的判定与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度为 1 =「没问题」，任一维度为 0 =「有问题」，其余情况按 -1 / 无法评测 展示。
       </p>
 
       {activeCase ? (

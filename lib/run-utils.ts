@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
 import { runEvaluation, type ChatMessage, type ReasoningEffort } from './model-gateway';
+import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type VerdictCode } from './verdict';
 import {
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
@@ -89,6 +90,7 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     actualRunCases: Number(row.actual_run_cases),
     matchedCases: Number(row.matched_cases),
     mismatchedCases: Number(row.mismatched_cases),
+    undecidedCases: Number(row.undecided_cases || 0),
     parseFailedCases: Number(row.parse_failed_cases),
     apiFailedCases: Number(row.api_failed_cases),
     skippedCases: Number(row.skipped_cases),
@@ -295,28 +297,28 @@ export function buildJudgeInput(
 }
 
 /**
- * 从第二步评审输出里尽力解析结论：score / pass / reason（原因·理由·说明）。
+ * 从第二步评审输出里解析结论：判定码 / score / pass / reason（原因·理由·说明）。
  *
- * 评测模型的输出格式没有强约束，所以这里按「确定性从高到低」依次尝试：
- * 1. JSON：{"score": N, "reason": "…"}，也认 得分/分数/评分、pass/通过/有问题、结论/判定 等键；
- *    只要 JSON 里有可用的 score，就用 score >= JUDGE_PASS_SCORE 判定（分数一票决定，
- *    避免模型同时给出矛盾的 pass 与 score 时两套口径打架）。
- * 2. 文本里的分数（score: 7 / 得分：7 / 7 分 / 7/10）：分数是最确定的量化信号，
- *    直接用阈值比较，不受理由正文里「没有错误」「不通过」等措辞干扰；
- * 3. 显式标签行：「结论：有问题」「判定：通过」「是否通过：否」这类，只解析标签后的值；
- * 4. 整段兜底扫描：否认问题（没问题/没有错误/未发现问题）→ 通过；承认问题（有问题/存在错误）
- *    或否定的通过（不通过/不合格）→ 不通过；最后才是笼统的通过/正确/符合。
+ * 首选方案是让评测模型只输出 4 个判定码之一（见 lib/verdict.ts）：
+ *   1 = 没问题 / 0 = 有问题 / -1 = 无法判断 / / = 无法评测
+ * 判定退化成一次精确匹配，不存在「不通过含通过」「没问题含问题」这类词表冲突，
+ * 也不需要用分数阈值去猜模型意图。
  *
- * 为什么分数排在关键词扫描之前：词表判定天然互相冲突——
- * - 「没问题 / 没有问题 / 未发现错误」含「问题 / 错误」二字，必须先于「有问题 / 错误」识别；
- * - 「不通过」含「通过」、「不合格」含「合格」，否定式必须先于肯定式识别。
- * 让模型直接给分后，判定退化成一次数值比较，这层词序陷阱就绕开了。
+ * 解析优先级（确定性从高到低）：
+ * 1. JSON：{"verdict": 1, "reason": "…"}，认 verdict/结论/判定/结果/label/code 等键；
+ * 2. 显式标签行：「结论：1」「判定：-1」「verdict: 0」这类，只解析标签后的值；
+ * 3. 整段就是一个判定码：输出只有 `1` / `0` / `-1` / `/` 一行；
+ * 4. 兼容历史输出：文本里的分数（score: 7 / 得分：7 / 7 分 / 7/10）→ score >= 6 判 1/0；
+ * 5. 兼容历史输出：整段关键词扫描（否认问题 → 承认问题 → 笼统肯定）。
+ *
+ * 为什么保留 4/5：解析器在读接口里会对历史 judge_output 重新解析，
+ * 旧记录（分数版 / 纯文本版 Prompt）也要能给出结论，不必重跑。
  */
 
 /**
- * 通过分数阈值：评审输出里只要给出分数，就用「score >= 阈值」这一个确定的规则判定通过与否。
- * 数值比较天然没有「不通过含通过」「没问题含问题」这类词表陷阱，比关键词扫描稳定得多，
- * 因此分数在文本解析里优先级最高（见 parseJudgeVerdict）。与 Prompt 模板里的说明保持一致。
+ * 通过分数阈值（仅用于兼容历史「分数版」评审输出）：
+ * 评审输出里只给了分数、没给判定码时，用「score >= 阈值」这一个确定的规则判定。
+ * 新 Prompt 直接输出判定码，不再依赖分数。
  */
 export const JUDGE_PASS_SCORE = 6;
 
@@ -485,7 +487,7 @@ function coerceBoolish(v: unknown): boolean | null {
 
 /** 匹配「结论：X」「判定：X」「输出：通过」「是否通过：否」这类显式标签行 */
 const VERDICT_LABEL_RE =
-  /(最终结论|最终判定|评判结论|评审结论|评审结果|结论|判定|结果|输出|verdict|result|conclusion|answer|是否通过|是否合格|是否正确|是否命中|是否存在问题|是否存在错误|是否存在异常|是否有问题|是否有错误|是否有异常|有无问题|有无错误|有无异常|有没有问题)\s*[:：=]\s*([^\n]{0,80})/i;
+  /(最终结论|最终判定|评判结论|评审结论|评审结果|判定码|结论码|结论|判定|结果|输出|verdict|result|conclusion|answer|是否通过|是否合格|是否正确|是否命中|是否存在问题|是否存在错误|是否存在异常|是否有问题|是否有错误|是否有异常|有无问题|有无错误|有无异常|有没有问题)\s*[:：=]\s*([^\n]{0,80})/i;
 
 /** 去掉值里的 markdown 修饰，便于按首字判断「是 / 否」 */
 function cleanLabelValue(raw: string): string {
@@ -525,61 +527,137 @@ function verdictFromLabeledLine(line: string): boolean | null {
   return scanVerdict(value);
 }
 
-export function parseJudgeVerdict(output: string): { score: number | null; pass: boolean | null; reason: string | null } {
+/** 从「标签：值」行里解析判定码（「结论：1」「判定：-1」「verdict: 0」） */
+function verdictCodeFromLabeledLine(line: string): VerdictCode | null {
+  const m = line.match(VERDICT_LABEL_RE);
+  if (!m) return null;
+  const label = m[1];
+  const value = cleanLabelValue(m[2]);
+  if (!value) return null;
+  // 疑问式标签（是否有问题：1）语义相反，交给 verdictFromLabeledLine 处理
+  const isQuestion = /^是否|^有无|^有没有/i.test(label);
+  if (isQuestion) return null;
+  return coerceVerdictCode(value);
+}
+
+/**
+ * 整段输出只有一个判定码（模型严格照模板输出时最常见）：
+ * 允许前后有 markdown 包裹或「结论：」这类前缀已由标签行处理，这里只认「纯判定码」。
+ */
+function verdictCodeFromWholeText(text: string): VerdictCode | null {
+  const s = text
+    .replace(/```[a-z]*\n?/gi, '')
+    .replace(/[`*_"'“”‘’\s]/g, '')
+    .trim();
+  if (!s) return null;
+  if (s.length > 6) return null;
+  return coerceVerdictCode(s);
+}
+
+export type JudgeVerdictResult = {
+  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测（解析不到 = null） */
+  code: VerdictCode | null;
+  /** 兼容历史输出：评审给出的分数（0-10），没有则 null */
+  score: number | null;
+  /** 兼容旧调用方：code → true/false；-1 和 / 与 null 一样视为无结论 */
+  pass: boolean | null;
+  reason: string | null;
+};
+
+/** JSON 里可能承载判定码的键名（中英文都认） */
+const VERDICT_CODE_KEYS = ['verdict', 'label', 'code', 'result', '结论', '判定', '结果', '判定码', '结论码', '是否通过', '有问题'];
+
+export function parseJudgeVerdict(output: string): JudgeVerdictResult {
   const text = String(output || '');
   // 优先找包含判定字段的扁平 JSON；非贪婪 \{...\} 会截断嵌套对象，故先按字段定位
   const verdictJson = text.match(
-    /\{[^{}]*"?(?:score|pass|passed|verdict|result|reason|结论|判定|结果|通过|有问题|是否通过)"?[^{}]*\}/i
+    /\{[^{}]*"?(?:verdict|label|code|score|pass|passed|result|reason|结论|判定|结果|判定码|通过|有问题|是否通过)"?[^{}]*\}/i
   );
   const jsonMatch = verdictJson || text.match(/\{[\s\S]*?\}/);
   if (jsonMatch) {
     try {
       const obj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+      const reason = extractReasonFromObject(obj) ?? extractReasonFromText(text);
       const score = normalizeScoreValue(obj.score ?? obj['得分'] ?? obj['分数'] ?? obj['评分']);
-      let pass: boolean | null = null;
 
-      // 「有问题 / 是否存在问题」语义相反：true = 有问题 = 不通过
-      const problemFlag = obj['有问题'] ?? obj['是否存在问题'] ?? obj['存在问题'];
-      if (problemFlag !== undefined) {
-        const b = coerceBoolish(problemFlag);
-        if (b !== null) pass = !b;
+      // 1) 显式判定码：verdict / label / code / 结论 …
+      let code: VerdictCode | null = null;
+      for (const key of VERDICT_CODE_KEYS) {
+        if (!(key in obj)) continue;
+        const raw = obj[key];
+        // 「有问题」字段语义相反：true = 有问题 = 0
+        if (key === '有问题') {
+          const flag = coerceVerdictCode(raw);
+          if (flag !== null) {
+            code = flag === '1' ? '0' : flag === '0' ? '1' : flag;
+            break;
+          }
+          continue;
+        }
+        const parsed = coerceVerdictCode(raw);
+        if (parsed !== null) {
+          code = parsed;
+          break;
+        }
       }
-      if (pass === null) {
-        pass =
+      if (code === null && score !== null) code = score >= JUDGE_PASS_SCORE ? '1' : '0';
+      if (code === null) {
+        // 3) 只有布尔 / 通过与否的旧格式：pass / passed / 通过
+        const boolish =
           coerceBoolish(obj.pass) ??
           coerceBoolish(obj.passed) ??
-          coerceBoolish(obj.result) ??
           coerceBoolish(obj['通过']) ??
           coerceBoolish(obj['是否通过']);
+        if (boolish !== null) code = boolish ? '1' : '0';
       }
-      if (pass === null) {
+      if (code === null) {
+        // 4) 结论字段是一段自由文本：退化成片段扫描
         const verdictValue = obj.verdict ?? obj['结论'] ?? obj['判定'] ?? obj['结果'];
-        if (typeof verdictValue === 'string') pass = scanVerdict(verdictValue);
-        else if (typeof verdictValue === 'boolean') pass = verdictValue;
+        if (typeof verdictValue === 'string') {
+          const pass = scanVerdict(verdictValue);
+          if (pass !== null) code = pass ? '1' : '0';
+        }
       }
-      // 有分数时以分数为准（与 Prompt 里「系统只依据 score 判定」的说法一致）：
-      // 模型同时给出 pass 和 score 却互相矛盾时，量化的 score 更可信，也避免两套口径打架。
-      if (score !== null) pass = score >= JUDGE_PASS_SCORE;
-      return { score, pass, reason: extractReasonFromObject(obj) ?? extractReasonFromText(text) };
+      return { code, score, pass: codeToMatched(code), reason };
     } catch {
       // JSON 不完整则回退关键词
     }
   }
 
   const reason = extractReasonFromText(text);
-  // 1) 文本里给出分数 → 直接用「分数 >= 阈值」判定：数值比较最确定，且不受理由里的
-  //    「没有错误」「不通过」等措辞干扰（这些词会让关键词扫描互相打架）。
+
+  // 1) 整段就是一个判定码（1 / 0 / -1 / /）
+  const wholeCode = verdictCodeFromWholeText(text);
+  if (wholeCode !== null) return { code: wholeCode, score: null, pass: codeToMatched(wholeCode), reason };
+
+  // 2) 显式标签行：「结论：1」「判定：-1」「verdict: 0」
+  for (const line of text.split(/\r?\n/)) {
+    const code = verdictCodeFromLabeledLine(line);
+    if (code !== null) return { code, score: null, pass: codeToMatched(code), reason };
+  }
+
+  // 3) 兼容历史「分数版」输出：分数 → 阈值判定
   const textScore = extractScoreFromText(text);
   if (textScore !== null) {
-    return { score: textScore, pass: textScore >= JUDGE_PASS_SCORE, reason };
+    const code: VerdictCode = textScore >= JUDGE_PASS_SCORE ? '1' : '0';
+    return { code, score: textScore, pass: codeToMatched(code), reason };
   }
-  // 2) 没有分数时，再看「结论：X / 判定：X」这类显式标签行（避免原因正文里的「错误」等词干扰判定）
+
+  // 4) 兼容历史「纯文本版」输出：结论标签行 → 整段扫描
   for (const line of text.split(/\r?\n/)) {
     const decisive = verdictFromLabeledLine(line);
-    if (decisive !== null) return { score: null, pass: decisive, reason };
+    if (decisive !== null) {
+      const code: VerdictCode = decisive ? '1' : '0';
+      return { code, score: null, pass: decisive, reason };
+    }
   }
-  // 3) 最后退化成整段扫描（否认问题 → 承认问题 → 笼统肯定）
-  return { score: null, pass: scanVerdict(text), reason };
+  const scanned = scanVerdict(text);
+  return {
+    code: scanned === null ? null : scanned ? '1' : '0',
+    score: null,
+    pass: scanned,
+    reason,
+  };
 }
 
 /** 从评审 JSON 里提取原因/理由/说明类字段（支持中英文常见键名） */
@@ -665,10 +743,14 @@ async function getRunnableCases(input: RunInput) {
 }
 
 export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed') {
+  // 判定码：新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推，
+  // 保证解析器升级后老 run 的统计口径与新数据一致。
+  const codeExpr = `coalesce(judge_verdict, case when matched is true then '1' when matched is false then '0' else '-1' end)`;
   const counts = await queryOne<Record<string, unknown>>(
     `select
-       count(*) filter (where matched is true and status = 'completed')::int as matched_cases,
-       count(*) filter (where matched is false and status = 'completed')::int as mismatched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '1')::int as matched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '0')::int as mismatched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '-1')::int as undecided_cases,
        count(*) filter (where status = 'parse_failed')::int as parse_failed_cases,
        count(*) filter (where status = 'failed')::int as api_failed_cases
      from jotl97ayswo1_evaluation_run_items where run_id = $1`,
@@ -682,16 +764,17 @@ export async function refreshRunCounts(runId: string, finalStatus?: 'completed' 
 
   const updated = await queryOne<Record<string, unknown>>(
     `update jotl97ayswo1_evaluation_runs set
-      status = coalesce($8, status),
+      status = coalesce($9, status),
       actual_run_cases = $2,
       matched_cases = $3,
       mismatched_cases = $4,
       parse_failed_cases = $5,
       api_failed_cases = $6,
-      accuracy = $7,
-      finished_at = case when $8 is not null then now() else finished_at end
+      undecided_cases = $7,
+      accuracy = $8,
+      finished_at = case when $9 is not null then now() else finished_at end
      where id = $1 returning *`,
-    [runId, decisiveCases, matched, mismatched, Number(counts?.parse_failed_cases || 0), Number(counts?.api_failed_cases || 0), accuracy, finalStatus || null]
+    [runId, decisiveCases, matched, mismatched, Number(counts?.parse_failed_cases || 0), Number(counts?.api_failed_cases || 0), Number(counts?.undecided_cases || 0), accuracy, finalStatus || null]
   );
 
   return updated ? toRunRecord(updated) : null;
@@ -853,9 +936,12 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
 
       const judgeOutput = judgeRetry.value.rawModelOutput || '';
       const verdict = parseJudgeVerdict(judgeOutput);
-      const isParseFailed = !evaluatedOutput.trim();
-      // 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配（不经过生成模型时无文本比回退，只取评审结论）
+      // 没有可评判的输出 = 无法评测（/），不再当成「解析失败」去猜
+      const isUnscorable = !evaluatedOutput.trim();
+      // 最终判定：优先第二步评审结论；评审未给出结论时回退第一步文本匹配；
+      // 两者都没有 → 无法判断（-1）
       const matched = verdict.pass ?? generatorMatched;
+      const code: VerdictCode = isUnscorable ? '/' : (verdict.code ?? matchedToCode(matched));
 
       await query(
         `update jotl97ayswo1_evaluation_run_items
@@ -864,11 +950,12 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
              generator_matched = $4,
              judge_output = $5,
              judge_score = $6,
-             predicted_label = $7,
-             matched = $8,
-             status = $9,
-             latency_ms = $10,
-             retry_attempts = $11
+             judge_verdict = $7,
+             predicted_label = $8,
+             matched = $9,
+             status = $10,
+             latency_ms = $11,
+             retry_attempts = $12
          where run_id = $1 and case_db_id = $2`,
         [
           runId,
@@ -877,9 +964,10 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           generatorMatched,
           judgeOutput,
           verdict.score,
+          code,
           generatorOutput,
           matched,
-          isParseFailed ? 'parse_failed' : 'completed',
+          isUnscorable ? 'parse_failed' : 'completed',
           generatorLatency + (judgeRetry.value.latencyMs || 0),
           genAttempts + judgeRetry.attempts,
         ]
@@ -952,6 +1040,8 @@ export interface SingleCaseEvaluationResult {
   generatorMatched: boolean | null;
   judgeOutput: string | null;
   judgeScore: number | null;
+  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
+  verdictCode: VerdictCode;
   /** 评审输出里解析出的原因/理由/说明 */
   judgeReason: string | null;
   /** 第二步评测模型收到的用户消息（输入） */
@@ -1010,7 +1100,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
       const message = genRetry.error instanceof Error ? genRetry.error.message : 'Model API failed';
       return {
         status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
-        judgeOutput: null, judgeScore: null, judgeReason: null, judgeInput: null,
+        judgeOutput: null, judgeScore: null, verdictCode: '/', judgeReason: null, judgeInput: null,
         matched: null, matchedBy: null, rawModelOutput: null,
         errorMessage: `第一步生成失败: ${message}`, latencyMs: null, retryAttempts: genRetry.attempts,
       };
@@ -1057,7 +1147,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     const message = judgeRetry.error instanceof Error ? judgeRetry.error.message : 'Model API failed';
     return {
       status: 'failed', generatedText: generatorOutput, generatorOutput, generatorMatched,
-      judgeOutput: null, judgeScore: null, judgeReason: null, judgeInput,
+      judgeOutput: null, judgeScore: null, verdictCode: '/', judgeReason: null, judgeInput,
       matched: generatorMatched, matchedBy: generatorMatched === null ? null : 'text_match',
       rawModelOutput: generatorOutput,
       errorMessage: `第二步评测失败: ${message}`, latencyMs: genLatency, retryAttempts: genAttempts + judgeRetry.attempts,
@@ -1066,18 +1156,20 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
 
   const judgeOutput = judgeRetry.value.rawModelOutput || '';
   const verdict = parseJudgeVerdict(judgeOutput);
-  const isParseFailed = !evaluatedOutput.trim();
+  const isUnscorable = !evaluatedOutput.trim();
   // 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配（不经过生成模型时只取评审结论）
   const matched = verdict.pass ?? generatorMatched;
   const matchedBy: 'judge' | 'text_match' | null = matched === null ? null : verdict.pass !== null ? 'judge' : 'text_match';
+  const verdictCode: VerdictCode = isUnscorable ? '/' : (verdict.code ?? matchedToCode(matched));
 
   return {
-    status: isParseFailed ? 'parse_failed' : 'completed',
+    status: isUnscorable ? 'parse_failed' : 'completed',
     generatedText: generatorOutput,
     generatorOutput,
     generatorMatched,
     judgeOutput,
     judgeScore: verdict.score,
+    verdictCode,
     judgeReason: verdict.reason,
     judgeInput,
     matched,
@@ -1090,15 +1182,20 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
 }
 
 /**
- * 库里 `matched` 的判定口径（读取时同样适用）。
+ * 库里判定码的读取口径（读取时同样适用）。
  *
  * 判定优先级：
- * 1. 该 item 是 API 失败 / 解析失败 → 无结论（null）
- * 2. 用**当前**解析器重新解析 `judge_output`：解析出结论就用它（这样解析器补词后，
- *    历史数据里因词表不全被判成「未给出结论」的记录也能正确显示，不必重跑）
- * 3. 解析不出结论时才用入库的 `matched`（当时按文本比对写入的）
+ * 1. API 失败（status = failed）→ `/` 无法评测
+ * 2. 没有可评判的输出（status = parse_failed）→ `/` 无法评测
+ * 3. 用**当前**解析器重新解析 `judge_output`：解析出判定码就用它（这样解析器升级后，
+ *    历史数据也能按新口径显示，不必重跑）
+ * 4. 解析不出 → 用入库的 `judge_verdict`（新数据）或 `matched`（旧数据）反推
+ *
+ * 「-1 无法判断」是评审模型给出的明确结论（信息不足），与「/ 无法评测」不同：
+ * 前者说明评测跑通了但没法下结论，后者说明压根没有可评的内容 / 调用失败。
  */
 export function resolveItemVerdict(row: Record<string, unknown>): {
+  code: VerdictCode;
   matched: boolean | null;
   matchedBy: 'judge' | 'text_match' | null;
   judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null;
@@ -1108,20 +1205,36 @@ export function resolveItemVerdict(row: Record<string, unknown>): {
   const status = String(row.status || '');
   const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
   const stored = row.matched === null || row.matched === undefined ? null : row.matched === true;
+  const storedCode = isVerdictCode(row.judge_verdict) ? row.judge_verdict : null;
 
-  // 失败类条目没有有效评审结论，保持无结论
+  // 没有可评判的输出 / 调用失败 → 无法评测
   if (status === 'failed' || status === 'parse_failed') {
-    return { matched: stored, matchedBy: stored === null ? null : 'text_match', judgeVerdict, judgeOutput };
+    return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput };
   }
   // 评审给出结论 → 以评审为准（重新解析，兼容历史数据）
-  if (judgeVerdict && judgeVerdict.pass !== null) {
-    return { matched: judgeVerdict.pass, matchedBy: 'judge', judgeVerdict, judgeOutput };
+  if (judgeVerdict && judgeVerdict.code !== null) {
+    return {
+      code: judgeVerdict.code,
+      matched: codeToMatched(judgeVerdict.code),
+      matchedBy: 'judge',
+      judgeVerdict,
+      judgeOutput,
+    };
   }
-  return { matched: stored, matchedBy: stored === null ? null : 'text_match', judgeVerdict, judgeOutput };
+  // 评审没给出结论：回退入库值（新数据有 judge_verdict，旧数据只有 matched）
+  if (storedCode !== null) {
+    return { code: storedCode, matched: codeToMatched(storedCode), matchedBy: 'text_match', judgeVerdict, judgeOutput };
+  }
+  if (stored !== null) {
+    const code = matchedToCode(stored);
+    return { code, matched: stored, matchedBy: 'text_match', judgeVerdict, judgeOutput };
+  }
+  // 既无评审结论也无入库结论 → 无法判断
+  return { code: '-1', matched: null, matchedBy: null, judgeVerdict, judgeOutput };
 }
 
 export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
-  const { matched, matchedBy, judgeVerdict, judgeOutput } = resolveItemVerdict(row);
+  const { code, matched, matchedBy, judgeVerdict, judgeOutput } = resolveItemVerdict(row);
   return {
     id: String(row.id),
     runId: String(row.run_id),
@@ -1138,6 +1251,7 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
       row.judge_score === null || row.judge_score === undefined
         ? (judgeVerdict?.score ?? null)
         : Number(row.judge_score),
+    judgeVerdictCode: code,
     judgeReason: judgeVerdict ? judgeVerdict.reason : null,
     predictedLabel: row.predicted_label ? String(row.predicted_label) : null,
     matched,
@@ -1162,13 +1276,17 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
   actualCases: number;
   matchedCases: number;
   mismatchedCases: number;
+  /** 无法判断（-1）：评审跑通但信息不足，没有结论 */
+  undecidedCases: number;
+  /** 无法评测（/）：没有可评判的输出 / API 失败 */
+  unscorableCases: number;
   parseFailedCases: number;
   apiFailedCases: number;
-  undecidedCases: number;
   accuracy: number | null;
 } {
   let matched = 0;
   let mismatched = 0;
+  let undecided = 0;
   let parseFailed = 0;
   let apiFailed = 0;
   for (const row of rows) {
@@ -1181,19 +1299,20 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
       parseFailed += 1;
       continue;
     }
-    const { matched: verdict } = resolveItemVerdict(row);
-    if (verdict === true) matched += 1;
-    else if (verdict === false) mismatched += 1;
-    // 既非失败也未给出结论（matched 为 null）→ 不参与准确率分母
+    const { code } = resolveItemVerdict(row);
+    if (code === '1') matched += 1;
+    else if (code === '0') mismatched += 1;
+    else undecided += 1; // -1 无法判断 → 不参与通过率分母
   }
   const decisive = matched + mismatched;
   return {
-    actualCases: matched + mismatched + parseFailed + apiFailed,
+    actualCases: matched + mismatched + undecided + parseFailed + apiFailed,
     matchedCases: matched,
     mismatchedCases: mismatched,
+    undecidedCases: undecided,
+    unscorableCases: parseFailed + apiFailed,
     parseFailedCases: parseFailed,
     apiFailedCases: apiFailed,
-    undecidedCases: parseFailed + apiFailed,
     accuracy: decisive > 0 ? matched / decisive : null,
   };
 }

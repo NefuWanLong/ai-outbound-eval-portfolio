@@ -446,3 +446,24 @@
 - 文案：app/workbench/page.tsx 两处提示、app/runs/[id]/page.tsx 「评审未给出结论」横幅改为「只输出分数 / score >= 6 判定」，并列出兼容写法 得分：7、7/10、7 分。
 - scripts/test-judge-verdict.ts：补分数相关用例（边界 6、0-1 归一、7/10、85/100、满分干扰、理由裸数字、分数优先于矛盾 pass/verdict、模板占位回显、旧 Prompt 正常输出）。
 - 验证：全部用例通过；扫描库内 339 条 judge_output，0 条解析不出结论、64 条解析出分数；`pnpm run build` 通过；/workbench 200。
+
+## 2026-11-18 评审判定改为「四态判定码」：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测
+- 动因：分数制（score >= 6）能绕开关键词冲突，但把「是否通过」这层语义压在阈值上，且模型只回一个数字，理由与结论分离；同时历史数据里「判断不了」和「没法评测」都被挤成同一种失败。改为让评审直接输出四态判定码，判定即标签，前后端共用一套口径。
+- lib/verdict.ts（新增，唯一真源）：`VerdictCode = '1'|'0'|'-1'|'/'`、`VERDICT_CODES`、`VERDICT_META`（label/hint/tone/badge/text/dot/cell）；`isVerdictCode`、`isDecisiveCode`、`codeToMatched`（1→true、0→false、其余 null）、`coerceVerdictCode`（兼容数字 1/0/-1、布尔、'／'、中文标签）、`matchedToCode`、`verdictCodeLabel`、`verdictCodeFullLabel`。
+- lib/run-utils.ts：
+  - `parseJudgeVerdict` 改为返回 `{ code, score, pass, reason }`，优先级：JSON 判定码（`verdict|label|code|result|结论|判定|结果|判定码|结论码|是否通过|有问题`，`有问题` 取反）→ JSON 分数（仅历史兼容）→ JSON 布尔 → 自由文本扫描；随后整段单判定码 → 「结论：X」标签行（正则补 `判定码|结论码`）→ 历史分数 → 历史布尔 → 关键词兜底。
+  - 写入路径落 `judge_verdict` 列：失败/无可评输出一律 `/`，否则 `verdict.code ?? matchedToCode(matched)`；`matched` 由判定码反推，旧消费者无感。
+  - 新增 `resolveItemVerdict`：读取时用当前解析器重解 `judge_output`，历史行无需重跑即可修正结论。
+  - `mapRunItem` 输出 `judgeVerdictCode`；`summarizeRunItems` / `toRunRecord` / `refreshRunCounts` 增加 `undecidedCases` / `unscorableCases`，准确率分母固定为 `matched + mismatched`（-1 与 / 不计入）。
+  - 清理重复的 `JUDGE_PASS_SCORE` 声明（TS2451），仅保留历史兼容用途。
+- supabase/migrations/20261118190000_judge_prompt_verdict_code.sql：新增 `judge_verdict text` 列并按 status/matched 回填；按内容分段把种子模板切成四态判定码版（输出 `{"verdict": "1|0|-1|/", "reason": "简短理由"}`）；`supabase/full-schema.sql` 同步。已在本地库执行成功。
+- 接口：`/api/runs/[id]/progress`、`/api/analytics`、`/api/analytics/case-matrix` 统计口径全部切到 `coalesce(judge_verdict, 由 matched 反推)` 并排除 failed/parse_failed。
+- 修复数据缺口：`/api/runs/[id]/case/[caseId]/overwrite`（重新测试 → 覆盖本次结果）原先不写 `judge_verdict`，覆盖后仍留旧判定码；现按 `verdictCode ?? matchedToCode(matched)` 写入，失败/解析失败落 `/`。
+- UI 标签补齐（全部读 `VERDICT_META`，不再各自拼文案）：
+  - components/RunItemDetail.tsx：导出 `VerdictIcon`（1 对勾 / 0 叉 / -1 问号 / / 禁止）、`VerdictBadge`、`itemVerdictCode`；Case 基础信息、第二步评审、目标轮次、判定码与判别原因、重测结果五处统一使用；「新的回复」底色改三态（0 红 / 1 绿 / 其余蓝）。
+  - app/runs/[id]/page.tsx：筛选选项由 `VERDICT_CODES` 派生；统计卡改为 通过率（仅 1/0 参与）+ 1·没问题 + 0·有问题 + -1·无法判断 + /·无法评测（附解析失败/API 失败明细）+ 未参与 + 耗时；amber 横幅改写为四态口径说明。
+  - app/analytics/page.tsx：结果分布条 5 段（1 / 0 / -1 / /·解析失败 / /·API 失败）；表头 通过率 + 4 个判定码列。
+  - app/workbench/page.tsx：进度条 8 格（总数/完成/运行中/待运行/1/0/-1//）；逐 prompt 进度行加 -1 与 /；完成面板与两处提示文案改四态。
+  - components/CaseDimensionMatrix.tsx：删除本地 VerdictIcon/VERDICT_META，复用共享组件；维度与 case 统计拆 `undecided` + `unscorable`；维度通过率分母改为 `passed + failed`；「是否有问题」列改三态；图例与页脚说明改为四态。
+- scripts/test-judge-verdict.ts：整表重写为判定码用例（JSON 各写法、整段单码、标签行、含 `判定码：0`、历史分数与历史纯文本兼容、判定码优先于矛盾分数），共 ~90 例。
+- 验证：`npx tsc --noEmit` 0 错误；测试脚本全部用例通过（库内分布 `/` 12、`0` 205、`1` 134）；`pnpm run build` 通过；/workbench、/analytics、/runs 均 200；dev-server.log / rum-events.log 无新错误。

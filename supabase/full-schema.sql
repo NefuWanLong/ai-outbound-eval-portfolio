@@ -111,9 +111,9 @@ select display, '问题类型「' || display || '」的 Prompt'
 from jotl97ayswo1_problem_type_dict
 where not exists (select 1 from jotl97ayswo1_prompts p where p.name = display);
 
--- 评审 Prompt 模板（第二步评测模型用）：让模型只输出分数 + 理由，通过与否由系统按
--- JUDGE_PASS_SCORE（score >= 6）判定，避免关键词判定（不通过/没问题）互相冲突。
--- 与 supabase/migrations/20261118120000_judge_prompt_score_first.sql 及 lib/prompt-templates.ts 的 JUDGE_PROMPT_TEMPLATE 保持一致。
+-- 评审 Prompt 模板（第二步评测模型用）：让模型只输出四态判定码 + 理由，
+-- 1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测，系统只做精确匹配，不做关键词判定。
+-- 与 supabase/migrations/20261118190000_judge_prompt_verdict_code.sql 及 lib/prompt-templates.ts 的 JUDGE_PROMPT_TEMPLATE 保持一致。
 -- 命名与迁移映射保持一致：单元名 = 原分组名「通用｜评审模板」，版本名 = 原 Prompt 名「评审模板（输出结论）」。
 insert into jotl97ayswo1_prompts (name, description, draft_system_prompt)
 select '通用｜评审模板',
@@ -125,18 +125,23 @@ select '通用｜评审模板',
 2. 是否存在知识错误、幻觉、答非所问、重复啰嗦等问题；
 3. 只评判「模型输出」本身，不要评判输入内容。
 
-只输出如下 JSON（不要输出其他任何内容）：
-{"score": 0到10的整数, "reason": "简短理由"}
+请从下面 4 个判定码中选且只选 1 个：
+- 1：没问题（good case）
+- 0：有问题（bad case）
+- -1：无法判断（输入信息不足，无法判断对错）
+- /：无法评测（没有可评判的模型输出）
 
-说明：score 越高表示质量越好，>= 6 视为通过（good case），否则视为不通过（bad case）。
-系统只依据 score 判定通过与否，请给出准确、可区分的整数分数。'
+只输出如下 JSON（不要输出其他任何内容）：
+{"verdict": 1, "reason": "简短理由"}
+
+说明：verdict 只能是 1、0、-1 或 "/" 之一，不要输出其他值；reason 用一两句话说明判定依据。'
 where not exists (select 1 from jotl97ayswo1_prompts where name = '通用｜评审模板');
 
 insert into jotl97ayswo1_prompt_versions (prompt_id, version_name, system_prompt, note, version_type, content_hash)
 select p.id,
        '评审模板（输出结论）',
        p.draft_system_prompt,
-       '通用评审 Prompt 模板：只输出 {"score": 0-10, "reason": "…"}，通过与否由系统按 score >= 6 判定。',
+       '通用评审 Prompt 模板：只输出 {"verdict": 1|0|-1|"/", "reason": "…"}，系统按判定码归类。',
        'manual',
        encode(sha256((p.id::text || p.draft_system_prompt)::bytea), 'hex')
 from jotl97ayswo1_prompts p
@@ -191,6 +196,8 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   actual_run_cases integer not null default 0,
   matched_cases integer not null default 0,
   mismatched_cases integer not null default 0,
+  -- 无法判断（-1）的 case 数；无法评测 = parse_failed_cases + api_failed_cases
+  undecided_cases integer not null default 0,
   parse_failed_cases integer not null default 0,
   api_failed_cases integer not null default 0,
   skipped_cases integer not null default 0,
@@ -213,6 +220,8 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   -- 第二步评测模型的评审输出
   judge_output text,
   judge_score numeric,
+  -- 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测
+  judge_verdict text check (judge_verdict is null or judge_verdict in ('1', '0', '-1', '/')),
   predicted_label text,
   -- 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配
   matched boolean,
@@ -230,6 +239,9 @@ alter table jotl97ayswo1_evaluation_run_items add column if not exists generator
 alter table jotl97ayswo1_evaluation_run_items add column if not exists generator_matched boolean;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_output text;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_score numeric;
+-- 幂等升级：四态判定码 + 无法判断计数（与 supabase/migrations/20261118190000_judge_prompt_verdict_code.sql 一致）
+alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_verdict text;
+alter table jotl97ayswo1_evaluation_runs add column if not exists undecided_cases integer not null default 0;
 -- 幂等升级：生成模型可见字段开关（与 supabase/migrations/20261116210000_generator_field_visibility.sql 一致）
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_field_visibility jsonb;
 -- 幂等升级：评测模型输入可见字段开关 + 输入长度限制（与 supabase/migrations/20261116220000_judge_field_visibility.sql 一致）
