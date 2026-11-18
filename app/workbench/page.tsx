@@ -1034,12 +1034,11 @@ export default function WorkbenchPage() {
       label: '开始运行',
       detail: running
         ? '运行中…'
-        : finishedResult
-          ? '本次已跑完'
-          : selectedCaseIds.length
-            ? '运行选中 / 全部'
-            : '运行全部（也可先勾选 Case）',
-      done: Boolean(finishedResult),
+        : selectedCaseIds.length
+          ? '运行选中 / 全部'
+          : '运行全部（也可先勾选 Case）',
+      // 不把"跑完一次"算作完成：查看结果后状态回归，随时可以再跑一轮
+      done: false,
       target: 'run',
     },
   ];
@@ -1050,6 +1049,24 @@ export default function WorkbenchPage() {
   const guideNextKey = requiredGuideSteps.find((step) => !step.done)?.key ?? (finishedResult ? 'result' : 'run');
   const guideDoneCount = requiredGuideSteps.filter((step) => step.done).length;
   const optionalDoneCount = optionalGuideSteps.filter((step) => step.done).length;
+
+  /**
+   * 跳到运行结果页：跳转即清掉本次完成的运行状态（finishedResult），
+   * 让「开始运行」步骤回归初始态、绿色结果横幅消失；结果本身已在运行结果页持久化，不受影响。
+   */
+  function gotoFinishedResult() {
+    const href = finishedResult?.datasetId ? `/runs?datasetId=${finishedResult.datasetId}` : '/runs';
+    setFinishedResult(null);
+    setFinishedCollapsed(false);
+    setMessage('');
+    // 整页跳转不会等 React effect 跑完，这里同步清掉运行会话，避免浏览器返回时横幅又被恢复出来
+    try {
+      if (typeof window !== 'undefined') window.localStorage.removeItem(WORKBENCH_RUN_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    window.location.href = href;
+  }
 
   function gotoGuideStep(step: GuideStep) {
     const target = step.target;
@@ -1209,13 +1226,13 @@ export default function WorkbenchPage() {
                     })}
                     <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" />
                     {finishedResult ? (
-                      <Link
-                        href={finishedResult.datasetId ? `/runs?datasetId=${finishedResult.datasetId}` : '/runs'}
-                        prefetch
+                      <button
+                        type="button"
+                        onClick={gotoFinishedResult}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
                       >
                         查看结果
-                      </Link>
+                      </button>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-400">
                         查看结果
@@ -1365,7 +1382,6 @@ export default function WorkbenchPage() {
             const judgedTotal = finishedResult.matched + finishedResult.mismatched;
             const overallAcc = judgedTotal > 0 ? Math.round((finishedResult.matched / judgedTotal) * 100) : null;
             const anomalies = finishedResult.parseFailed + finishedResult.failed;
-            const resultHref = finishedResult.datasetId ? `/runs?datasetId=${finishedResult.datasetId}` : '/runs';
             if (finishedCollapsed) {
               return (
                 <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-white px-4 py-2.5 shadow-sm">
@@ -1375,7 +1391,7 @@ export default function WorkbenchPage() {
                     <span className="truncate text-slate-500">整体准确率 {overallAcc === null ? '—' : `${overallAcc}%`}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <Link href={resultHref} prefetch className="text-sm font-bold text-blue-600 transition hover:text-blue-700">查看结果</Link>
+                    <button type="button" onClick={gotoFinishedResult} className="text-sm font-bold text-blue-600 transition hover:text-blue-700">查看结果</button>
                     <button type="button" onClick={() => setFinishedCollapsed(false)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-bold text-slate-500 transition hover:text-slate-900">
                       展开
                     </button>
@@ -1404,9 +1420,9 @@ export default function WorkbenchPage() {
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <Link href={resultHref} prefetch className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700">
+                    <button type="button" onClick={gotoFinishedResult} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700">
                       <BarChart3 className="h-4 w-4" />查看运行结果
-                    </Link>
+                    </button>
                     <button type="button" onClick={() => setFinishedCollapsed(true)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-bold text-slate-500 transition hover:text-slate-900">
                       收起
                     </button>

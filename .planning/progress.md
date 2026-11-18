@@ -424,3 +424,10 @@
 - app/analytics/page.tsx: 按维度视图表头 th「准确率」→「通过率」（行459），对应注释同步（行382），与矩阵视图「Case 通过率」口径对齐
 - 结果汇总页（app/analytics）已无「准确率」残留（grep 验证）
 - 验证：npx tsc --noEmit 通过；pnpm run build 通过；curl /analytics → 200
+
+## 2026-11-18 运行详情术语统一 + 表格完整内容 + 目标轮次优化
+- app/runs/[id]/page.tsx：统计卡「准确率」→「通过率」（formatAccuracy 重命名 formatPassRate）、「没问题 / 实跑」→「通过 / 实跑」；筛选选项与表格绿标「没问题」→「通过」；amber 提示文案「正确率」→「通过率」
+- app/runs/[id]/page.tsx：Case 结果表「原始文本 / 模型生成」列去掉 snippet(60) 截断，改为 whitespace-pre-wrap 完整展示（max-w-md + overflow-y-auto + thin-scrollbar）
+- components/RunItemDetail.tsx：Case 基础信息「结果」与重测「本次结果」绿标「没问题」→「通过」
+- components/RunItemDetail.tsx：目标轮次区块重做——头部展示「新的回复通过/不通过/失败」Badge + 判定来源（评审判定/文本比对）；内容区依次为 轮次/角色 → user_prompt → 原始回复（original_text）→ 新的回复（生成模型输出，useGenerator=false 时取 original_text，不通过标红底）→ 判别原因（item.judgeReason，由 mapRunItem 读取时用当前解析器重算）+ score
+- 验证：npx tsc --noEmit 通过；pnpm run build 通过；dev server :8000 /runs 200 无报错（:3000 401 为本地无登录态，非页面错误）

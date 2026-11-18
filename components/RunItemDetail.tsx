@@ -208,7 +208,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
       <div className="grid gap-3 text-sm md:grid-cols-3">
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">描述</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">没问题</Badge> : item.matched === false ? <Badge tone="red">有问题</Badge> : <Badge tone="amber">失败</Badge>}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">通过</Badge> : item.matched === false ? <Badge tone="red">有问题</Badge> : <Badge tone="amber">失败</Badge>}</div></div>
       </div>
       {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}
     </section>
@@ -279,13 +279,33 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
 
     {targetTurn && (
       <section className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h3 className="mb-3 font-bold">目标轮次（target_turn）</h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-bold">目标轮次（target_turn）</h3>
+          <div className="flex items-center gap-2">
+            {item.matched === true ? <Badge tone="green"><CheckCircle2 className="h-3 w-3" />新的回复通过</Badge> : item.matched === false ? <Badge tone="red"><XCircle className="h-3 w-3" />新的回复不通过</Badge> : <Badge tone="amber">失败</Badge>}
+            {item.matchedBy && <Badge tone={item.matchedBy === 'judge' ? 'blue' : 'amber'}>{item.matchedBy === 'judge' ? '评审判定' : '文本比对'}</Badge>}
+          </div>
+        </div>
         <div className="grid gap-3 text-sm md:grid-cols-2">
           <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">轮次</div><div className="mt-1 font-bold">{String(targetTurn.turn ?? '-')}</div></div>
           <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">角色</div><div className="mt-1 font-bold">{String(targetTurn.role ?? '-')}</div></div>
         </div>
         {targetTurn.user_prompt ? <div className="mt-3 rounded-xl bg-blue-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-blue-700">用户提示（user_prompt）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.user_prompt)}</div></div> : null}
-        {targetTurn.original_text ? <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">原始回复（original_text）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.original_text)}</div></div> : null}
+        <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm">
+          <div className="mb-1 text-xs font-bold text-emerald-700">原始回复（original_text）</div>
+          <div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.original_text ?? item.originalText ?? '') || '-'}</div>
+        </div>
+        <div className={`mt-3 rounded-xl p-3 text-sm ${item.matched === false ? 'bg-rose-50' : 'bg-blue-50'}`}>
+          <div className={`mb-1 text-xs font-bold ${item.matched === false ? 'text-rose-700' : 'text-blue-700'}`}>{useGenerator ? '新的回复（生成模型输出）' : '新的回复（取 case 错误轮次输出）'}</div>
+          <div className="whitespace-pre-wrap text-slate-800">{useGenerator ? (item.generatorOutput || item.rawModelOutput || item.errorMessage || '-') : (item.originalText || '-')}</div>
+        </div>
+        <div className="mt-3 rounded-xl bg-violet-50 p-3 text-sm">
+          <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-bold text-violet-700">
+            判别原因
+            {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
+          </div>
+          <div className="whitespace-pre-wrap text-slate-800">{item.judgeReason || (item.judgeOutput ? '（评审输出里未解析到明确的判别原因，完整输出见上方「两步评测」）' : '（本次无评审输出）')}</div>
+        </div>
         {targetTurn.note ? <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">备注（note）</div><div className="whitespace-pre-wrap text-slate-700">{String(targetTurn.note)}</div></div> : null}
       </section>
     )}
@@ -544,7 +564,7 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
   return <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
-      {matched ? <Badge tone="green"><CheckCircle2 className="h-3 w-3" />没问题</Badge> : <Badge tone="red"><XCircle className="h-3 w-3" />有问题</Badge>}
+      {matched ? <Badge tone="green"><CheckCircle2 className="h-3 w-3" />通过</Badge> : <Badge tone="red"><XCircle className="h-3 w-3" />有问题</Badge>}
       {item.matchedBy ? <Badge tone={item.matchedBy === 'judge' ? 'blue' : 'amber'}>{item.matchedBy === 'judge' ? '评审结论判定' : '文本精确比对（评审未给出结论）'}</Badge> : null}
       <span className="ml-auto flex items-center gap-2">
         {canOverwrite && !overwritten && (
