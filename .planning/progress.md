@@ -351,3 +351,15 @@
   - app/globals.css 新增 `.thin-scrollbar` 工具类（8px 细滚动条 + 浅灰滑块），并应用到工作台 Case List、datasets、runs/[id]、analytics、members、models（两处）、CaseDimensionMatrix 的所有 `overflow-x-auto` 容器——极窄屏下真的需要横向滚动时用户能看见滚动条。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；构建产物 chunk 中确认含 `thin-scrollbar max-h-[70vh]`、`min-w-[480px] table-fixed`；`thin-scrollbar` 已进入编译后 CSS；dev-server.log 无新增报错。
 - 备注：preview/production 需重新部署后生效。
+
+## 2026-11-18 工作台 Case List 整行可点选
+- 需求：复选框太小不好点，希望点这一行除「运行」外的其他位置也能切换选中。
+- 修复（app/workbench/page.tsx Case List）：
+  - `<tr>` 加 `onClick={() => toggleCase(item.id)}`，仅当 `item.testable && !running` 时生效；不可测试或运行中不加点击行为（`onClick` 传 undefined）。
+  - 行加 `cursor-pointer hover:bg-slate-50`；选中行 `bg-blue-50/60 hover:bg-blue-50`，切换有 `transition-colors` 视觉反馈。
+  - 复选框 `onClick` 上 `e.stopPropagation()`，避免与行点击叠加导致双切换；尺寸 `h-4 w-4` + `accent-blue-600`，`disabled` 时 `cursor-not-allowed`。
+  - 「运行」按钮 `onClick` 内先 `e.stopPropagation()` 再 `run('single', item.id)`，避免点运行时误切换选中；按钮补 `bg-white` 保证在选中行浅蓝底上仍清晰。
+  - 复选框 `disabled` 条件补上 `running`，与整行可点状态保持一致。
+  - 行点击前检查 `window.getSelection()?.toString()`：用户拖选/复制 sample_id 等文本时不触发切换，避免误操作。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；`/workbench` curl 200；page-health ok（HMR websocket open）；dev-server.log 无新增报错。
+- 备注：preview/production 需重新部署后生效。

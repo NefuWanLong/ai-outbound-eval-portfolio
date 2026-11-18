@@ -1597,9 +1597,36 @@ export default function WorkbenchPage() {
                     <tbody>
                       {pagedCases.map((item) => {
                         const statusMeta = getCaseStatusMeta(item.status);
+                        const selected = selectedCaseIds.includes(item.id);
+                        const rowSelectable = item.testable && !running;
                         return (
-                          <tr key={item.id} className="border-t border-slate-200">
-                            <td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td>
+                          <tr
+                            key={item.id}
+                            onClick={
+                              rowSelectable
+                                ? () => {
+                                    // 拖选文本（如复制 sample_id）时不触发切换
+                                    if (window.getSelection()?.toString()) return;
+                                    toggleCase(item.id);
+                                  }
+                                : undefined
+                            }
+                            className={[
+                              'border-t border-slate-200 transition-colors',
+                              rowSelectable ? 'cursor-pointer hover:bg-slate-50' : '',
+                              selected ? 'bg-blue-50/60 hover:bg-blue-50' : '',
+                            ].join(' ')}
+                          >
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 cursor-pointer accent-blue-600 disabled:cursor-not-allowed"
+                                disabled={!item.testable || running}
+                                checked={selected}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={() => toggleCase(item.id)}
+                              />
+                            </td>
                             <td className="px-3 py-3">
                               <div className="truncate font-mono font-semibold" title={item.sampleId}>{item.sampleId}</div>
                               <div className="mt-0.5 truncate text-[11px] text-slate-400" title={item.labelComment || undefined}>{item.labelComment || '-'}</div>
@@ -1618,7 +1645,18 @@ export default function WorkbenchPage() {
                             </td>
                             <td className="whitespace-nowrap px-2 py-3">{item.severity ? <Badge tone={item.severity === '高' ? 'red' : item.severity === '中' ? 'amber' : 'green'}>{item.severity}</Badge> : '-'}</td>
                             <td className="whitespace-nowrap px-2 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
-                            <td className="px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
+                            <td className="px-3 py-3">
+                              <button
+                                disabled={!item.testable || running}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  run('single', item.id);
+                                }}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold disabled:opacity-40"
+                              >
+                                运行
+                              </button>
+                            </td>
                           </tr>
                         );
                       })}
