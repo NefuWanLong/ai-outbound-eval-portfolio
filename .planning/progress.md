@@ -333,3 +333,11 @@
 - **成员管理页**：`app/members/page.tsx` 成员表无 overflow 包裹（userid 长串会撑破布局），包上 `overflow-x-auto` + 表格 `min-w-[640px]`。
 - **风格预览页**：`app/style-preview/page.tsx` 三处固定两栏 grid（`grid-cols-[0.9fr_1.1fr]`、`[0.95fr_1.05fr]`、`[380px_1fr]`）在小屏挤压，改 `grid-cols-1` + `lg:` 恢复两栏；顶部指标 `grid-cols-4` 改 `grid-cols-2 md:grid-cols-4`。
 - **验证**：`npx tsc --noEmit` 通过；`pnpm run build` 通过；7 个页面 curl 均 200；page-health（datasets/style-preview）ok；dev-server.log 无新增报错（line 5391 的 useLayoutEffect 报错为历史遗留）。
+
+## 2026-11-18 小屏修复后续：表格压缩（针对"并没有修复啊"）
+- 排查：用户截图（jotl97ayswo1-preview.../datasets，红框指向 Case List 表最右侧「操作」图标被裁一半）。核实 preview 站点 chunk 已含 12:58 的去 sticky 修复（min-w-[120px] 存在、sticky right-0 为 0），说明用户看到的是"修复后仍溢出"：表格各列自然宽度合计仍大于卡片内容宽（900px 最小宽 + px-4/px-5 内边距），最后一列被卡片圆角边缘裁切，需要横向滚动才能看到操作图标。
+- 修复（让表格在典型桌面宽度下无需滚动即可完整显示）：
+  - app/datasets/page.tsx：表格 min-w 900→820；表头/单元格 px-4→px-3（操作列 min-w 120→104）；问题类型 max-w 200→180；问题描述 max-w 280→240。
+  - app/runs/[id]/page.tsx：表格 min-w 900→820；case_id 列 px-5→px-4、中间列 px-3→px-2.5、操作列 px-5→px-4（min-w 104→92）。
+- 验证：tsc --noEmit 通过；pnpm build 通过；dev server chunk 已含 min-w-[820px]（旧 min-w-[900px] 为 0）。
+- 备注：preview/production 站点需重新部署后生效（最近一次部署 12:11 早于 12:58 的首次修复）。

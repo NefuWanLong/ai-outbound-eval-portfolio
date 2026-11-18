@@ -655,36 +655,36 @@ export default function DatasetsPage() {
                 {/* 表格 */}
                 <div className="p-5">
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="w-full min-w-[900px] text-left text-sm">
+                    <table className="w-full min-w-[820px] text-left text-sm">
                       <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
-                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">sample_id</th>
-                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">严重度</th>
-                          <th className="px-4 py-2.5 font-semibold">问题类型</th>
-                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">状态</th>
-                          <th className="px-4 py-2.5 font-semibold">问题描述</th>
-                          <th className="whitespace-nowrap px-4 py-2.5 font-semibold">审查状态</th>
-                          <th className="min-w-[120px] px-4 py-2.5 text-right font-semibold">操作</th>
+                          <th className="whitespace-nowrap px-3 py-2.5 font-semibold">sample_id</th>
+                          <th className="whitespace-nowrap px-3 py-2.5 font-semibold">严重度</th>
+                          <th className="px-3 py-2.5 font-semibold">问题类型</th>
+                          <th className="whitespace-nowrap px-3 py-2.5 font-semibold">状态</th>
+                          <th className="px-3 py-2.5 font-semibold">问题描述</th>
+                          <th className="whitespace-nowrap px-3 py-2.5 font-semibold">审查状态</th>
+                          <th className="min-w-[104px] px-3 py-2.5 text-right font-semibold">操作</th>
                         </tr>
                       </thead>
                       <tbody>
                         {pagedCases.map((item) => (
                           <tr key={item.id} className="border-t border-slate-100 bg-white transition hover:bg-slate-50">
-                            <td className="whitespace-nowrap px-4 py-3 align-middle">
+                            <td className="whitespace-nowrap px-3 py-3 align-middle">
                               <div className="font-mono text-sm font-semibold text-slate-900">{item.sampleId}</div>
                               <div className="mt-1 flex items-center gap-2 text-[11px]">
                                 <span className="text-slate-400">v{item.versionNo}</span>
                                 {item.sessionId && <span className="text-slate-400">会话 {item.sessionId}</span>}
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-4 py-3 align-middle"><SeverityBadge severity={item.severity} /></td>
-                            <td className="max-w-[200px] px-4 py-3 align-middle"><ProblemTypeTags types={item.problemTypes} /></td>
-                            <td className="whitespace-nowrap px-4 py-3 align-middle"><StatusBadge status={item.status} /></td>
-                            <td className="max-w-[280px] px-4 py-3 align-middle text-slate-600">
+                            <td className="whitespace-nowrap px-3 py-3 align-middle"><SeverityBadge severity={item.severity} /></td>
+                            <td className="max-w-[180px] px-3 py-3 align-middle"><ProblemTypeTags types={item.problemTypes} /></td>
+                            <td className="whitespace-nowrap px-3 py-3 align-middle"><StatusBadge status={item.status} /></td>
+                            <td className="max-w-[240px] px-3 py-3 align-middle text-slate-600">
                               <div className="line-clamp-2 leading-5">{item.labelComment || '-'}</div>
                             </td>
-                            <td className="whitespace-nowrap px-4 py-3 align-middle"><ReviewBadge review={item.reviewStatus} /></td>
-                            <td className="min-w-[120px] px-4 py-3 align-middle">
+                            <td className="whitespace-nowrap px-3 py-3 align-middle"><ReviewBadge review={item.reviewStatus} /></td>
+                            <td className="min-w-[104px] px-3 py-3 align-middle">
                               <div className="flex items-center justify-end gap-1.5">
                                 <button onClick={() => viewCaseDetail(item)} title="查看详情" className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
                                   <FileText className="h-3.5 w-3.5" />
