@@ -393,3 +393,8 @@
 - 问题：工作台「生成模型的 Prompt」下拉触发器只显示版本名（如「1.0」），看不出属于哪个 Prompt（选项 label 只有版本名，分组标题不进触发器）。
 - 修复：workbench/page.tsx 生成 Prompt Select 选项改为平铺（去掉分组），label 用 promptEntryLabel（Prompt 名 + 版本名，如「05｜死循环 1.0」），触发器与面板显示一致。
 - 验证：tsc 无错误、build 成功、/workbench 200、page-health 通过。
+
+## 顶部摘要栏按「生成 / 评测」分组
+- 问题：工作台顶部摘要栏条目混排（Prompt、Dataset、模型、生成/并发/重试/思考各自成段），生成相关与评测相关内容交叉，逻辑不清。
+- 修复：重排为 Dataset → 生成（Prompt + 生成模型 + 并发/重试/思考）→ 评测（评测 Prompt chips + 评测模型）三段；生成段在关闭「直接用 case 错误输出评测」开关时整体隐藏，避免展示无效配置。生成模型名通过 availableModels 反查展示（此前摘要栏未展示生成模型）。
+- 验证：tsc 无错误、build 成功、/workbench page-health 通过。

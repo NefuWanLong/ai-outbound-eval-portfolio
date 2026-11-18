@@ -992,10 +992,29 @@ export default function WorkbenchPage() {
 
         <div className="px-5 py-5 md:px-8">
           <section className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span className="shrink-0 font-bold text-slate-400">Prompt</span>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="shrink-0 font-bold text-slate-400">Dataset</span>
+              <span className="max-w-[200px] truncate font-semibold text-slate-700" title={selectedDataset?.name || undefined}>{selectedDataset?.name || '未选择'}</span>
+              <span className="shrink-0 text-slate-400">可测试 {stats.ready}/{stats.total}</span>
+            </div>
+            <div className="hidden h-4 w-px bg-slate-200" />
+            {useGenerator && (
+              <>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="shrink-0 font-bold text-slate-400">生成</span>
+                  <span title="第一步生成 Prompt">Prompt <b className="text-slate-700">{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot'}</b></span>
+                  <span title="第一步生成模型">模型 <b className="text-slate-700">{availableModels.find((item) => item.id === generatorModel)?.name || generatorModel || '未选'}</b></span>
+                  <span>并发 <b className="text-slate-700">{concurrency}</b></span>
+                  <span>重试 <b className="text-slate-700">{retryCount}</b></span>
+                  <span>思考 <b className="text-slate-700">{REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}</b></span>
+                </div>
+                <div className="hidden h-4 w-px bg-slate-200" />
+              </>
+            )}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+              <span className="shrink-0 font-bold text-slate-400">评测</span>
               {selectedPromptList.length === 0 ? (
-                <span className="font-semibold text-slate-500">未选择</span>
+                <span className="font-semibold text-slate-500">Prompt 未选择</span>
               ) : (
                 selectedPromptList.map((prompt) => {
                   const categoryLabel = prompt.groupName || prompt.name;
@@ -1013,16 +1032,7 @@ export default function WorkbenchPage() {
                   );
                 })
               )}
-            </div>
-            <div className="hidden h-4 w-px bg-slate-200" />
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 font-bold text-slate-400">Dataset</span>
-              <span className="max-w-[200px] truncate font-semibold text-slate-700" title={selectedDataset?.name || undefined}>{selectedDataset?.name || '未选择'}</span>
-              <span className="shrink-0 text-slate-400">可测试 {stats.ready}/{stats.total}</span>
-            </div>
-            <div className="hidden h-4 w-px bg-slate-200" />
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span className="shrink-0 font-bold text-slate-400">模型</span>
+              <span className="shrink-0 text-slate-400">模型</span>
               {selectedModelLabels.length === 0 ? (
                 <span className="font-semibold text-slate-500">未选择</span>
               ) : (
@@ -1036,13 +1046,6 @@ export default function WorkbenchPage() {
                   </span>
                 ))
               )}
-            </div>
-            <div className="hidden h-4 w-px bg-slate-200" />
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-500">
-              <span title="第一步生成 Prompt">生成 <b className="text-slate-700">{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot'}</b></span>
-              <span>并发 <b className="text-slate-700">{concurrency}</b></span>
-              <span>重试 <b className="text-slate-700">{retryCount}</b></span>
-              <span>思考 <b className="text-slate-700">{REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}</b></span>
             </div>
           </section>
 
