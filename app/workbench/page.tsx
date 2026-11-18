@@ -1312,7 +1312,7 @@ export default function WorkbenchPage() {
                           <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">流程开关</span>
                         </div>
                         <div className="truncate text-[10px] leading-3.5 text-slate-400" title="关闭 = 跳过第一步生成，直接用 case 错误轮次输出（original_text）作为唯一评判对象，单独测试评测模型 + 评测 Prompt 的效果；此时生成模型非必填">
-                          关闭 = 直接用 case 错误输出评测，跳过生成模型
+                          关闭 = 跳过生成模型，直接评测 case 输出
                         </div>
                       </div>
                       <VisibilitySwitch
