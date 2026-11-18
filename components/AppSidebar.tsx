@@ -32,7 +32,7 @@ export function AppSidebar() {
   const items = isAdmin ? [...navItems, ...adminNavItems] : navItems;
 
   return (
-    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col self-start overflow-y-auto border-r border-zinc-200/70 bg-zinc-50 px-4 py-5 text-zinc-600 lg:flex">
+    <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col self-start overflow-y-auto border-r border-zinc-200/70 bg-zinc-50 px-4 py-5 text-zinc-600">
       {member ? (
         <div className="mb-5 flex items-center gap-3 border-b border-zinc-200/70 px-1 pb-5">
           <div
