@@ -1002,11 +1002,11 @@ export default function WorkbenchPage() {
               <>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                   <span className="shrink-0 font-bold text-slate-400">生成</span>
-                  <span title="第一步生成 Prompt">Prompt <b className="text-slate-700">{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot'}</b></span>
-                  <span title="第一步生成模型">模型 <b className="text-slate-700">{availableModels.find((item) => item.id === generatorModel)?.name || generatorModel || '未选'}</b></span>
-                  <span>并发 <b className="text-slate-700">{concurrency}</b></span>
-                  <span>重试 <b className="text-slate-700">{retryCount}</b></span>
-                  <span>思考 <b className="text-slate-700">{REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}</b></span>
+                  <span title="第一步生成 Prompt"><span className="text-slate-400">Prompt</span> <b className="text-slate-700">{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot'}</b></span>
+                  <span title="第一步生成模型"><span className="text-slate-400">模型</span> <b className="text-slate-700">{availableModels.find((item) => item.id === generatorModel)?.name || generatorModel || '未选'}</b></span>
+                  <span><span className="text-slate-400">并发</span> <b className="text-slate-700">{concurrency}</b></span>
+                  <span><span className="text-slate-400">重试</span> <b className="text-slate-700">{retryCount}</b></span>
+                  <span><span className="text-slate-400">思考</span> <b className="text-slate-700">{REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}</b></span>
                 </div>
                 <div className="hidden h-4 w-px bg-slate-200" />
               </>
