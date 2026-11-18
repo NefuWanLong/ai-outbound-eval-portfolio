@@ -71,8 +71,13 @@ const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
 
 /** 左列配置卡手风琴分组键 */
 type SectionKey = 'prompt' | 'model' | 'input' | 'params';
+/**
+ * 引导落点：section = 左列可折叠抽箱；其余为页面上具体的一块（锚点 id + 需额外点亮的元素）
+ * cases -> Case List 整块，但真正要用户操作的是 Dataset 下拉，所以 extra 指向下拉外框
+ */
+type GuideTarget = 'prompt' | 'model' | 'input' | 'params' | 'dataset' | 'cases' | 'run';
 /** 使用流程步骤：done 由当前配置状态推导，点击可跳到对应区块；optional = 非刚需步骤，不阻塞下一步 */
-type GuideStep = { key: string; label: string; detail: string; done: boolean; target: string; section?: SectionKey; optional?: boolean };
+type GuideStep = { key: string; label: string; detail: string; done: boolean; target: GuideTarget; optional?: boolean };
 
 /** 按使用者分键：不同登录用户各自记录偏好（含手风琴开关状态） */
 function workbenchPrefsKey(userId?: string | null): string {
@@ -259,24 +264,48 @@ function VisibilitySwitch({ checked, onChange, label, disabled }: { checked: boo
   );
 }
 
-/** 左列配置卡可折叠分组：标题 + 折叠态摘要行 + 展开内容 */
-function ConfigSection({ id, title, summary, open, onToggle, highlight, children }: { id?: string; title: string; summary: string; open: boolean; onToggle: () => void; highlight?: boolean; children: React.ReactNode }) {
+/**
+ * 引导落点提示：覆盖在目标元素上的扩散光圈（+ 可选悬浮小标签）。
+ * token 变化时重新挂载，重复点同一个步骤也能再播一次动画；pointer-events-none 不挡交互。
+ */
+function GuidePulse({ active, token, badge }: { active: boolean; token: number; badge?: string }) {
+  if (!active) return null;
   return (
-    <div
-      id={id}
-      className={[
-        'scroll-mt-4 overflow-hidden rounded-xl border bg-white transition-shadow',
-        highlight ? 'border-blue-400 ring-2 ring-blue-200' : 'border-slate-200',
-      ].join(' ')}
-    >
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50">
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-bold text-slate-700">{title}</div>
-          <div className="mt-0.5 truncate text-[11px] font-medium text-slate-400" title={summary}>{summary}</div>
-        </div>
-        <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && <div className="space-y-3 border-t border-slate-100 px-3 py-3">{children}</div>}
+    <span aria-hidden className="pointer-events-none absolute inset-0 z-20">
+      <span key={token} className="guide-target-pulse absolute -inset-1 rounded-xl border-2 border-blue-500" />
+      {badge && (
+        <span
+          key={`badge-${token}`}
+          className="guide-target-badge absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md shadow-blue-600/30"
+        >
+          ↓ {badge}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** 左列配置卡可折叠分组：标题 + 折叠态摘要行 + 展开内容 */
+function ConfigSection({ id, title, summary, open, onToggle, highlight, highlightToken, children }: { id?: string; title: string; summary: string; open: boolean; onToggle: () => void; highlight?: boolean; highlightToken?: number; children: React.ReactNode }) {
+  return (
+    // 外层不加 overflow-hidden：脉冲光圈/标签要溢出到卡片外才看得见；内层保留裁剪给折叠内容用
+    <div id={id} className="relative scroll-mt-4">
+      <GuidePulse active={Boolean(highlight)} token={highlightToken ?? 0} />
+      <div
+        className={[
+          'overflow-hidden rounded-xl border bg-white transition-shadow',
+          highlight ? 'border-blue-400 ring-2 ring-blue-200 shadow-md shadow-blue-500/10' : 'border-slate-200',
+        ].join(' ')}
+      >
+        <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-slate-700">{title}</div>
+            <div className="mt-0.5 truncate text-[11px] font-medium text-slate-400" title={summary}>{summary}</div>
+          </div>
+          <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+        {open && <div className="space-y-3 border-t border-slate-100 px-3 py-3">{children}</div>}
+      </div>
     </div>
   );
 }
@@ -377,8 +406,10 @@ export default function WorkbenchPage() {
   function toggleSection(key: SectionKey) {
     setOpenSections((current) => ({ ...current, [key]: !current[key] }));
   }
-  /** 引导跳转后短暂高亮目标抽箱，让用户看清落在哪一栏 */
-  const [guideHighlight, setGuideHighlight] = useState<SectionKey | null>(null);
+  /** 引导跳转后短暂高亮落点：抽箱描边 + 页面元素脉冲，让用户一眼看到该点哪里（Dataset 下拉最容易找不到） */
+  const [guideHighlight, setGuideHighlight] = useState<GuideTarget | null>(null);
+  // 每次跳转自增，作为脉冲动画的 React key：重复点同一个步骤也能重新触发动画
+  const [guideHighlightToken, setGuideHighlightToken] = useState(0);
   const guideHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (guideHighlightTimerRef.current) clearTimeout(guideHighlightTimerRef.current); }, []);
   /** 使用流程引导条是否收起（记住状态） */
@@ -972,30 +1003,28 @@ export default function WorkbenchPage() {
       label: '选择 Dataset',
       detail: selectedDataset ? `${selectedDataset.name} · 可测 ${stats.ready}` : '先选数据集',
       done: Boolean(selectedDatasetId),
-      target: 'case-list',
+      target: 'dataset',
     },
     {
       key: 'prompt',
       label: '选择评测 Prompt',
       detail: selectedPromptIds.length ? `${selectedPromptIds.length} 个维度` : '至少 1 个',
       done: selectedPromptIds.length > 0,
-      target: 'run-config',
-      section: 'prompt',
+      target: 'prompt',
     },
     {
       key: 'model',
       label: '确认模型与流程',
       detail: useGenerator ? `${generatorModel ? '生成已选' : '生成未选'} · 评测${judgeModel ? '已选' : '未选'}` : `直接评测 · 评测${judgeModel ? '已选' : '未选'}`,
       done: Boolean(judgeModel) && (!useGenerator || Boolean(generatorModel)),
-      target: 'run-config',
-      section: 'model',
+      target: 'model',
     },
     {
       key: 'cases',
       label: '勾选 Case',
       detail: selectedCaseIds.length ? `已选 ${selectedCaseIds.length} 个` : '可选：不勾选就直接跑全部',
       done: selectedCaseIds.length > 0,
-      target: 'case-list',
+      target: 'cases',
       optional: true,
     },
     {
@@ -1009,7 +1038,7 @@ export default function WorkbenchPage() {
             ? '运行选中 / 筛选 / 全部'
             : '运行全部（也可先勾选 Case）',
       done: Boolean(finishedResult),
-      target: 'run-actions',
+      target: 'run',
     },
   ];
   // 只有必选步骤会阻塞「下一步」；勾选 Case 可跳过，前置就绪后下一步直接是「开始运行」
@@ -1021,33 +1050,37 @@ export default function WorkbenchPage() {
   const optionalDoneCount = optionalGuideSteps.filter((step) => step.done).length;
 
   function gotoGuideStep(step: GuideStep) {
-    if (step.section) {
-      const section = step.section;
-      // 抽箱互斥：只展开目标分组并收起其余分组，避免上方已展开的分组把目标顶走下去
-      setOpenSections({ prompt: section === 'prompt', model: section === 'model', input: section === 'input', params: section === 'params' });
-      setGuideHighlight(section);
-      if (guideHighlightTimerRef.current) clearTimeout(guideHighlightTimerRef.current);
-      guideHighlightTimerRef.current = setTimeout(() => setGuideHighlight(null), 1800);
-      // 等 React 提交完 DOM、布局稳定后再滚动，否则拿到的是收起/展开前的旧位置
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          const target = document.getElementById(`section-${section}`);
-          if (!target) return;
-          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          // 滚动动画结束后再校正一次：展开/收起的布局抖动会让首次定位偏上或偏下（偏差小就不动，避免抖动）
-          window.setTimeout(() => {
-            const rect = target.getBoundingClientRect();
-            if (Math.abs(rect.top - 16) > 40) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }, 420);
-        });
-      });
-      return;
-    }
-    if (step.target === 'run-actions') {
+    const target = step.target;
+    // Dataset 和勾选 Case 都落在 Case List（前者额外点亮 Dataset 下拉），抽箱滚到 section-<key>
+    const anchorId = target === 'dataset' || target === 'cases' ? 'case-list' : target === 'run' ? 'run-actions' : `section-${target}`;
+    // 目标短暂高亮：抽箱描边、下拉/按钮扩散光圈；2.2s 后移除，与脉冲动画（0.25s 起播、播 2 次）对齐
+    setGuideHighlight(target);
+    // 每次跳转自增 token，作为动画元素的 key：连点同一步骤也能重播提示
+    setGuideHighlightToken((n) => n + 1);
+    if (guideHighlightTimerRef.current) clearTimeout(guideHighlightTimerRef.current);
+    guideHighlightTimerRef.current = setTimeout(() => setGuideHighlight(null), 2200);
+
+    if (target === 'run') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    document.getElementById(step.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // 抽箱互斥：只展开目标分组并收起其余分组，避免上方已展开的分组把目标顶走下去
+    if (target === 'prompt' || target === 'model' || target === 'input' || target === 'params') {
+      setOpenSections({ prompt: target === 'prompt', model: target === 'model', input: target === 'input', params: target === 'params' });
+    }
+    // 等 React 提交完 DOM、布局稳定后再滚动，否则拿到的是收起/展开前的旧位置
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = document.getElementById(anchorId);
+        if (!el) return;
+        // Dataset 下拉就在 Case List 顶部，用 start 即可，避免 block:center 把卡片上半部分推到视口外
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        // 滚动动画结束后再校正一次：展开/收起的布局抖动会让首次定位偏上或偏下（偏差小就不动，避免抖动）
+        window.setTimeout(() => {
+          if (Math.abs(el.getBoundingClientRect().top - 16) > 40) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 420);
+      });
+    });
   }
 
   return (
@@ -1060,7 +1093,8 @@ export default function WorkbenchPage() {
               <div className="mb-1 flex items-center gap-2 text-xs font-bold tracking-wide text-blue-700"><Activity className="h-4 w-4" />AI 外呼模型评测平台</div>
               <h1 className="text-2xl font-bold tracking-tight">评测工作台</h1>
             </div>
-            <div id="run-actions" className="flex flex-wrap gap-2 scroll-mt-4">
+            <div id="run-actions" className="relative flex flex-wrap gap-2 scroll-mt-4">
+              <GuidePulse active={guideHighlight === 'run'} token={guideHighlightToken} badge="点这里运行" />
               <button
                 onClick={() => run('selected')}
                 disabled={running}
@@ -1426,6 +1460,7 @@ export default function WorkbenchPage() {
                     open={openSections.prompt}
                     onToggle={() => toggleSection('prompt')}
                     highlight={guideHighlight === 'prompt'}
+                    highlightToken={guideHighlightToken}
                   >
                   <div>
                     <div className="mb-2 flex items-center justify-between gap-2">
@@ -1529,6 +1564,7 @@ export default function WorkbenchPage() {
                     open={openSections.model}
                     onToggle={() => toggleSection('model')}
                     highlight={guideHighlight === 'model'}
+                    highlightToken={guideHighlightToken}
                   >
                     <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
                       <div className="min-w-0 flex-1">
@@ -1626,6 +1662,7 @@ export default function WorkbenchPage() {
                     open={openSections.input}
                     onToggle={() => toggleSection('input')}
                     highlight={guideHighlight === 'input'}
+                    highlightToken={guideHighlightToken}
                   >
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -1724,6 +1761,7 @@ export default function WorkbenchPage() {
                     open={openSections.params}
                     onToggle={() => toggleSection('params')}
                     highlight={guideHighlight === 'params'}
+                    highlightToken={guideHighlightToken}
                   >
                     <div className="grid grid-cols-2 gap-3">
                       <label className="text-xs font-bold text-slate-500">
@@ -1772,13 +1810,24 @@ export default function WorkbenchPage() {
                 </div>
               </div>
 
-              <div id="case-list" className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div
+                id="case-list"
+                className={[
+                  'relative scroll-mt-4 rounded-2xl border bg-white p-5 shadow-sm transition-shadow',
+                  guideHighlight === 'cases' || guideHighlight === 'dataset'
+                    ? 'border-blue-400 ring-2 ring-blue-200 shadow-md shadow-blue-500/10'
+                    : 'border-slate-200',
+                ].join(' ')}
+              >
+                {/* 勾选 Case：高亮整块 Case List（可选步骤，提示"这块不用管也能跑"） */}
+                <GuidePulse active={guideHighlight === 'cases'} token={guideHighlightToken} />
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-3">
                     <h2 className="font-bold">Case List</h2>
                     <label className="flex items-center gap-2 text-xs font-bold text-slate-500">
                       Dataset
-                      <div className="w-56">
+                      <div id="dataset-select" className="relative w-56 rounded-xl">
+                        <GuidePulse active={guideHighlight === 'dataset'} token={guideHighlightToken} badge="在这里选 Dataset" />
                         <Select
                           value={selectedDatasetId}
                           onChange={setSelectedDatasetId}

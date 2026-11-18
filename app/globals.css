@@ -72,6 +72,62 @@
   }
 }
 
+/* 使用流程引导：定位后短暂提示目标位置（Dataset 下拉等小目标容易被忽略） */
+@layer components {
+  /* 扩散光圈：延迟 0.25s 起播（等平滑滚动先落位），播 2 次到 ~2.05s，对 JS 的 2.2s 高亮窗口 */
+  .guide-target-pulse {
+    pointer-events: none;
+    animation: guide-pulse-ring 0.9s ease-out 0.25s 2;
+  }
+
+  /* 悬浮标签：0.25s 起淡入，1.65s 开始淡出，2s 前收干净 */
+  .guide-target-badge {
+    pointer-events: none;
+    animation: guide-badge-in 0.2s ease-out 0.25s both, guide-badge-out 0.35s ease-in 1.65s both;
+  }
+}
+
+@keyframes guide-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgb(37 99 235 / 0.45);
+    opacity: 1;
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgb(37 99 235 / 0);
+    opacity: 1;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(37 99 235 / 0);
+    opacity: 0;
+  }
+}
+
+@keyframes guide-badge-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes guide-badge-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -2px) scale(0.96);
+  }
+}
+
+/* 用户关闭动效偏好时只保留静态描边，不播动画 */
+@media (prefers-reduced-motion: reduce) {
+  .guide-target-pulse,
+  .guide-target-badge {
+    animation: none;
+  }
+}
+
 /* shadcn/ui CSS Variables */
 :root {
   --background: 0 0% 100%;

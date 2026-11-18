@@ -379,7 +379,7 @@ function ResultBreakdown({ run }: { run: RunRow }) {
 
 // 单个批次卡片：批次头 + 两种视图
 // - 按 Case（默认）：单个 case 为行，横向铺开各维度是否通过（回答「这个 case 在哪些维度上有问题」）
-// - 按维度：维度（Prompt × 模型）为行，看该维度的整体准确率
+// - 按维度：维度（Prompt × 模型）为行，看该维度的整体通过率
 function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = '', model = '' }: { batch: Batch; deleting: boolean; onDelete: () => void; expandFirst?: boolean; promptId?: string; model?: string }) {
   const isMatrix = batch.runCount > 1;
   // 矩阵批次（多维度）默认用「按 Case」视角；单次运行没有横向对比意义，默认「按维度」
@@ -456,7 +456,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
               <th className="w-8 px-2 py-3" />
               <th className="px-5 py-3">Prompt</th>
               <th className="px-5 py-3">模型</th>
-              <th className="px-5 py-3">准确率</th>
+              <th className="px-5 py-3">通过率</th>
               <th className="px-5 py-3 text-right">没问题</th>
               <th className="px-5 py-3 text-right">有问题</th>
               <th className="px-5 py-3 text-right">异常</th>
