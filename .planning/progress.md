@@ -388,3 +388,8 @@
 - 改动（app/workbench/page.tsx ② 模型与流程 ConfigSection 底部）：移除该动态拼接段落，仅在未选择评测模型时保留「尚未选择评测模型，请选择第二步要参与评测的模型。」提示。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；/workbench 返回 200，page-health 通过。
 - 备注：preview/production 需重新部署后可见。
+
+## 生成 Prompt 下拉展示完整名称
+- 问题：工作台「生成模型的 Prompt」下拉触发器只显示版本名（如「1.0」），看不出属于哪个 Prompt（选项 label 只有版本名，分组标题不进触发器）。
+- 修复：workbench/page.tsx 生成 Prompt Select 选项改为平铺（去掉分组），label 用 promptEntryLabel（Prompt 名 + 版本名，如「05｜死循环 1.0」），触发器与面板显示一致。
+- 验证：tsc 无错误、build 成功、/workbench 200、page-health 通过。

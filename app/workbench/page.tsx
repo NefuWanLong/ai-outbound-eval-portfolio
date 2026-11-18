@@ -1230,12 +1230,8 @@ export default function WorkbenchPage() {
                       placeholder="不使用 Prompt"
                       options={[
                         { value: '', label: '不使用 Prompt' },
-                        ...promptsByGroup
-                          .filter((group) => group.prompts.length > 0)
-                          .map((group) => ({
-                            groupLabel: group.name,
-                            options: group.prompts.map((prompt) => ({ value: prompt.id, label: prompt.name })),
-                          })),
+                        // 选项 label 带 Prompt 名（版本可能重名，触发器只显示 label，不能光显示版本号）
+                        ...prompts.map((prompt) => ({ value: prompt.id, label: promptEntryLabel(prompt) })),
                       ]}
                     />
                     <div className="mt-1 truncate text-[10px] leading-4 text-slate-400" title="第一步生成模型的 system prompt；不选 = 不带 system prompt，直接测模型 zero-shot 能力。">
