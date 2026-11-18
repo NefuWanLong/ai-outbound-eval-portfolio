@@ -190,51 +190,22 @@ function CopyButton({ text, label = '复制', className = '' }: { text: string; 
   </button>;
 }
 
-/** 单 case 的完整详情：基础信息 + 对话上下文 + 目标轮次 + 两步评测 + YAML */
+/** 单 case 的完整详情：基础信息 + 评测内容 + 目标轮次 + 对话上下文 + YAML */
 export function CaseConversation({ item, useGenerator = true }: { item: RunItemDetailData; useGenerator?: boolean }) {
   const messages = getMessages(item.messages);
   const targetTurn = asRecord(item.targetTurn);
   return <div className="space-y-5">
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <div><h3 className="font-bold">Case 基础信息</h3><p className="text-xs text-slate-500">sample_id、原始文本、模型输出结果。</p></div>
+        <div><h3 className="font-bold">Case 基础信息</h3><p className="text-xs text-slate-500">case 的 id、问题描述与评测结果。</p></div>
       </div>
-      <div className="grid gap-3 text-sm md:grid-cols-4">
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">sample_id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">原始文本</div><div className="mt-1 font-bold">{snippet(item.originalText, 60)}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">模型生成</div><div className="mt-1 font-bold">{snippet(item.predictedLabel, 60)}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">匹配</Badge> : item.matched === false ? <Badge tone="red">不匹配</Badge> : <Badge tone="slate">未判定</Badge>}{item.matchedBy ? <div className="mt-1 text-[10px] font-medium text-slate-400">{item.matchedBy === 'judge' ? '评审结论判定' : '文本精确比对（评审未给出结论）'}</div> : null}</div></div>
+      <div className="grid gap-3 text-sm md:grid-cols-3">
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">描述</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.labelComment || '-'}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">没问题</Badge> : item.matched === false ? <Badge tone="red">有问题</Badge> : <Badge tone="amber">有问题</Badge>}</div></div>
       </div>
-      {item.labelComment && <div className="mt-3 rounded-xl bg-amber-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-amber-700">问题描述</div><div className="whitespace-pre-wrap text-slate-800">{item.labelComment}</div></div>}
       {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}
     </section>
-
-    <section className="rounded-2xl border border-slate-200 bg-white p-4">
-      <h3 className="mb-3 font-bold">对话上下文</h3>
-      <div className="space-y-3">
-        {messages.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有对话消息。</div>}
-        {messages.map((message, index) => {
-          const meta = roleMeta(message, 'input');
-          return <article key={`msg-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <div className="mb-2 flex flex-wrap items-center gap-2"><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-xs font-bold text-slate-400">#{index + 1}</span></div>
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{messageText(message.content)}</pre>
-          </article>;
-        })}
-      </div>
-    </section>
-
-    {targetTurn && (
-      <section className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h3 className="mb-3 font-bold">目标轮次（target_turn）</h3>
-        <div className="grid gap-3 text-sm md:grid-cols-2">
-          <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">轮次</div><div className="mt-1 font-bold">{String(targetTurn.turn ?? '-')}</div></div>
-          <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">角色</div><div className="mt-1 font-bold">{String(targetTurn.role ?? '-')}</div></div>
-        </div>
-        {targetTurn.user_prompt ? <div className="mt-3 rounded-xl bg-blue-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-blue-700">用户提示（user_prompt）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.user_prompt)}</div></div> : null}
-        {targetTurn.original_text ? <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">原始回复（original_text）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.original_text)}</div></div> : null}
-        {targetTurn.note ? <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">备注（note）</div><div className="whitespace-pre-wrap text-slate-700">{String(targetTurn.note)}</div></div> : null}
-      </section>
-    )}
 
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
       <h3 className="mb-3 font-bold">{useGenerator ? '两步评测：模型生成与评审' : '直接评测：case 错误输出（未经过生成模型）'}</h3>
@@ -292,6 +263,33 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         </summary>
         <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-700">{buildSampleYaml(item)}</pre>
       </details>
+    </section>
+
+    {targetTurn && (
+      <section className="rounded-2xl border border-slate-200 bg-white p-4">
+        <h3 className="mb-3 font-bold">目标轮次（target_turn）</h3>
+        <div className="grid gap-3 text-sm md:grid-cols-2">
+          <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">轮次</div><div className="mt-1 font-bold">{String(targetTurn.turn ?? '-')}</div></div>
+          <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">角色</div><div className="mt-1 font-bold">{String(targetTurn.role ?? '-')}</div></div>
+        </div>
+        {targetTurn.user_prompt ? <div className="mt-3 rounded-xl bg-blue-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-blue-700">用户提示（user_prompt）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.user_prompt)}</div></div> : null}
+        {targetTurn.original_text ? <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">原始回复（original_text）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.original_text)}</div></div> : null}
+        {targetTurn.note ? <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">备注（note）</div><div className="whitespace-pre-wrap text-slate-700">{String(targetTurn.note)}</div></div> : null}
+      </section>
+    )}
+
+    <section className="rounded-2xl border border-slate-200 bg-white p-4">
+      <h3 className="mb-3 font-bold">对话上下文</h3>
+      <div className="space-y-3">
+        {messages.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有对话消息。</div>}
+        {messages.map((message, index) => {
+          const meta = roleMeta(message, 'input');
+          return <article key={`msg-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <div className="mb-2 flex flex-wrap items-center gap-2"><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-xs font-bold text-slate-400">#{index + 1}</span></div>
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{messageText(message.content)}</pre>
+          </article>;
+        })}
+      </div>
     </section>
   </div>;
 }

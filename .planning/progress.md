@@ -265,3 +265,13 @@
 - 全站 30 处原生 <select> 全部替换为 Select 组件：workbench(9)、analytics(4)、datasets(6)、models(2)、members(2)、runs/[id](3)、RunItemDetail 重测面板(4)
 - 数字值（并发/重试/每页条数）用 String() 转换；分类/角色/严重度等选项抽成页面级常量
 - tsc --noEmit 通过；pnpm build 通过；6 个页面 + runs/[id] HTTP 200；page-health 全部 ok；dev 日志无新错误
+
+## 2026-11-18 Select 面板裁剪修复 + Case 详情结构调整
+
+1. **Select 组件下拉面板被 overflow 容器裁剪**（工作台 Dataset 选择框反馈「箭头转了但面板看不见」）：
+   - 根因：面板原为触发器旁 `absolute` 定位；工作台 `ConfigSection` 卡片（overflow-hidden）、右侧表格滚动区（max-h-[70vh] overflow-auto）都会把面板裁掉。
+   - 修复：`components/Select.tsx` 面板改 `createPortal(document.body)` + `fixed` 定位（z-[9999]），按触发器 `getBoundingClientRect` 计算 top/left/width；下方空间不足自动向上展开；`document` 捕获阶段监听 scroll，内部滚动容器滚动时面板跟随；同构 `useIsomorphicLayoutEffect` 避免 SSR 告警。
+2. **Case 详情（RunItemDetail.tsx CaseConversation）**：
+   - 基础信息 4 格（sample_id/原始文本/模型生成/结果[匹配|不匹配|未判定]）→ 3 格：id / 描述（labelComment）/ 结果（matched=true 绿「没问题」，false 红「有问题」，null 琥珀「有问题」）；期望行为保留。
+   - 区块顺序：基础信息 → 两步评测（评测内容）→ 目标轮次 → 对话上下文（评测内容与对话上下文互换）。
+3. 验证：tsc ✓、build ✓、/workbench 200 + page-health ✓。
