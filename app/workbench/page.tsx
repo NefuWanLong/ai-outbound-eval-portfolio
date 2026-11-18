@@ -97,10 +97,16 @@ const REASONING_EFFORT_OPTIONS: Array<{ id: ReasoningEffort; label: string; note
   { id: 'high', label: 'High', note: '深度思考，最慢最贵' },
 ];
 
+/** 第二步评测模型默认值（单选） */
+const DEFAULT_JUDGE_MODEL = 'model-deepseek-v4.1-flash';
+
 type WorkbenchPrefs = {
   promptId?: string;
   datasetId?: string;
   selectedPromptIds?: string[];
+  /** 第二步评测模型（单选；一次只能评一个模型） */
+  judgeModel?: string;
+  /** 旧版多选评测模型（兼容读取后迁移到 judgeModel） */
   selectedModels?: string[];
   generatorModel?: string;
   /** 第一步生成模型 Prompt（可选，空 = zero-shot） */
@@ -306,7 +312,8 @@ export default function WorkbenchPage() {
   const [selectedPromptId, setSelectedPromptId] = useState('');
   const [selectedDatasetId, setSelectedDatasetId] = useState('');
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
-  const [selectedModels, setSelectedModels] = useState<string[]>([]);
+  /** 第二步评测模型（单选，默认 DeepSeek-V4.1-Flash） */
+  const [judgeModel, setJudgeModel] = useState(DEFAULT_JUDGE_MODEL);
   const [generatorModel, setGeneratorModel] = useState('');
   /** 第一步生成模型 Prompt（空 = zero-shot 不带 system prompt） */
   const [generatorPromptId, setGeneratorPromptId] = useState('');
@@ -455,9 +462,10 @@ export default function WorkbenchPage() {
     const prefs = readWorkbenchPrefs(prefsUserId);
     if (prefs.promptId) setSelectedPromptId(prefs.promptId);
     if (prefs.datasetId) setSelectedDatasetId(prefs.datasetId);
-    if (Array.isArray(prefs.selectedModels)) {
-      setSelectedModels(prefs.selectedModels.filter((item): item is string => typeof item === 'string' && Boolean(item)));
-    }
+    // 评测模型单选：优先新键 judgeModel，旧版多选取第一个
+    const savedJudgeModel = prefs.judgeModel
+      || (Array.isArray(prefs.selectedModels) ? prefs.selectedModels.find((item) => typeof item === 'string' && Boolean(item)) : undefined);
+    if (savedJudgeModel) setJudgeModel(savedJudgeModel);
     if (prefs.generatorModel) setGeneratorModel(prefs.generatorModel);
     if (prefs.generatorPromptId) setGeneratorPromptId(prefs.generatorPromptId);
     if (prefs.generatorFieldVisibility) setGeneratorFieldVisibility(normalizeGeneratorFieldVisibility(prefs.generatorFieldVisibility));
@@ -510,7 +518,12 @@ export default function WorkbenchPage() {
       setAvailableModels(list);
       const evalList = list.filter((item) => (item.category || 'both') === 'both' || item.category === 'eval');
       const generatorList = list.filter((item) => (item.category || 'both') === 'both' || item.category === 'generator');
-      setSelectedModels((current) => current.filter((id) => evalList.some((item) => item.id === id)));
+      // 评测模型单选：保留仍可用的选择；默认优先 DeepSeek-V4.1-Flash，其次第一个可评测模型
+      setJudgeModel((current) => {
+        if (current && evalList.some((item) => item.id === current)) return current;
+        if (evalList.some((item) => item.id === DEFAULT_JUDGE_MODEL)) return DEFAULT_JUDGE_MODEL;
+        return evalList[0]?.id || '';
+      });
       // 第一步生成模型：保留仍可用（且归类为生成）的选择，否则默认第一个可生成模型
       setGeneratorModel((current) =>
         current && generatorList.some((item) => item.id === current) ? current : (generatorList[0]?.id || '')
@@ -540,7 +553,7 @@ export default function WorkbenchPage() {
       promptId: selectedPromptId,
       datasetId: selectedDatasetId,
       selectedPromptIds,
-      selectedModels,
+      judgeModel,
       generatorModel,
       generatorPromptId,
       generatorFieldVisibility,
@@ -555,7 +568,7 @@ export default function WorkbenchPage() {
       reasoningEffort,
       openSections,
     }, prefsUserId);
-  }, [prefsReady, prefsUserId, selectedPromptId, selectedDatasetId, selectedPromptIds, selectedModels, generatorModel, generatorPromptId, generatorFieldVisibility, judgeFieldVisibility, judgeInputMaxChars, useGenerator, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort, openSections]);
+  }, [prefsReady, prefsUserId, selectedPromptId, selectedDatasetId, selectedPromptIds, judgeModel, generatorModel, generatorPromptId, generatorFieldVisibility, judgeFieldVisibility, judgeInputMaxChars, useGenerator, search, problemTypeFilter, severityFilter, concurrency, retryCount, reasoningEffort, openSections]);
 
   // 持久化运行会话，切换模块返回后可恢复进度与结果
   useEffect(() => {
@@ -754,13 +767,14 @@ export default function WorkbenchPage() {
     [selectedPromptIds, prompts]
   );
   const selectedModelLabels = useMemo(
-    () => selectedModels.map((id) => {
-      const meta = availableModels.find((item) => item.id === id);
-      return { key: id, name: meta?.name || id, vendor: meta?.ownedBy || '' };
-    }),
-    [selectedModels, availableModels]
+    () => {
+      if (!judgeModel) return [];
+      const meta = availableModels.find((item) => item.id === judgeModel);
+      return [{ key: judgeModel, name: meta?.name || judgeModel, vendor: meta?.ownedBy || '' }];
+    },
+    [judgeModel, availableModels]
   );
-  // 两步评测分类筛选：生成下拉只列 generator/both，评测勾选只列 eval/both
+  // 两步评测分类筛选：生成下拉只列 generator/both，评测下拉只列 eval/both
   const generatorModelOptions = useMemo(
     () => availableModels.filter((item) => (item.category || 'both') === 'both' || item.category === 'generator'),
     [availableModels]
@@ -819,18 +833,6 @@ export default function WorkbenchPage() {
     }
   }
 
-  function toggleMatrixModel(modelValue: string) {
-    setSelectedModels((current) => current.includes(modelValue)
-      ? current.filter((item) => item !== modelValue)
-      : [...current, modelValue]);
-  }
-
-  function toggleAllModels() {
-    const allIds = evalModelOptions.map((item) => item.id);
-    const allChecked = allIds.length > 0 && allIds.every((id) => selectedModels.includes(id));
-    setSelectedModels(allChecked ? [] : allIds);
-  }
-
   async function run(scope: 'single' | 'selected' | 'filtered' | 'all', caseId?: string) {
     if (!selectedDatasetId) {
       setMessage('请先选择 Dataset');
@@ -850,9 +852,9 @@ export default function WorkbenchPage() {
       setMessage('请先选择可测试 case');
       return;
     }
-    const matrixModels = selectedModels;
+    const matrixModels = judgeModel ? [judgeModel] : [];
     if (matrixModels.length === 0) {
-      setMessage('请先在模型配置中选择至少一个第二步评测模型');
+      setMessage('请先在模型配置中选择第二步评测模型');
       return;
     }
     if (useGenerator && !generatorModel) {
@@ -872,7 +874,7 @@ export default function WorkbenchPage() {
     setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, parseFailed: 0, failed: 0 });
     setPromptProgress([]);
     setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), model: matrixModels[0] || '' });
-    setMessage(`运行中：${matrixPrompts.length} 个 Prompt × ${matrixModels.length} 个模型，共 ${totalRuns} 组；每组预计 ${estimatedTotal} 个 case`);
+    setMessage(`运行中：${matrixPrompts.length} 个 Prompt × 评测模型 ${matrixModels[0]}，共 ${totalRuns} 组；每组预计 ${estimatedTotal} 个 case`);
     setCurrentRun(null);
     setCurrentBatchId(null);
     setRunItems([]);
@@ -1301,7 +1303,7 @@ export default function WorkbenchPage() {
 
                   <ConfigSection
                     title="② 模型与流程"
-                    summary={`流程 ${useGenerator ? '两步（生成→评测）' : '直接评测'} · 生成 ${useGenerator ? (generatorModel || '未选') : '跳过'} · 评测 ${selectedModels.length} 个`}
+                    summary={`流程 ${useGenerator ? '两步（生成→评测）' : '直接评测'} · 生成 ${useGenerator ? (generatorModel || '未选') : '跳过'} · 评测 ${judgeModel || '未选'}`}
                     open={openSections.model}
                     onToggle={() => toggleSection('model')}
                   >
@@ -1345,27 +1347,16 @@ export default function WorkbenchPage() {
                     <div className="rounded-lg border border-slate-200 bg-slate-50">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
                         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                          评测模型（第二步）{evalModelOptions.length > 0 ? ` (${evalModelOptions.length})` : ''}
+                          评测模型（第二步，单选）
                         </span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => loadModels(true)}
-                            disabled={modelsLoading}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                          >
-                            {modelsLoading ? '刷新中…' : '刷新'}
-                          </button>
-                          {evalModelOptions.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={toggleAllModels}
-                              className="rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
-                            >
-                              {evalModelOptions.every((item) => selectedModels.includes(item.id)) ? '取消全选' : '全选'}
-                            </button>
-                          )}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => loadModels(true)}
+                          disabled={modelsLoading}
+                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          {modelsLoading ? '刷新中…' : '刷新'}
+                        </button>
                       </div>
 
                       <div className="max-h-44 overflow-auto p-2">
@@ -1380,13 +1371,19 @@ export default function WorkbenchPage() {
                             无可用测试模型（请到「模型配置」把模型分类为「仅测试」或「生成+测试」）
                           </div>
                         ) : evalModelOptions.map((item) => {
-                          const checked = selectedModels.includes(item.id);
+                          const checked = judgeModel === item.id;
                           return (
                             <label
                               key={item.id}
                               className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs ${checked ? 'bg-white ring-1 ring-blue-100' : 'hover:bg-white'}`}
                             >
-                              <input type="checkbox" className="h-3.5 w-3.5" checked={checked} onChange={() => toggleMatrixModel(item.id)} />
+                              <input
+                                type="radio"
+                                name="judge-model"
+                                className="h-3.5 w-3.5 accent-blue-600"
+                                checked={checked}
+                                onChange={() => setJudgeModel(item.id)}
+                              />
                               <span className="min-w-0 flex-1 truncate font-medium text-slate-700" title={item.id}>{item.name}</span>
                               <span className="shrink-0 truncate font-mono text-[10px] text-slate-400" title={item.id}>{item.id}</span>
                             </label>
@@ -1395,9 +1392,9 @@ export default function WorkbenchPage() {
                       </div>
                     </div>
                     <div className="text-[11px] leading-4 text-slate-500">
-                      {selectedModels.length === 0
-                        ? '尚未选择评测模型，请勾选第二步要参与评测的模型。'
-                        : `第一步生成模型：${generatorModel || '未选'}；将按 Prompt × 评测模型生成多次 Run。`}
+                      {!judgeModel
+                        ? '尚未选择评测模型，请选择第二步要参与评测的模型。'
+                        : `第一步生成模型：${generatorModel || '未选'}；将按 Prompt × 评测模型 ${selectedModelLabels[0]?.name || judgeModel} 生成 Run。`}
                     </div>
                   </ConfigSection>
 

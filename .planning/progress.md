@@ -370,3 +370,15 @@
 - 修复：app/api/runs/[id]/route.ts 改为自然排序 —— regexp_matches 提取全部数字段成整型数组逐位比较（case 编号优先，其次轮次号），已用真实 run 数据（107 条）验证顺序正确。
 - 前端 /runs/[id]/page.tsx 只有 filter 无 sort，保留 API 顺序；npx tsc --noEmit 通过。
 - 注意：需重新部署后线上可见。
+
+## 2026-11-18 工作台评测模型改为单选（默认 DeepSeek-V4.1-Flash）
+- 需求：评测模型一次只能选一个，默认 deepseek-flash-4.1，复选框改单选框。
+- 改动（app/workbench/page.tsx）：
+  - 状态 `selectedModels: string[]` → `judgeModel: string`，新增常量 `DEFAULT_JUDGE_MODEL = 'model-deepseek-v4.1-flash'`。
+  - 模型列表加载后：保留仍可用的选择，否则优先默认 DeepSeek-V4.1-Flash，再回退第一个可评测模型（eval/both）。
+  - prefs 持久化改存 `judgeModel`；读取时兼容旧键 `selectedModels`（取第一个非空项迁移）。
+  - 评测模型列表 checkbox → radio（name="judge-model"），去掉「全选/取消全选」按钮。
+  - 文案单数化：折叠头 summary 显示所选模型名、「请选择第二步评测模型」、「按 Prompt × 评测模型 X 生成 Run」；运行提示 `N 个 Prompt × 评测模型 X`。
+  - 运行 payload 仍为 `models: [judgeModel]`（后端接口不变，数组单元素）。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；dev-server.log 无新增报错；构建产物含 `judge-model` radio。
+- 备注：preview/production 需重新部署后生效。
