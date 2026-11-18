@@ -1337,7 +1337,7 @@ export default function WorkbenchPage() {
                         </div>
                       </label>
                       <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
-                        Prompt：{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot（不带 system prompt）'}
+                        Prompt：{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : '不使用System Prompt'}
                       </div>
 
                     </div>

@@ -285,3 +285,11 @@
 - 需求：Case 详情基础信息的「描述」格由标注备注（labelComment）改为原本的问题 label（problem_types）。
 - 改动：components/RunItemDetail.tsx 描述格改显 item.problemTypes.join('、')，空时显示 -。
 - 验证：tsc 0 错误、build 通过、/analytics 200、page-health ok、无 RUM 错误。
+
+## 2026-11-18 「Prompt：不使用System Prompt」文案
+- 需求：把「Prompt：zero-shot（不带 system prompt）」改为「Prompt：不使用System Prompt」。
+- 改动 2 处展示文案：
+  - app/workbench/page.tsx:1340 生成模型下方的 Prompt 说明行：未选 Prompt 时显示「不使用System Prompt」。
+  - app/runs/[id]/page.tsx 运行详情「第一步生成模型」副标题：未选 Prompt 时显示「不使用System Prompt」。
+- 备注：下拉占位符（不使用 Prompt）、摘要 chip（zero-shot）与 config 注释未改动。
+- 验证：tsc --noEmit 0 错误；pnpm build 通过；/workbench 200；dev-server.log 无异常。
