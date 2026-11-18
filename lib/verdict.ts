@@ -114,7 +114,13 @@ export function coerceVerdictCode(value: unknown): VerdictCode | null {
   }
   if (typeof value === 'boolean') return value ? '1' : '0';
   if (typeof value !== 'string') return null;
-  const s = value.trim().replace(/[。.!！，,；;：:]+$/, '').replace(/／/g, '/').toLowerCase();
+  const s = value
+    .trim()
+    .replace(/[。.!！，,；;：:]+$/, '')
+    .replace(/／/g, '/')
+    // 去掉判定码后面的括号注解（如「1（没问题）」「0（答非所问）」），只保留判定码本身
+    .replace(/\s*[（(【\[][^）)】\]]*[）)】\]]\s*$/, '')
+    .toLowerCase();
   if (!s) return null;
   if (s === '1' || s === '+1') return '1';
   if (s === '0') return '0';
@@ -123,7 +129,7 @@ export function coerceVerdictCode(value: unknown): VerdictCode | null {
   if (['没问题', '没有问题', '无问题', '通过', '正确', 'goodcase', 'good case', 'pass', 'passed', 'true', 'yes'].includes(s)) return '1';
   if (['有问题', '存在问题', '不通过', '未通过', '错误', '不正确', 'badcase', 'bad case', 'fail', 'failed', 'false', 'no'].includes(s)) return '0';
   if (['无法判断', '不能判断', '难以判断', '不确定', '无法确定', '信息不足', 'unknown', 'undecided'].includes(s)) return '-1';
-  if (['无法评测', '不能评测', '无法评估', '无法评价', '空输出', '无输出'].includes(s)) return '/';
+  if (['无法评测', '不可评测', '无法评判', '不能评测', '无法评估', '无法评价', '不可评估', '空输出', '无输出'].includes(s)) return '/';
   return null;
 }
 
