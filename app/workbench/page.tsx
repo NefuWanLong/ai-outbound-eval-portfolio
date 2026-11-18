@@ -1721,7 +1721,7 @@ export default function WorkbenchPage() {
                   >
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">生成可见的 Case 内容</div>
+                        <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">生成模型输入配置</div>
                         <button
                           type="button"
                           onClick={() => setGeneratorFieldVisibility(DEFAULT_GENERATOR_FIELD_VISIBILITY)}
