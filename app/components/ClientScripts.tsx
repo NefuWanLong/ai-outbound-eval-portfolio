@@ -18,48 +18,20 @@ function injectRushBridge() {
   document.head.appendChild(script);
 }
 
-async function runPermissionCheck() {
-  if (typeof window === 'undefined') return;
-
-  const { pathname, href } = window.location;
-
-  // 仅保留视觉风格预览页为公开路径；其余页面一律要求登录（本地也不例外）。
-  if (pathname === '/style-preview' || pathname === '/style-preview/') {
-    return;
-  }
-
-  const url = 'https://www.zhenguanyu.com/api/home/v2/user/info';
-  const loginUrl = `https://account.zhenguanyu.com/login?service=${encodeURIComponent(href)}`;
-
-  function handleAuthError(status: number, error: unknown) {
-    console.error('[Permission Service] 权限检查失败:', status, error);
-    if (status === 401) {
-      window.location.href = loginUrl;
-    }
-  }
-
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      handleAuthError(response.status, response.statusText);
-    }
-  } catch (error) {
-    console.error('[Login Service] 登录检查失败:', error);
-    window.location.href = loginUrl;
-  }
-}
-
+/**
+ * 说明：这里只负责注入 Rush Bridge 预览通信脚本。
+ *
+ * 之前的「客户端身份校验」已移除——它每次整页加载都会用 credentials: 'include'
+ * 跨域请求 www.zhenguanyu.com 的用户信息接口，且该接口不返回 CORS 头、GET 带
+ * Content-Type: application/json 还会触发预检，几乎必然失败；失败后又无条件跳转
+ * account.zhenguanyu.com/login，已登录用户会被反复「应用 → 登录页 → 应用」地踢来踢去。
+ *
+ * 身份校验由 AccessGate（/api/members/me，服务端转发 cookie、无跨域问题）与后端
+ * guardMember/guardAdmin 统一负责，前端无需再重复校验。
+ */
 export function ClientScripts() {
   useEffect(() => {
     injectRushBridge();
-    void runPermissionCheck();
   }, []);
 
   return null;

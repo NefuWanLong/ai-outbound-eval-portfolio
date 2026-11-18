@@ -46,13 +46,36 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
             ? '未检测到有效登录，请通过公司统一登录后再访问。'
             : '你的账号尚未被授权访问本平台。请联系管理员将你添加为成员后再试。'}
         </p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
-        >
-          重试
-        </button>
+        {notLoggedIn ? (
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href = `https://account.zhenguanyu.com/login?service=${encodeURIComponent(
+                  window.location.href
+                )}`;
+              }}
+              className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+            >
+              前往登录
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center justify-center rounded-xl border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-300 transition-colors hover:bg-slate-800"
+            >
+              重试
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+          >
+            重试
+          </button>
+        )}
       </div>
     </div>
   );
