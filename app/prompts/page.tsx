@@ -207,17 +207,17 @@ export default function PromptsPage() {
     await refreshAll(selectedId, selectedVersionId, true);
   }
 
-  /** 保存前先弹确认框，避免误触覆盖已上线的版本内容 */
+  /** 保存前先弹确认框，避免误触覆盖当前环境的版本内容 */
   function requestSaveConfirm() {
     setConfirmState({
       title: '确认保存',
       message: (
         <>
           确认保存 Prompt <span className="font-semibold text-slate-900">「{name || selectedId}」</span>
-          {selectedVersionId ? <>及其当前版本内容？保存后会覆盖线上版本。</> : '的 Prompt 信息？'}
+          {selectedVersionId ? <>及其当前版本内容？保存后仅更新当前环境，不影响线上。</> : '的 Prompt 信息？'}
         </>
       ),
-      detail: '运行中的评测不受影响，后续运行将使用新内容。',
+      detail: '线上与测试环境的数据库相互独立；运行中的评测不受影响，后续运行将使用新内容。',
       tone: 'primary',
       confirmText: '保存',
       onConfirm: saveAll,
