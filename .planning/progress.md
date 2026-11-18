@@ -320,3 +320,9 @@
 - 实现：
   - app/prompts/page.tsx：confirmState 类型扩展 tone('danger'|'primary')/confirmText 字段；新增 requestSaveConfirm()（primary 蓝色「保存」按钮，message 带当前 Prompt 名称，selectedVersionId 存在时提示覆盖线上版本，detail 说明不影响运行中的评测）；两个保存按钮 onClick 由 saveAll 改为 requestSaveConfirm；ConfirmDialog 渲染透传 tone/confirmText（默认仍为 danger/确认删除，删除确认行为不变）。
 - 验证：tsc --noEmit 0 错误；pnpm build 通过；/prompts 200；dev-server.log 无新错误。
+
+## 2026-11-18 结果标签（Badge）样式优化
+- 需求：运行详情「结果」列的 有问题/没问题/失败 胶囊 tag 太丑——rounded-full 大内边距 + font-bold，窄列里「有问题」折成两行（有问/题）。
+- 实现：
+  - app/runs/[id]/page.tsx + components/RunItemDetail.tsx 两处 Badge 统一改为：rounded-md 小圆角、px-2 py-0.5 更紧凑、font-semibold、whitespace-nowrap 防止中文折行、gap-1 统一图标间距；去掉 ring-1 描边（更清爽）；图标 mr-1 移除（由 gap-1 接管）。
+- 验证：tsc --noEmit 0 错误；pnpm build 通过；dev-server.log 真实浏览器 GET /runs/[id]、/workbench 均 200。

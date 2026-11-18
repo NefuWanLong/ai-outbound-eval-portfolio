@@ -90,8 +90,8 @@ type ChatMessage = { role?: string; content?: unknown };
 type PromptOption = { id: string; unitId: string; unitName: string; versionName: string };
 
 function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?: 'slate' | 'green' | 'red' | 'amber' | 'blue' | 'purple' }) {
-  const cls = { slate: 'bg-slate-100 text-slate-700', green: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200', red: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200', amber: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200', blue: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200', purple: 'bg-violet-50 text-violet-700 ring-1 ring-violet-200' }[tone];
-  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${cls}`}>{children}</span>;
+  const cls = { slate: 'bg-slate-100 text-slate-600', green: 'bg-emerald-50 text-emerald-700', red: 'bg-rose-50 text-rose-600', amber: 'bg-amber-50 text-amber-700', blue: 'bg-blue-50 text-blue-700', purple: 'bg-violet-50 text-violet-700' }[tone];
+  return <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${cls}`}>{children}</span>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -544,7 +544,7 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
   return <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
-      {matched ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />没问题</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />有问题</Badge>}
+      {matched ? <Badge tone="green"><CheckCircle2 className="h-3 w-3" />没问题</Badge> : <Badge tone="red"><XCircle className="h-3 w-3" />有问题</Badge>}
       {item.matchedBy ? <Badge tone={item.matchedBy === 'judge' ? 'blue' : 'amber'}>{item.matchedBy === 'judge' ? '评审结论判定' : '文本精确比对（评审未给出结论）'}</Badge> : null}
       <span className="ml-auto flex items-center gap-2">
         {canOverwrite && !overwritten && (
@@ -559,7 +559,7 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
             {overwriting ? '正在覆盖...' : '覆盖本次结果'}
           </button>
         )}
-        {overwritten && <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />已覆盖本次运行结果</Badge>}
+        {overwritten && <Badge tone="green"><CheckCircle2 className="h-3 w-3" />已覆盖本次运行结果</Badge>}
         {!canOverwrite && <span className="text-xs font-medium text-slate-400">临时测试，不保存</span>}
       </span>
     </div>
