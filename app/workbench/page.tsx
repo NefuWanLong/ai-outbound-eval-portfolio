@@ -71,8 +71,8 @@ const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
 
 /** 左列配置卡手风琴分组键 */
 type SectionKey = 'prompt' | 'model' | 'input' | 'params';
-/** 使用流程步骤：done 由当前配置状态推导，点击可跳到对应区块 */
-type GuideStep = { key: string; label: string; detail: string; done: boolean; target: string; section?: SectionKey };
+/** 使用流程步骤：done 由当前配置状态推导，点击可跳到对应区块；optional = 非刚需步骤，不阻塞下一步 */
+type GuideStep = { key: string; label: string; detail: string; done: boolean; target: string; section?: SectionKey; optional?: boolean };
 
 /** 按使用者分键：不同登录用户各自记录偏好（含手风琴开关状态） */
 function workbenchPrefsKey(userId?: string | null): string {
@@ -955,7 +955,7 @@ export default function WorkbenchPage() {
     setSelectedCaseIds(allTestableSelected ? [] : testableCaseIds);
   }
 
-  // ---- 使用流程引导：步骤完成度完全由当前配置状态推导 ----
+  // ---- 使用流程引导：完成度由当前配置状态推导；勾选 Case 是可选项（不选就直接跑全部） ----
   const guideSteps: GuideStep[] = [
     {
       key: 'dataset',
@@ -983,21 +983,32 @@ export default function WorkbenchPage() {
     {
       key: 'cases',
       label: '勾选 Case',
-      detail: selectedCaseIds.length ? `已选 ${selectedCaseIds.length} 个` : '或在 Case List 里筛选',
+      detail: selectedCaseIds.length ? `已选 ${selectedCaseIds.length} 个` : '可选：不勾选就直接跑全部',
       done: selectedCaseIds.length > 0,
       target: 'case-list',
+      optional: true,
     },
     {
       key: 'run',
       label: '开始运行',
-      detail: running ? '运行中…' : finishedResult ? '本次已跑完' : '运行选中 / 筛选 / 全部',
+      detail: running
+        ? '运行中…'
+        : finishedResult
+          ? '本次已跑完'
+          : selectedCaseIds.length
+            ? '运行选中 / 筛选 / 全部'
+            : '运行全部（也可先勾选 Case）',
       done: Boolean(finishedResult),
       target: 'run-actions',
     },
   ];
-  // 第一个未完成的步骤 = 当前该做的下一步；全部完成时指向结果
-  const guideNextKey = guideSteps.find((step) => !step.done)?.key ?? 'result';
-  const guideDoneCount = guideSteps.filter((step) => step.done).length;
+  // 只有必选步骤会阻塞「下一步」；勾选 Case 可跳过，前置就绪后下一步直接是「开始运行」
+  const requiredGuideSteps = guideSteps.filter((step) => !step.optional);
+  const optionalGuideSteps = guideSteps.filter((step) => step.optional);
+  const guideReady = requiredGuideSteps.every((step) => step.done);
+  const guideNextKey = requiredGuideSteps.find((step) => !step.done)?.key ?? (finishedResult ? 'result' : 'run');
+  const guideDoneCount = requiredGuideSteps.filter((step) => step.done).length;
+  const optionalDoneCount = optionalGuideSteps.filter((step) => step.done).length;
 
   function gotoGuideStep(step: GuideStep) {
     if (step.section) {
@@ -1024,9 +1035,33 @@ export default function WorkbenchPage() {
               <h1 className="text-2xl font-bold tracking-tight">评测工作台</h1>
             </div>
             <div id="run-actions" className="flex flex-wrap gap-2 scroll-mt-4">
-              <button onClick={() => run('selected')} disabled={running} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"><Play className="h-4 w-4" />运行选中</button>
+              <button
+                onClick={() => run('selected')}
+                disabled={running}
+                title={selectedCaseIds.length === 0 ? '还没勾选 case；不想勾选可直接点「运行全部」' : `运行已勾选的 ${selectedCaseIds.length} 个 case`}
+                className={[
+                  'inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-60',
+                  selectedCaseIds.length > 0
+                    ? 'bg-blue-600 text-white'
+                    : 'border border-slate-200 bg-white text-slate-500',
+                ].join(' ')}
+              >
+                <Play className="h-4 w-4" />运行选中{selectedCaseIds.length > 0 ? ` ${selectedCaseIds.length}` : ''}
+              </button>
               <button onClick={() => run('filtered')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行筛选</button>
-              <button onClick={() => run('all')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行全部</button>
+              <button
+                onClick={() => run('all')}
+                disabled={running}
+                title="不勾选 case，直接跑全部可测试 case"
+                className={[
+                  'inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-60',
+                  selectedCaseIds.length === 0
+                    ? 'bg-blue-600 text-white'
+                    : 'border border-slate-200 bg-white text-slate-700',
+                ].join(' ')}
+              >
+                <Play className="h-4 w-4" />运行全部
+              </button>
               <button onClick={() => loadBase(true)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"><RefreshCcw className="h-4 w-4" /></button>
             </div>
           </div>
@@ -1041,21 +1076,36 @@ export default function WorkbenchPage() {
                   <div className="flex min-w-0 items-center gap-2">
                     <Compass className="h-4 w-4 shrink-0 text-blue-600" />
                     <span className="text-xs font-bold text-slate-700">使用流程</span>
-                    <span className="text-[11px] font-semibold text-slate-400">{guideDoneCount}/{guideSteps.length} 已完成</span>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      {guideDoneCount}/{requiredGuideSteps.length} 必选已完成
+                      {optionalGuideSteps.length > 0 && ` · 可选 ${optionalDoneCount}/${optionalGuideSteps.length}`}
+                    </span>
                     {nextStep && (
                       <span className="truncate text-[11px] font-semibold text-blue-700" title={nextStep.detail}>
                         下一步：{nextStep.label}
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setGuideCollapsed((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 transition hover:text-slate-600"
-                  >
-                    {guideCollapsed ? '展开' : '收起'}
-                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${guideCollapsed ? '' : 'rotate-180'}`} />
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {guideReady && !running && (
+                      <button
+                        type="button"
+                        onClick={() => run(selectedCaseIds.length ? 'selected' : 'all')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-blue-700"
+                      >
+                        <Play className="h-3 w-3" />
+                        {selectedCaseIds.length ? `运行已选 ${selectedCaseIds.length} 个` : '运行全部'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setGuideCollapsed((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 transition hover:text-slate-600"
+                    >
+                      {guideCollapsed ? '展开' : '收起'}
+                      <ChevronDown className={`h-3.5 w-3.5 transition-transform ${guideCollapsed ? '' : 'rotate-180'}`} />
+                    </button>
+                  </div>
                 </div>
                 {!guideCollapsed && (
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -1067,26 +1117,31 @@ export default function WorkbenchPage() {
                           <button
                             type="button"
                             onClick={() => gotoGuideStep(step)}
-                            title={step.detail}
+                            title={step.optional ? `${step.detail}（可跳过）` : step.detail}
                             className={[
                               'inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition',
                               step.done
                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                                 : isNext
                                   ? 'border-blue-300 bg-blue-50 text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100'
-                                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50',
+                                  : step.optional
+                                    ? 'border-dashed border-slate-300 bg-white text-slate-500 hover:bg-slate-50'
+                                    : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50',
                             ].join(' ')}
                           >
                             <span
                               className={[
                                 'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold',
-                                step.done ? 'bg-emerald-500 text-white' : isNext ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500',
+                                step.done ? 'bg-emerald-500 text-white' : isNext ? 'bg-blue-600 text-white' : step.optional ? 'border border-dashed border-slate-300 bg-white text-slate-400' : 'bg-slate-200 text-slate-500',
                               ].join(' ')}
                             >
                               {step.done ? <Check className="h-2.5 w-2.5" /> : index + 1}
                             </span>
                             <span className="min-w-0">
-                              <span className="block truncate font-bold">{step.label}</span>
+                              <span className="block truncate font-bold">
+                                {step.label}
+                                {step.optional && <span className="ml-1 font-medium text-slate-400">可选</span>}
+                              </span>
                               <span className="block truncate text-[10px] font-medium opacity-80">{step.detail}</span>
                             </span>
                           </button>
@@ -1703,8 +1758,17 @@ export default function WorkbenchPage() {
                     </label>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-2">
+                    <span className="text-[11px] font-semibold text-slate-400">可选：不勾选也能直接运行全部</span>
                     <button onClick={toggleSelectAll} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">{allTestableSelected ? '清空' : '全选'}</button>
                     <Badge>{selectedCaseIds.length} 已选</Badge>
+                    <button
+                      onClick={() => run('all')}
+                      disabled={running}
+                      title="跳过勾选，直接跑全部可测试 case"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+                    >
+                      <Play className="h-3 w-3" />运行全部
+                    </button>
                   </div>
                 </div>
                 <div className="thin-scrollbar max-h-[70vh] overflow-auto rounded-xl border border-slate-200">
