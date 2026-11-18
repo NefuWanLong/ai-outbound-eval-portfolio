@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Activity, BarChart3, Check, ChevronDown, ChevronRight, Compass, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
+import { Activity, BarChart3, Check, ChevronDown, ChevronRight, Compass, GitCompareArrows, Play, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select, type SelectEntry } from '@/components/Select';
 import { cachedGet } from '@/lib/client-cache';
@@ -1120,7 +1120,6 @@ export default function WorkbenchPage() {
               >
                 <Play className="h-4 w-4" />运行全部
               </button>
-              <button onClick={() => loadBase(true)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"><RefreshCcw className="h-4 w-4" /></button>
             </div>
           </div>
         </header>
