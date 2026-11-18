@@ -1102,7 +1102,6 @@ export default function WorkbenchPage() {
   const configGuideSteps = guideSteps.filter((step) => step.key !== 'run');
   const requiredGuideSteps = configGuideSteps.filter((step) => !step.optional);
   const optionalGuideSteps = configGuideSteps.filter((step) => step.optional);
-  const guideReady = requiredGuideSteps.every((step) => step.done);
   const guideNextKey = requiredGuideSteps.find((step) => !step.done)?.key ?? 'run';
   const guideDoneCount = requiredGuideSteps.filter((step) => step.done).length;
   const optionalDoneCount = optionalGuideSteps.filter((step) => step.done).length;
@@ -1220,16 +1219,6 @@ export default function WorkbenchPage() {
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {guideReady && !running && (
-                      <button
-                        type="button"
-                        onClick={() => run(selectedCaseIds.length ? 'selected' : 'all')}
-                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-blue-700"
-                      >
-                        <Play className="h-3 w-3" />
-                        {selectedCaseIds.length ? `运行已选 ${selectedCaseIds.length} 个` : '运行全部'}
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={() => setGuideCollapsed((v) => !v)}
@@ -1968,17 +1957,8 @@ export default function WorkbenchPage() {
                     </span>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-2">
-                    <span className="text-[11px] font-semibold text-slate-400">可选：不勾选也能直接运行全部</span>
                     <button onClick={toggleSelectAll} disabled={!selectedDatasetId} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40">{allTestableSelected ? '清空' : '全选'}</button>
                     <Badge>{selectedCaseIds.length} 已选</Badge>
-                    <button
-                      onClick={() => run('all')}
-                      disabled={running}
-                      title="跳过勾选，直接跑全部可测试 case"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60"
-                    >
-                      <Play className="h-3 w-3" />运行全部
-                    </button>
                   </div>
                 </div>
                 {/* 筛选栏：只作用于本 Case List，不改变 Dataset 选择 */}
