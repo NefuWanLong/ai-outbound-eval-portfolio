@@ -260,9 +260,15 @@ function VisibilitySwitch({ checked, onChange, label, disabled }: { checked: boo
 }
 
 /** 左列配置卡可折叠分组：标题 + 折叠态摘要行 + 展开内容 */
-function ConfigSection({ title, summary, open, onToggle, children }: { title: string; summary: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+function ConfigSection({ id, title, summary, open, onToggle, highlight, children }: { id?: string; title: string; summary: string; open: boolean; onToggle: () => void; highlight?: boolean; children: React.ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+    <div
+      id={id}
+      className={[
+        'scroll-mt-4 overflow-hidden rounded-xl border bg-white transition-shadow',
+        highlight ? 'border-blue-400 ring-2 ring-blue-200' : 'border-slate-200',
+      ].join(' ')}
+    >
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50">
         <div className="min-w-0 flex-1">
           <div className="text-xs font-bold text-slate-700">{title}</div>
@@ -371,6 +377,10 @@ export default function WorkbenchPage() {
   function toggleSection(key: SectionKey) {
     setOpenSections((current) => ({ ...current, [key]: !current[key] }));
   }
+  /** 引导跳转后短暂高亮目标抽箱，让用户看清落在哪一栏 */
+  const [guideHighlight, setGuideHighlight] = useState<SectionKey | null>(null);
+  const guideHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (guideHighlightTimerRef.current) clearTimeout(guideHighlightTimerRef.current); }, []);
   /** 使用流程引导条是否收起（记住状态） */
   const [guideCollapsed, setGuideCollapsed] = useState(false);
 
@@ -1012,9 +1022,25 @@ export default function WorkbenchPage() {
 
   function gotoGuideStep(step: GuideStep) {
     if (step.section) {
-      // 展开对应配置分组，滚动到左列配置卡
-      setOpenSections((current) => ({ ...current, [step.section as SectionKey]: true }));
-      document.getElementById(step.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const section = step.section;
+      // 抽箱互斥：只展开目标分组并收起其余分组，避免上方已展开的分组把目标顶走下去
+      setOpenSections({ prompt: section === 'prompt', model: section === 'model', input: section === 'input', params: section === 'params' });
+      setGuideHighlight(section);
+      if (guideHighlightTimerRef.current) clearTimeout(guideHighlightTimerRef.current);
+      guideHighlightTimerRef.current = setTimeout(() => setGuideHighlight(null), 1800);
+      // 等 React 提交完 DOM、布局稳定后再滚动，否则拿到的是收起/展开前的旧位置
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const target = document.getElementById(`section-${section}`);
+          if (!target) return;
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          // 滚动动画结束后再校正一次：展开/收起的布局抖动会让首次定位偏上或偏下（偏差小就不动，避免抖动）
+          window.setTimeout(() => {
+            const rect = target.getBoundingClientRect();
+            if (Math.abs(rect.top - 16) > 40) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 420);
+        });
+      });
       return;
     }
     if (step.target === 'run-actions') {
@@ -1394,10 +1420,12 @@ export default function WorkbenchPage() {
                 <h2 className="mb-2 px-0.5 font-bold">运行配置</h2>
                 <div className="space-y-2">
                   <ConfigSection
+                    id="section-prompt"
                     title="① 评测 Prompt"
                     summary={`评测 Prompt ${selectedPromptIds.length} 个 · 生成 ${generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot'} · ${selectedDataset?.name || '未选 Dataset'}`}
                     open={openSections.prompt}
                     onToggle={() => toggleSection('prompt')}
+                    highlight={guideHighlight === 'prompt'}
                   >
                   <div>
                     <div className="mb-2 flex items-center justify-between gap-2">
@@ -1497,8 +1525,10 @@ export default function WorkbenchPage() {
                   <ConfigSection
                     title="② 模型与流程"
                     summary={`流程 ${useGenerator ? '两步（生成→评测）' : '直接评测'} · 生成 ${useGenerator ? (generatorModel || '未选') : '跳过'} · 评测 ${judgeModel || '未选'}`}
+                    id="section-model"
                     open={openSections.model}
                     onToggle={() => toggleSection('model')}
+                    highlight={guideHighlight === 'model'}
                   >
                     <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
                       <div className="min-w-0 flex-1">
@@ -1592,8 +1622,10 @@ export default function WorkbenchPage() {
                   <ConfigSection
                     title="③ 输入配置"
                     summary={`生成 ${GENERATOR_FIELD_VISIBILITY_META.filter((m) => generatorFieldVisibility[m.key]).length}/8 开启 · 评测 ${JUDGE_FIELD_VISIBILITY_META.filter((m) => judgeFieldVisibility[m.key]).length}/10${judgeInputMaxChars ? ` · ≤${judgeInputMaxChars} 字` : ' · 不限长'}`}
+                    id="section-input"
                     open={openSections.input}
                     onToggle={() => toggleSection('input')}
+                    highlight={guideHighlight === 'input'}
                   >
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -1688,8 +1720,10 @@ export default function WorkbenchPage() {
                   <ConfigSection
                     title="④ 运行参数"
                     summary={`并发 ${concurrency} · 重试 ${retryCount} · 思考 ${REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.label}`}
+                    id="section-params"
                     open={openSections.params}
                     onToggle={() => toggleSection('params')}
+                    highlight={guideHighlight === 'params'}
                   >
                     <div className="grid grid-cols-2 gap-3">
                       <label className="text-xs font-bold text-slate-500">
