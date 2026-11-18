@@ -57,6 +57,8 @@ export default function PromptsPage() {
     title: string;
     message: React.ReactNode;
     detail?: React.ReactNode;
+    tone?: 'danger' | 'primary';
+    confirmText?: string;
     onConfirm: () => Promise<void> | void;
   } | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
@@ -203,6 +205,23 @@ export default function PromptsPage() {
     setMessage(savedVersion ? '已保存（Prompt 信息 + 版本内容）' : 'Prompt 信息已保存（当前未选中版本）');
     invalidateCache('/api/prompts');
     await refreshAll(selectedId, selectedVersionId, true);
+  }
+
+  /** 保存前先弹确认框，避免误触覆盖已上线的版本内容 */
+  function requestSaveConfirm() {
+    setConfirmState({
+      title: '确认保存',
+      message: (
+        <>
+          确认保存 Prompt <span className="font-semibold text-slate-900">「{name || selectedId}」</span>
+          {selectedVersionId ? <>及其当前版本内容？保存后会覆盖线上版本。</> : '的 Prompt 信息？'}
+        </>
+      ),
+      detail: '运行中的评测不受影响，后续运行将使用新内容。',
+      tone: 'primary',
+      confirmText: '保存',
+      onConfirm: saveAll,
+    });
   }
 
   function deleteUnit() {
@@ -580,7 +599,7 @@ export default function PromptsPage() {
                       <div className="mt-3 flex items-center justify-end gap-3">
                         <span className="text-[11px] text-slate-400">同时保存上方 Prompt 信息（名称 / 标签 / 描述）与本版本内容</span>
                         <button
-                          onClick={saveAll}
+                          onClick={requestSaveConfirm}
                           title="一次保存 Prompt 信息（名称/标签/描述）与当前版本内容"
                           className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white"
                         >
@@ -599,7 +618,7 @@ export default function PromptsPage() {
                           <button onClick={openVersionDialog} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">
                             <Plus className="h-3.5 w-3.5" />新增版本
                           </button>
-                          <button onClick={saveAll} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">
+                          <button onClick={requestSaveConfirm} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">
                             <Save className="h-3.5 w-3.5" />仅保存 Prompt 信息
                           </button>
                         </div>
@@ -616,6 +635,8 @@ export default function PromptsPage() {
           title={confirmState?.title}
           message={confirmState?.message}
           detail={confirmState?.detail}
+          tone={confirmState?.tone ?? 'danger'}
+          confirmText={confirmState?.confirmText ?? '确认删除'}
           loading={confirmLoading}
           onConfirm={runConfirm}
           onCancel={() => { if (!confirmLoading) setConfirmState(null); }}

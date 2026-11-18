@@ -314,3 +314,9 @@
   - components/RunItemDetail.tsx：RetestPanel 增 runId/onOverwrite 透传；RetestResult 增「覆盖本次结果」按钮（覆盖中/已覆盖状态 + 失败提示；非 run 上下文仍显示「临时测试，不保存」）。
   - 调用方：runs/[id] 页覆盖后 loadDetail() 刷新 + effect 同步抽屉内 item；CaseDimensionMatrix EmbeddedRunDetail 覆盖后静默刷新矩阵并返回维度结论视图（新增 load 回调 + useCallback）。
 - 验证：tsc --noEmit 0 错误；test-judge-verdict 全部通过；pnpm build 通过（含新 overwrite 路由）；/workbench、/analytics、/runs/[id]、/style-preview 200；dev-server.log 无新错误。
+
+## 2026-11-18 Prompt 保存增加确认弹窗
+- 需求：Prompt 管理页底部「保存」（及空态的「仅保存 Prompt 信息」）点击后先弹确认框，避免误触覆盖已上线版本。
+- 实现：
+  - app/prompts/page.tsx：confirmState 类型扩展 tone('danger'|'primary')/confirmText 字段；新增 requestSaveConfirm()（primary 蓝色「保存」按钮，message 带当前 Prompt 名称，selectedVersionId 存在时提示覆盖线上版本，detail 说明不影响运行中的评测）；两个保存按钮 onClick 由 saveAll 改为 requestSaveConfirm；ConfirmDialog 渲染透传 tone/confirmText（默认仍为 danger/确认删除，删除确认行为不变）。
+- 验证：tsc --noEmit 0 错误；pnpm build 通过；/prompts 200；dev-server.log 无新错误。
