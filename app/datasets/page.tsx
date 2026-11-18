@@ -23,8 +23,29 @@ import {
 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import { Select } from '@/components/Select';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
 import { serializeYamlSample } from '@/lib/case-utils';
+
+// 下拉选项常量（统一 Select 组件用）
+const DUPLICATE_STRATEGY_OPTIONS = [
+  { value: 'overwrite', label: '重复时覆盖' },
+  { value: 'skip', label: '重复时跳过' },
+  { value: 'version', label: '重复时新版本' },
+];
+const SEVERITY_OPTIONS = [
+  { value: '', label: '全部严重度' },
+  { value: '高', label: '高' },
+  { value: '中', label: '中' },
+  { value: '低', label: '低' },
+];
+const EDIT_SEVERITY_OPTIONS = [
+  { value: '', label: '（未设置）' },
+  { value: '高', label: '高' },
+  { value: '中', label: '中' },
+  { value: '低', label: '低' },
+];
+const PAGE_SIZES = [20, 50, 100];
 
 type Dataset = {
   id: string;
@@ -550,11 +571,7 @@ export default function DatasetsPage() {
                     <p className="mt-1 text-sm text-slate-500">导入 YAML 对话标注数据集，每条 sample 包含 messages、target_turn、label 和 meta。</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <select value={duplicateStrategy} onChange={(e) => setDuplicateStrategy(e.target.value as 'overwrite' | 'skip' | 'version')} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
-                      <option value="overwrite">重复时覆盖</option>
-                      <option value="skip">重复时跳过</option>
-                      <option value="version">重复时新版本</option>
-                    </select>
+                    <Select value={duplicateStrategy} onChange={(v) => setDuplicateStrategy(v as 'overwrite' | 'skip' | 'version')} className="w-40" options={DUPLICATE_STRATEGY_OPTIONS} />
                     <button onClick={openEditDataset} disabled={!selectedId} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
                       <Pencil className="h-4 w-4" />编辑
                     </button>
@@ -627,20 +644,9 @@ export default function DatasetsPage() {
                     <Search className="h-4 w-4" />
                     <input value={caseSearch} onChange={(e) => setCaseSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} className="w-full bg-transparent outline-none" placeholder="搜索 sample_id / 备注" />
                   </div>
-                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
-                    <option value="">全部状态</option>
-                    {Object.entries(statusMeta).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}
-                  </select>
-                  <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
-                    <option value="">全部严重度</option>
-                    <option value="高">高</option>
-                    <option value="中">中</option>
-                    <option value="低">低</option>
-                  </select>
-                  <select value={problemTypeFilter} onChange={(e) => setProblemTypeFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
-                    <option value="">全部问题类型</option>
-                    {problemTypesDict.map((pt) => <option key={pt.id} value={pt.display}>{pt.display}</option>)}
-                  </select>
+                  <Select value={statusFilter} onChange={setStatusFilter} className="w-36" placeholder="全部状态" options={[{ value: '', label: '全部状态' }, ...Object.entries(statusMeta).map(([value, meta]) => ({ value, label: meta.label }))]} />
+                  <Select value={severityFilter} onChange={setSeverityFilter} className="w-36" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
+                  <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-40" placeholder="全部问题类型" options={[{ value: '', label: '全部问题类型' }, ...problemTypesDict.map((pt) => ({ value: pt.display, label: pt.display }))]} />
                   <button onClick={() => loadCases().catch((e) => setMessage(e.message))} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-40">
                     <RefreshCw className="h-4 w-4" />刷新
                   </button>
@@ -704,9 +710,7 @@ export default function DatasetsPage() {
                   <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-2">
                       <span className="text-slate-500">每页</span>
-                      <select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-bold text-slate-700">
-                        <option value={20}>20</option><option value={50}>50</option><option value={100}>100</option>
-                      </select>
+                      <Select value={String(pageSize)} onChange={(v) => setPageSize(Number(v))} className="w-20" size="sm" options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))} />
                       <span className="text-slate-500">条 · 共 {cases.length} 条</span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -794,12 +798,7 @@ export default function DatasetsPage() {
                 <div className="grid gap-4 md:grid-cols-2">
                   <label className="block"><span className="text-sm font-bold text-slate-700">sample_id</span><input value={editSampleId} onChange={(e) => setEditSampleId(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-mono outline-none focus:border-blue-400" /></label>
                   <label className="block"><span className="text-sm font-bold text-slate-700">严重度</span>
-                    <select value={editSeverity} onChange={(e) => setEditSeverity(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-400">
-                      <option value="">（未设置）</option>
-                      <option value="高">高</option>
-                      <option value="中">中</option>
-                      <option value="低">低</option>
-                    </select>
+                    <Select value={editSeverity} onChange={setEditSeverity} className="mt-2 w-full" placeholder="（未设置）" options={EDIT_SEVERITY_OPTIONS} />
                   </label>
                 </div>
                 <div>

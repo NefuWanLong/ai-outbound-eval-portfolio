@@ -6,10 +6,14 @@ import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight,
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
+import { Select } from '@/components/Select';
 import ConfirmDialog from '@/components/ConfirmDialog';
 
 // 「运行批次」下拉的「全部批次」选项值
 const ALL_BATCHES = '__all__';
+
+// 每页条数选项（统一 Select 组件用）
+const PAGE_SIZES = [20, 50, 100];
 
 type RunRow = {
   runId: string;
@@ -235,36 +239,27 @@ export default function AnalyticsPage() {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <Select
               value={datasetId}
-              onChange={(e) => setDatasetId(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
-            >
-              <option value="">全部 Dataset</option>
-              {datasets.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-            <select
+              onChange={setDatasetId}
+              className="w-44"
+              placeholder="全部 Dataset"
+              options={[{ value: '', label: '全部 Dataset' }, ...datasets.map((d) => ({ value: d.id, label: d.name }))]}
+            />
+            <Select
               value={promptId}
-              onChange={(e) => setPromptId(e.target.value)}
-              className="max-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
-            >
-              <option value="">全部 Prompt</option>
-              {promptSelectOptions.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-            <select
+              onChange={setPromptId}
+              className="w-56"
+              placeholder="全部 Prompt"
+              options={[{ value: '', label: '全部 Prompt' }, ...promptSelectOptions.map((p) => ({ value: p.id, label: p.name }))]}
+            />
+            <Select
               value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="max-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none"
-            >
-              <option value="">全部模型</option>
-              {modelSelectOptions.map((m) => (
-                <option key={m.key} value={m.key}>{m.model}</option>
-              ))}
-            </select>
+              onChange={setModel}
+              className="w-56"
+              placeholder="全部模型"
+              options={[{ value: '', label: '全部模型' }, ...modelSelectOptions.map((m) => ({ value: m.key, label: m.model }))]}
+            />
             {hasFilter && (
               <button
                 onClick={clearFilters}
@@ -302,15 +297,13 @@ export default function AnalyticsPage() {
             <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-slate-500">每页</span>
-                <select
-                  value={pageSize}
-                  onChange={(e) => setPageSize(Number(e.target.value))}
-                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-bold text-slate-700"
-                >
-                  <option value={20}>20</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                </select>
+                <Select
+                  value={String(pageSize)}
+                  onChange={(v) => setPageSize(Number(v))}
+                  className="w-20"
+                  size="sm"
+                  options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))}
+                />
                 <span className="text-slate-500">个批次 · 共 {visibleBatches.length} 个</span>
               </div>
               <div className="flex items-center gap-2">

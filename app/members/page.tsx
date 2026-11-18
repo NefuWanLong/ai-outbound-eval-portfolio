@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ShieldCheck, UserPlus, Users, Trash2, Loader2, RefreshCcw } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { Select } from '@/components/Select';
 import { useCurrentUser } from '@/lib/use-current-user';
+
+const ROLE_OPTIONS = [
+  { value: 'visitor', label: '访客' },
+  { value: 'admin', label: '管理员' },
+];
 
 type Member = {
   userId: string;
@@ -178,14 +184,12 @@ export default function MembersPage() {
                 </label>
                 <label className="flex flex-col gap-1 text-xs font-semibold text-slate-500">
                   角色
-                  <select
+                  <Select
                     value={newRole}
-                    onChange={(e) => setNewRole(e.target.value as 'admin' | 'visitor')}
-                    className="w-32 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 focus:border-blue-400 focus:outline-none"
-                  >
-                    <option value="visitor">访客</option>
-                    <option value="admin">管理员</option>
-                  </select>
+                    onChange={(v) => setNewRole(v as 'admin' | 'visitor')}
+                    className="w-32"
+                    options={ROLE_OPTIONS}
+                  />
                 </label>
                 <button
                   type="submit"
@@ -241,14 +245,13 @@ export default function MembersPage() {
                           <td className="px-5 py-3 text-slate-500">{m.addedBy || '—'}</td>
                           <td className="px-5 py-3">
                             <div className="flex items-center justify-end gap-2">
-                              <select
+                              <Select
                                 value={m.role}
-                                onChange={(e) => handleChangeRole(m.userId, e.target.value as 'admin' | 'visitor')}
-                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 focus:border-blue-400 focus:outline-none"
-                              >
-                                <option value="visitor">访客</option>
-                                <option value="admin">管理员</option>
-                              </select>
+                                onChange={(v) => handleChangeRole(m.userId, v as 'admin' | 'visitor')}
+                                size="sm"
+                                className="w-24"
+                                options={ROLE_OPTIONS}
+                              />
                               <button
                                 onClick={() => handleRemove(m.userId)}
                                 disabled={isSelf}

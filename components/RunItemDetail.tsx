@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react';
 import { Check, CheckCircle2, Copy, Play, RefreshCcw, Sparkles, XCircle } from 'lucide-react';
 import { serializeYamlSample } from '@/lib/case-utils';
+import { Select } from '@/components/Select';
 import {
   describeGeneratorFieldVisibility,
   describeJudgeFieldVisibility,
@@ -432,8 +433,6 @@ function RetestPanel({ caseId, run }: { caseId: string; run: RunSummary }) {
     }
   }
 
-  const selectCls = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 focus:border-blue-400 focus:outline-none';
-
   return <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
     <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3.5">
       <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Sparkles className="h-4 w-4" /></span>
@@ -445,35 +444,19 @@ function RetestPanel({ caseId, run }: { caseId: string; run: RunSummary }) {
     <div className="grid gap-3 px-5 py-4 sm:grid-cols-2 xl:grid-cols-4">
       <div>
         <label className="mb-1.5 block text-xs font-medium text-slate-400">生成模型的 Prompt（可选）</label>
-        <select value={generatorPromptId} onChange={(e) => setGeneratorPromptId(e.target.value)} className={selectCls}>
-          <option value="">不使用</option>
-          {prompts.map((p) => <option key={p.id} value={p.id}>{p.unitName} / {p.versionName}</option>)}
-        </select>
+        <Select value={generatorPromptId} onChange={setGeneratorPromptId} placeholder="不使用" options={[{ value: '', label: '不使用' }, ...prompts.map((p) => ({ value: p.id, label: `${p.unitName} / ${p.versionName}` }))]} />
       </div>
       <div>
         <label className="mb-1.5 block text-xs font-medium text-slate-400">评测模型的 Prompt</label>
-        <select value={promptId} onChange={(e) => setPromptId(e.target.value)} className={selectCls}>
-          {prompts.length === 0 && <option value="">加载中...</option>}
-          {prompts.map((p) => <option key={p.id} value={p.id}>{p.unitName} / {p.versionName}</option>)}
-        </select>
+        <Select value={promptId} onChange={setPromptId} placeholder={prompts.length === 0 ? '加载中...' : '请选择'} options={prompts.map((p) => ({ value: p.id, label: `${p.unitName} / ${p.versionName}` }))} />
       </div>
       <div>
         <label className="mb-1.5 block text-xs font-medium text-slate-400">第一步生成模型</label>
-        <select value={generatorModel} onChange={(e) => setGeneratorModel(e.target.value)} className={selectCls}>
-          {availableModels.length === 0 && <option value={generatorModel}>{generatorModel || '加载中...'}</option>}
-          {availableModels
-            .filter((item) => (item.category || 'both') === 'both' || item.category === 'generator')
-            .map((item) => <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>)}
-        </select>
+        <Select value={generatorModel} onChange={setGeneratorModel} placeholder={generatorModel || '加载中...'} options={availableModels.filter((item) => (item.category || 'both') === 'both' || item.category === 'generator').map((item) => ({ value: item.id, label: `${item.name}（${item.id}）` }))} />
       </div>
       <div>
         <label className="mb-1.5 block text-xs font-medium text-slate-400">第二步评测模型</label>
-        <select value={model} onChange={(e) => setModel(e.target.value)} className={selectCls}>
-          {availableModels.length === 0 && <option value={model}>{model || '加载中...'}</option>}
-          {availableModels
-            .filter((item) => (item.category || 'both') === 'both' || item.category === 'eval')
-            .map((item) => <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>)}
-        </select>
+        <Select value={model} onChange={setModel} placeholder={model || '加载中...'} options={availableModels.filter((item) => (item.category || 'both') === 'both' || item.category === 'eval').map((item) => ({ value: item.id, label: `${item.name}（${item.id}）` }))} />
       </div>
     </div>
     {error && <div className="mx-5 mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</div>}

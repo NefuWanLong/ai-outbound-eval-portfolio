@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { Select } from '@/components/Select';
 import { useCurrentUser } from '@/lib/use-current-user';
 
 type CustomModel = {
@@ -29,6 +30,12 @@ type CustomModel = {
 };
 
 type ModelCategory = 'generator' | 'eval' | 'both';
+
+const MODEL_CATEGORY_OPTIONS = [
+  { value: 'both', label: '生成+测试' },
+  { value: 'generator', label: '仅生成' },
+  { value: 'eval', label: '仅测试' },
+];
 
 const CATEGORY_LABEL: Record<ModelCategory, string> = {
   generator: '仅生成',
@@ -385,17 +392,15 @@ export default function ModelsConfigPage() {
                     </span>
                   </td>
                   <td className="px-3 py-2.5">
-                    <select
+                    <Select
                       value={category}
-                      onChange={(e) => setModelCategory(item.id, e.target.value as ModelCategory)}
+                      onChange={(v) => setModelCategory(item.id, v as ModelCategory)}
                       disabled={!isAdmin || saving}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-60"
+                      size="sm"
+                      className="w-28"
                       title="该模型出现在哪些步骤的模型下拉中"
-                    >
-                      <option value="both">生成+测试</option>
-                      <option value="generator">仅生成</option>
-                      <option value="eval">仅测试</option>
-                    </select>
+                      options={MODEL_CATEGORY_OPTIONS}
+                    />
                   </td>
                   <td className="px-3 py-2.5">
                     <span
@@ -606,16 +611,12 @@ export default function ModelsConfigPage() {
               </label>
               <label className="block min-w-[150px]">
                 <span className="mb-1.5 block text-xs font-bold text-slate-500">分类</span>
-                <select
+                <Select
                   value={customCategory}
-                  onChange={(e) => setCustomCategory(e.target.value as ModelCategory)}
+                  onChange={(v) => setCustomCategory(v as ModelCategory)}
                   disabled={!isAdmin || saving}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-500 disabled:opacity-60"
-                >
-                  <option value="both">生成+测试</option>
-                  <option value="generator">仅生成</option>
-                  <option value="eval">仅测试</option>
-                </select>
+                  options={MODEL_CATEGORY_OPTIONS}
+                />
               </label>
               <button
                 onClick={addCustomModel}

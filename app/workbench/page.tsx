@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Activity, BarChart3, ChevronDown, ChevronRight, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
+import { Select, type SelectEntry } from '@/components/Select';
 import { cachedGet } from '@/lib/client-cache';
 import { useCurrentUser } from '@/lib/use-current-user';
 import {
@@ -23,6 +24,16 @@ import {
 
 /** 工作台 Prompt 选择条目 = 版本条目：id=版本 id，groupId=Prompt 单元 id，groupName=Prompt 名（大类），name=版本名（如 1.0） */
 type Prompt = { id: string; groupId: string | null; groupName?: string | null; name: string; draftSystemPrompt: string };
+
+/** 严重度下拉的公共选项 */
+const SEVERITY_OPTIONS = [
+  { value: '', label: '全部严重度' },
+  { value: '高', label: '高' },
+  { value: '中', label: '中' },
+  { value: '低', label: '低' },
+];
+/** 分页大小可选项 */
+const PAGE_SIZES = [20, 50, 100];
 /** GET /api/prompts 返回的 Prompt 单元（含版本列表），工作台展开成版本条目使用 */
 type PromptUnitRes = { id: string; name: string; description?: string | null; versions?: Array<{ id: string; versionName: string; systemPrompt: string }> };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
@@ -1191,22 +1202,20 @@ export default function WorkbenchPage() {
                       <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">生成模型的 Prompt（可选）</div>
                       <Badge tone={generatorPromptId ? 'blue' : 'slate'}>{generatorPromptId ? '已选' : 'zero-shot'}</Badge>
                     </div>
-                    <select
+                    <Select
                       value={generatorPromptId}
-                      onChange={(e) => setGeneratorPromptId(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"
-                    >
-                      <option value="">不使用 Prompt</option>
-                      {promptsByGroup.map((group) => (
-                        group.prompts.length > 0 && (
-                          <optgroup key={group.id} label={group.name}>
-                            {group.prompts.map((prompt) => (
-                              <option key={prompt.id} value={prompt.id}>{prompt.name}</option>
-                            ))}
-                          </optgroup>
-                        )
-                      ))}
-                    </select>
+                      onChange={setGeneratorPromptId}
+                      placeholder="不使用 Prompt"
+                      options={[
+                        { value: '', label: '不使用 Prompt' },
+                        ...promptsByGroup
+                          .filter((group) => group.prompts.length > 0)
+                          .map((group) => ({
+                            groupLabel: group.name,
+                            options: group.prompts.map((prompt) => ({ value: prompt.id, label: prompt.name })),
+                          })),
+                      ]}
+                    />
                     <div className="mt-1 truncate text-[10px] leading-4 text-slate-400" title="第一步生成模型的 system prompt；不选 = 不带 system prompt，直接测模型 zero-shot 能力。">
                       不选 = zero-shot（不带 system prompt）
                     </div>
@@ -1291,14 +1300,17 @@ export default function WorkbenchPage() {
 
                   <label className="block text-xs font-bold text-slate-500">
                     Dataset
-                    <select
-                      value={selectedDatasetId}
-                      onChange={(e) => setSelectedDatasetId(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold"
-                    >
-                      <option value="">请选择 Dataset</option>
-                      {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                    </select>
+                    <div className="mt-1">
+                      <Select
+                        value={selectedDatasetId}
+                        onChange={setSelectedDatasetId}
+                        placeholder="请选择 Dataset"
+                        options={[
+                          { value: '', label: '请选择 Dataset' },
+                          ...datasets.map((d) => ({ value: d.id, label: d.name })),
+                        ]}
+                      />
+                    </div>
                   </label>
                   </ConfigSection>
 
@@ -1329,17 +1341,15 @@ export default function WorkbenchPage() {
                       <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">生成模型配置（第一步）{!useGenerator && <span className="ml-1 rounded bg-slate-200 px-1 text-[9px] text-slate-500">已跳过</span>}</div>
                       <label className="block text-[11px] font-bold text-slate-500">
                         生成模型（跑 case 生成回复）
-                        <select
-                          value={generatorModel}
-                          onChange={(e) => setGeneratorModel(e.target.value)}
-                          disabled={modelsLoading || generatorModelOptions.length === 0}
-                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
-                        >
-                          <option value="">{modelsLoading ? '加载中…' : generatorModelOptions.length === 0 ? '无可用生成模型（请到模型配置分类）' : '请选择生成模型'}</option>
-                          {generatorModelOptions.map((item) => (
-                            <option key={item.id} value={item.id}>{item.name}（{item.id}）</option>
-                          ))}
-                        </select>
+                        <div className="mt-1">
+                          <Select
+                            value={generatorModel}
+                            onChange={setGeneratorModel}
+                            disabled={modelsLoading || generatorModelOptions.length === 0}
+                            placeholder={modelsLoading ? '加载中…' : generatorModelOptions.length === 0 ? '无可用生成模型（请到模型配置分类）' : '请选择生成模型'}
+                            options={generatorModelOptions.map((item) => ({ value: item.id, label: `${item.name}（${item.id}）` }))}
+                          />
+                        </div>
                       </label>
                       <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
                         Prompt：{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot（不带 system prompt）'}
@@ -1511,36 +1521,23 @@ export default function WorkbenchPage() {
                     <div className="grid grid-cols-2 gap-3">
                       <label className="text-xs font-bold text-slate-500">
                         并发
-                        <select value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5">
-                          <option>1</option>
-                          <option>3</option>
-                          <option>5</option>
-                          <option>10</option>
-                        </select>
+                        <div className="mt-1"><Select value={String(concurrency)} onChange={(v) => setConcurrency(Number(v))} options={['1', '3', '5', '10'].map((v) => ({ value: v, label: v }))} /></div>
                       </label>
                       <label className="text-xs font-bold text-slate-500">
                         重试
-                        <select value={retryCount} onChange={(e) => setRetryCount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5">
-                          <option>0</option>
-                          <option>1</option>
-                          <option>2</option>
-                        </select>
+                        <div className="mt-1"><Select value={String(retryCount)} onChange={(v) => setRetryCount(Number(v))} options={['0', '1', '2'].map((v) => ({ value: v, label: v }))} /></div>
                       </label>
                     </div>
 
                     <label className="block text-xs font-bold text-slate-500">
                       思考程度
-                      <select
-                        value={reasoningEffort}
-                        onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
-                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-medium text-slate-700"
-                      >
-                        {REASONING_EFFORT_OPTIONS.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.label}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="mt-1">
+                        <Select
+                          value={reasoningEffort}
+                          onChange={(v) => setReasoningEffort(v as ReasoningEffort)}
+                          options={REASONING_EFFORT_OPTIONS.map((item) => ({ value: item.id, label: item.label }))}
+                        />
+                      </div>
                       <span className="mt-1 block text-[11px] font-medium leading-4 text-slate-400">
                         {REASONING_EFFORT_OPTIONS.find((item) => item.id === reasoningEffort)?.note}
                         {reasoningEffort !== 'default' ? '；已自动放宽输出 token 上限，避免思考挤占最终答案' : ''}
@@ -1563,8 +1560,8 @@ export default function WorkbenchPage() {
                 </div>
                 <div className="grid gap-3 lg:grid-cols-[1fr_180px_180px]">
                   <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索 sample_id / 描述" className="w-full bg-transparent text-sm outline-none" /></div>
-                  <select value={problemTypeFilter} onChange={(e) => setProblemTypeFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部问题类型</option>{problemTypesDict.map((pt) => <option key={pt.id} value={pt.display}>{pt.display}</option>)}</select>
-                  <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"><option value="">全部严重度</option><option value="高">高</option><option value="中">中</option><option value="低">低</option></select>
+                  <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-full" placeholder="全部问题类型" options={[{ value: '', label: '全部问题类型' }, ...problemTypesDict.map((pt) => ({ value: pt.display, label: pt.display }))]} />
+                  <Select value={severityFilter} onChange={setSeverityFilter} className="w-full" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
                 </div>
               </div>
 
@@ -1625,15 +1622,13 @@ export default function WorkbenchPage() {
                   <div className="mt-3 flex flex-col gap-3 border-t border-slate-100 pt-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-2">
                       <span className="text-slate-500">每页</span>
-                      <select
-                        value={casePageSize}
-                        onChange={(e) => setCasePageSize(Number(e.target.value))}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-bold text-slate-700"
-                      >
-                        <option value={20}>20</option>
-                        <option value={50}>50</option>
-                        <option value={100}>100</option>
-                      </select>
+                      <Select
+                        value={String(casePageSize)}
+                        onChange={(v) => setCasePageSize(Number(v))}
+                        className="w-20"
+                        size="sm"
+                        options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))}
+                      />
                       <span className="text-slate-500">条 · 共 {cases.length} 条</span>
                     </div>
                     <div className="flex items-center gap-2">

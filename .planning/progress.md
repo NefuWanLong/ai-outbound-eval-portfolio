@@ -259,3 +259,9 @@
 - 需求：下拉选项文案简化，去掉括号里的补充说明。
 - 改动：app/workbench/page.tsx 生成 Prompt 下拉 `不使用 Prompt（zero-shot 测试模型原始能力）` → `不使用 Prompt`；components/RunItemDetail.tsx 重测面板 `不使用（zero-shot）` → `不使用`。
 - 验证：tsc 0 error；build Compiled successfully；/workbench 200；无 RUM 错误。
+
+## 2026-11-18 统一下拉选择框样式
+- 新建 components/Select.tsx：自定义弹层下拉（收起态与站内输入框一致；展开态支持分组标题、选中勾标、悬浮高亮、Esc/点外关闭；size sm/md）
+- 全站 30 处原生 <select> 全部替换为 Select 组件：workbench(9)、analytics(4)、datasets(6)、models(2)、members(2)、runs/[id](3)、RunItemDetail 重测面板(4)
+- 数字值（并发/重试/每页条数）用 String() 转换；分类/角色/严重度等选项抽成页面级常量
+- tsc --noEmit 通过；pnpm build 通过；6 个页面 + runs/[id] HTTP 200；page-health 全部 ok；dev 日志无新错误
