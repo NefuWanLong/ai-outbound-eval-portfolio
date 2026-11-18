@@ -194,6 +194,12 @@ function CopyButton({ text, label = '复制', className = '' }: { text: string; 
 export function CaseConversation({ item, useGenerator = true }: { item: RunItemDetailData; useGenerator?: boolean }) {
   const messages = getMessages(item.messages);
   const targetTurn = asRecord(item.targetTurn);
+  // 最后一轮输入：messages 里最后一条非 assistant 消息；没有则回退 target_turn.user_prompt
+  let lastUserInput = '';
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (String(messages[i].role || 'user').toLowerCase() !== 'assistant') { lastUserInput = messageText(messages[i].content).trim(); break; }
+  }
+  if (!lastUserInput && targetTurn?.user_prompt) lastUserInput = String(targetTurn.user_prompt).trim();
   return <div className="space-y-5">
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
@@ -209,6 +215,12 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
 
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
       <h3 className="mb-3 font-bold">{useGenerator ? '两步评测：模型生成与评审' : '直接评测：case 错误输出（未经过生成模型）'}</h3>
+      {lastUserInput && (
+        <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+          <div className="mb-1 text-xs font-bold text-slate-500">最后一轮输入（模型要回应的用户话术）</div>
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans leading-6 text-slate-800">{lastUserInput}</pre>
+        </div>
+      )}
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-sm shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3">

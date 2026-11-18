@@ -298,3 +298,4 @@
 - 需求：结果分析页「Case × 维度」详情弹窗加宽，与运行详情页的 Case Detail 弹窗尺寸一致。
 - 改动：components/CaseDimensionMatrix.tsx 弹窗容器 `max-w-3xl` → `max-w-5xl`（与 app/runs/[id]/page.tsx 的 Case Detail 弹窗对齐）。
 - 验证：tsc --noEmit 0 错误；pnpm build 通过；dev-server.log 正常浏览器流量均 200。
+- 2026-11-18: 两步评测区块标题下新增「最后一轮输入」展示（RunItemDetail.tsx CaseConversation）：取 messages 中最后一条非 assistant 消息，缺失时回退 target_turn.user_prompt；tsc/build/页面 200 通过。
