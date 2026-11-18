@@ -1042,11 +1042,13 @@ export default function WorkbenchPage() {
       target: 'run',
     },
   ];
-  // 只有必选步骤会阻塞「下一步」；勾选 Case 可跳过，前置就绪后下一步直接是「开始运行」
-  const requiredGuideSteps = guideSteps.filter((step) => !step.optional);
-  const optionalGuideSteps = guideSteps.filter((step) => step.optional);
+  // 引导就绪只看前 3 项必选配置（Dataset / Prompt / 模型）；「开始运行」是动作不是配置，
+  // 不标记 done（跑完回归初始态可再跑），也不阻塞 ready / 下一步推导
+  const configGuideSteps = guideSteps.filter((step) => step.key !== 'run');
+  const requiredGuideSteps = configGuideSteps.filter((step) => !step.optional);
+  const optionalGuideSteps = configGuideSteps.filter((step) => step.optional);
   const guideReady = requiredGuideSteps.every((step) => step.done);
-  const guideNextKey = requiredGuideSteps.find((step) => !step.done)?.key ?? (finishedResult ? 'result' : 'run');
+  const guideNextKey = requiredGuideSteps.find((step) => !step.done)?.key ?? 'run';
   const guideDoneCount = requiredGuideSteps.filter((step) => step.done).length;
   const optionalDoneCount = optionalGuideSteps.filter((step) => step.done).length;
 
