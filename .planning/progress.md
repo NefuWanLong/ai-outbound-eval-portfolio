@@ -247,3 +247,9 @@
 - 需求：第二步评审区的「评测结论：通过 + 原因：…」解析摘要块与下方「评测模型输出」原文（输出：通过 理由：…）内容几乎一样，没必要展示。
 - 改动：components/RunItemDetail.tsx 删除该摘要块（judgeOutput 存在时的结论+原因卡片）；结论/分数信息仍由基础信息区「结果」徽章和 Judge 区头部的 score 徽章承载。
 - 验证：tsc 0 error；build Compiled successfully；/analytics 200；无 RUM 错误。
+
+## 2026-11-17 工作台顶部 Prompt 芯片去掉选中高亮
+
+- 需求：顶部摘要条里选中的 Prompt 芯片不要高亮（蓝底白字），因为它跟随右侧编辑对象（selectedPromptId）变化，与「checkbox 多选」交互不符且误导。
+- 改动（app/workbench/page.tsx 摘要条）：Prompt 芯片统一为中性样式（bg-slate-100），删除与 selectedPromptId 比对的三元高亮逻辑及配套的 text-blue-100。运行配置区的版本 tag 高亮（点击选中语义）保持不变。
+- 验证：tsc 0 error；build Compiled successfully；/workbench 200；无 RUM 错误。

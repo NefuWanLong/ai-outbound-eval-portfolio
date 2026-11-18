@@ -970,11 +970,11 @@ export default function WorkbenchPage() {
                     <span
                       key={prompt.id}
                       title={`${prompt.groupName ? `${prompt.groupName} · ` : ''}${prompt.name}`}
-                      className={`max-w-[160px] truncate rounded-md px-1.5 py-0.5 font-bold ${prompt.id === selectedPromptId ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
+                      className="max-w-[160px] truncate rounded-md bg-slate-100 px-1.5 py-0.5 font-bold text-slate-700"
                     >
                       {categoryLabel}
                       {prompt.groupName && (
-                        <span className={`ml-1 font-medium ${prompt.id === selectedPromptId ? 'text-blue-100' : 'text-slate-400'}`}>· {prompt.name}</span>
+                        <span className="ml-1 font-medium text-slate-400">· {prompt.name}</span>
                       )}
                     </span>
                   );
