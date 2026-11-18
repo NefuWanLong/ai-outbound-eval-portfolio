@@ -1196,7 +1196,7 @@ export default function WorkbenchPage() {
                       onChange={(e) => setGeneratorPromptId(e.target.value)}
                       className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"
                     >
-                      <option value="">不使用 Prompt（zero-shot 测试模型原始能力）</option>
+                      <option value="">不使用 Prompt</option>
                       {promptsByGroup.map((group) => (
                         group.prompts.length > 0 && (
                           <optgroup key={group.id} label={group.name}>

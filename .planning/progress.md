@@ -253,3 +253,9 @@
 - 需求：顶部摘要条里选中的 Prompt 芯片不要高亮（蓝底白字），因为它跟随右侧编辑对象（selectedPromptId）变化，与「checkbox 多选」交互不符且误导。
 - 改动（app/workbench/page.tsx 摘要条）：Prompt 芯片统一为中性样式（bg-slate-100），删除与 selectedPromptId 比对的三元高亮逻辑及配套的 text-blue-100。运行配置区的版本 tag 高亮（点击选中语义）保持不变。
 - 验证：tsc 0 error；build Compiled successfully；/workbench 200；无 RUM 错误。
+
+## 2026-11-17 「不使用 Prompt」选项去掉括号说明
+
+- 需求：下拉选项文案简化，去掉括号里的补充说明。
+- 改动：app/workbench/page.tsx 生成 Prompt 下拉 `不使用 Prompt（zero-shot 测试模型原始能力）` → `不使用 Prompt`；components/RunItemDetail.tsx 重测面板 `不使用（zero-shot）` → `不使用`。
+- 验证：tsc 0 error；build Compiled successfully；/workbench 200；无 RUM 错误。

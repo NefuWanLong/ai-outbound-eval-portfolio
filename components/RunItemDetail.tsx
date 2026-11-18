@@ -446,7 +446,7 @@ function RetestPanel({ caseId, run }: { caseId: string; run: RunSummary }) {
       <div>
         <label className="mb-1.5 block text-xs font-medium text-slate-400">生成模型的 Prompt（可选）</label>
         <select value={generatorPromptId} onChange={(e) => setGeneratorPromptId(e.target.value)} className={selectCls}>
-          <option value="">不使用（zero-shot）</option>
+          <option value="">不使用</option>
           {prompts.map((p) => <option key={p.id} value={p.id}>{p.unitName} / {p.versionName}</option>)}
         </select>
       </div>
