@@ -398,3 +398,8 @@
 - 问题：工作台顶部摘要栏条目混排（Prompt、Dataset、模型、生成/并发/重试/思考各自成段），生成相关与评测相关内容交叉，逻辑不清。
 - 修复：重排为 Dataset → 生成（Prompt + 生成模型 + 并发/重试/思考）→ 评测（评测 Prompt chips + 评测模型）三段；生成段在关闭「直接用 case 错误输出评测」开关时整体隐藏，避免展示无效配置。生成模型名通过 availableModels 反查展示（此前摘要栏未展示生成模型）。
 - 验证：tsc 无错误、build 成功、/workbench page-health 通过。
+
+## 删除「不选 = zero-shot（不带 system prompt）」提示
+- 需求：删掉工作台「生成模型的 Prompt」下拉下方的说明文案。
+- 修复：workbench/page.tsx 移除该提示 div（连同 title 提示），下拉框上方已有「可选 / zero-shot / 已选」Badge，信息不丢失。代码注释与解析器说明中的同类表述保留未动。
+- 验证：tsc 无错误、build 成功、dev-server.log 无新增报错。

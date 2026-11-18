@@ -1237,9 +1237,6 @@ export default function WorkbenchPage() {
                         ...prompts.map((prompt) => ({ value: prompt.id, label: promptEntryLabel(prompt) })),
                       ]}
                     />
-                    <div className="mt-1 truncate text-[10px] leading-4 text-slate-400" title="第一步生成模型的 system prompt；不选 = 不带 system prompt，直接测模型 zero-shot 能力。">
-                      不选 = zero-shot（不带 system prompt）
-                    </div>
                   </div>
 
                   <div>
