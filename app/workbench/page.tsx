@@ -1795,10 +1795,6 @@ export default function WorkbenchPage() {
 
             <section className="space-y-5">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-3">
-                  <h2 className="font-bold">筛选 Case</h2>
-                  <p className="text-xs text-slate-500">问题类型、严重度切换后即时生效；搜索按回车生效。</p>
-                </div>
                 <div className="grid gap-3 lg:grid-cols-[1fr_180px_180px]">
                   <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} placeholder="搜索 sample_id / 描述（回车生效）" className="w-full bg-transparent text-sm outline-none" /></div>
                   <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-full" placeholder="全部问题类型" options={[{ value: '', label: '全部问题类型' }, ...problemTypesDict.map((pt) => ({ value: pt.display, label: pt.display }))]} />
