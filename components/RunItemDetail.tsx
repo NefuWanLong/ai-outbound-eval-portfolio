@@ -201,7 +201,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
       </div>
       <div className="grid gap-3 text-sm md:grid-cols-3">
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">描述</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.labelComment || '-'}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">描述</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">没问题</Badge> : item.matched === false ? <Badge tone="red">有问题</Badge> : <Badge tone="amber">有问题</Badge>}</div></div>
       </div>
       {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}

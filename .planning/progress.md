@@ -280,3 +280,8 @@
 - workbench/page.tsx: Dataset Select 从左侧 ConfigSection ①（评测 Prompt）移除，移入 Case List 卡片头部（标题旁，宽 56），选择后仍自动触发 loadCases；ConfigSection ① 标题改为「① 评测 Prompt」，摘要保留当前 dataset 名。
 - 运行进度统计卡：原 6 格中「失败 = mismatched+parseFailed+failed」拆为 7 格 —— 错误 = progress.mismatched（判定不一致），失败 = progress.failed（仅运行失败），与各 Prompt 行的 正确/错误/异常 口径对齐。
 - 验证：tsc 0 错误、pnpm build 通过、/workbench 200、page-health ok、dev-server.log 无异常。
+
+## 2026-11-18 Case 基础信息「描述」改用问题 label
+- 需求：Case 详情基础信息的「描述」格由标注备注（labelComment）改为原本的问题 label（problem_types）。
+- 改动：components/RunItemDetail.tsx 描述格改显 item.problemTypes.join('、')，空时显示 -。
+- 验证：tsc 0 错误、build 通过、/analytics 200、page-health ok、无 RUM 错误。
