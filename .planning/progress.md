@@ -403,3 +403,9 @@
 - 需求：删掉工作台「生成模型的 Prompt」下拉下方的说明文案。
 - 修复：workbench/page.tsx 移除该提示 div（连同 title 提示），下拉框上方已有「可选 / zero-shot / 已选」Badge，信息不丢失。代码注释与解析器说明中的同类表述保留未动。
 - 验证：tsc 无错误、build 成功、dev-server.log 无新增报错。
+
+## 移除工作台静态「使用流程」步骤条
+- 问题：该步骤条是静态装饰（始终显示同样 4 步、无当前步骤高亮、不可点击跳转，desc 仅藏在 tooltip），并不能真正引导用户。
+- 改动（app/workbench/page.tsx）：删除页面顶部 USAGE_STEPS 常量与页头下方步骤条渲染块；移除随之不再使用的 Compass 图标导入（ChevronRight 仍在手风琴中使用，保留）。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过。
+- 备注：preview/production 需重新部署后可见。
