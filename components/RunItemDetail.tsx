@@ -284,10 +284,13 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         {messages.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有对话消息。</div>}
         {messages.map((message, index) => {
           const meta = roleMeta(message, 'input');
-          return <article key={`msg-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <div className="mb-2 flex flex-wrap items-center gap-2"><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-xs font-bold text-slate-400">#{index + 1}</span></div>
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{messageText(message.content)}</pre>
-          </article>;
+          const isAI = String(message.role || 'user').toLowerCase() === 'assistant';
+          return <div key={`msg-${index}`} className={`flex ${isAI ? 'justify-end' : 'justify-start'}`}>
+            <article className={`min-w-0 max-w-[85%] rounded-2xl border p-4 ${isAI ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-slate-50'}`}>
+              <div className={`mb-2 flex flex-wrap items-center gap-2 ${isAI ? 'justify-end' : ''}`}><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-xs font-bold text-slate-400">#{index + 1}</span></div>
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{messageText(message.content)}</pre>
+            </article>
+          </div>;
         })}
       </div>
     </section>
