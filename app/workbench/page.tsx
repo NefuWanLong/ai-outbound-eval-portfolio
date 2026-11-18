@@ -72,8 +72,8 @@ const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
 /** 左列配置卡手风琴分组键 */
 type SectionKey = 'prompt' | 'model' | 'input' | 'params';
 /**
- * 引导落点：section = 左列可折叠抽箱；其余为页面上具体的一块（锚点 id + 需额外点亮的元素）
- * cases -> Case List 整块，但真正要用户操作的是 Dataset 下拉，所以 extra 指向下拉外框
+ * 引导落点：section = 左列可折叠抽箱
+ * dataset -> 独立 Dataset 卡（锚点 dataset-card）；cases -> Case List 整块；run -> 页头运行按钮组
  */
 type GuideTarget = 'prompt' | 'model' | 'input' | 'params' | 'dataset' | 'cases' | 'run';
 /** 使用流程步骤：done 由当前配置状态推导，点击可跳到对应区块；optional = 非刚需步骤，不阻塞下一步 */
@@ -1035,7 +1035,7 @@ export default function WorkbenchPage() {
         : finishedResult
           ? '本次已跑完'
           : selectedCaseIds.length
-            ? '运行选中 / 筛选 / 全部'
+            ? '运行选中 / 全部'
             : '运行全部（也可先勾选 Case）',
       done: Boolean(finishedResult),
       target: 'run',
@@ -1051,8 +1051,8 @@ export default function WorkbenchPage() {
 
   function gotoGuideStep(step: GuideStep) {
     const target = step.target;
-    // Dataset 和勾选 Case 都落在 Case List（前者额外点亮 Dataset 下拉），抽箱滚到 section-<key>
-    const anchorId = target === 'dataset' || target === 'cases' ? 'case-list' : target === 'run' ? 'run-actions' : `section-${target}`;
+    // Dataset 独立成卡，落点直接是 dataset-card；勾选 Case 落在 Case List；抽箱滚到 section-<key>
+    const anchorId = target === 'dataset' ? 'dataset-card' : target === 'cases' ? 'case-list' : target === 'run' ? 'run-actions' : `section-${target}`;
     // 目标短暂高亮：抽箱描边、下拉/按钮扩散光圈；2.2s 后移除，与脉冲动画（0.25s 起播、播 2 次）对齐
     setGuideHighlight(target);
     // 每次跳转自增 token，作为动画元素的 key：连点同一步骤也能重播提示
@@ -1073,7 +1073,6 @@ export default function WorkbenchPage() {
       requestAnimationFrame(() => {
         const el = document.getElementById(anchorId);
         if (!el) return;
-        // Dataset 下拉就在 Case List 顶部，用 start 即可，避免 block:center 把卡片上半部分推到视口外
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         // 滚动动画结束后再校正一次：展开/收起的布局抖动会让首次定位偏上或偏下（偏差小就不动，避免抖动）
         window.setTimeout(() => {
@@ -1794,11 +1793,57 @@ export default function WorkbenchPage() {
             </aside>
 
             <section className="space-y-5">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="grid gap-3 lg:grid-cols-[1fr_180px_180px]">
-                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} placeholder="搜索 sample_id / 描述（回车生效）" className="w-full bg-transparent text-sm outline-none" /></div>
-                  <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-full" placeholder="全部问题类型" options={[{ value: '', label: '全部问题类型' }, ...problemTypesDict.map((pt) => ({ value: pt.display, label: pt.display }))]} />
-                  <Select value={severityFilter} onChange={setSeverityFilter} className="w-full" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
+              {/* Dataset：评测范围。决定下方 Case List 展示哪批 case，与 Case List 是「范围 → 内容」两层关系 */}
+              <div
+                id="dataset-card"
+                className={[
+                  'relative scroll-mt-4 rounded-2xl border bg-white px-5 py-4 shadow-sm transition-shadow',
+                  guideHighlight === 'dataset' ? 'border-blue-400 ring-2 ring-blue-200 shadow-md shadow-blue-500/10' : 'border-slate-200',
+                ].join(' ')}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                    <span className="text-sm font-bold text-slate-700">Dataset</span>
+                    <div id="dataset-select" className="relative w-64 rounded-xl">
+                      <GuidePulse active={guideHighlight === 'dataset'} token={guideHighlightToken} badge="在这里选 Dataset" />
+                      <Select
+                        value={selectedDatasetId}
+                        onChange={setSelectedDatasetId}
+                        placeholder="请选择 Dataset"
+                        options={[
+                          { value: '', label: '请选择 Dataset' },
+                          ...datasets.map((d) => ({ value: d.id, label: d.name })),
+                        ]}
+                      />
+                    </div>
+                    {selectedDataset ? (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                        <span>共 <b className="text-slate-700">{selectedDataset.totalCases}</b> 条</span>
+                        <span className="text-slate-300">·</span>
+                        <span>可测 <b className="text-emerald-600">{selectedDataset.readyCases}</b></span>
+                        {selectedDataset.totalCases > selectedDataset.readyCases && (
+                          <>
+                            <span className="text-slate-300">·</span>
+                            <span
+                              className="rounded-md bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 ring-1 ring-amber-200"
+                              title={[
+                                selectedDataset.missingJsonCases ? `缺 JSON ${selectedDataset.missingJsonCases}` : '',
+                                selectedDataset.missingLabelCases ? `缺标注 ${selectedDataset.missingLabelCases}` : '',
+                                selectedDataset.invalidCases ? `异常 ${selectedDataset.invalidCases}` : '',
+                              ].filter(Boolean).join(' · ')}
+                            >
+                              不可测 {selectedDataset.totalCases - selectedDataset.readyCases}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-xs font-semibold text-slate-400">选一个数据集后，下方 Case List 会列出它的 case</span>
+                    )}
+                  </div>
+                  <Link href="/datasets" prefetch className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50">
+                    Dataset 管理
+                  </Link>
                 </div>
               </div>
 
@@ -1806,35 +1851,24 @@ export default function WorkbenchPage() {
                 id="case-list"
                 className={[
                   'relative scroll-mt-4 rounded-2xl border bg-white p-5 shadow-sm transition-shadow',
-                  guideHighlight === 'cases' || guideHighlight === 'dataset'
+                  guideHighlight === 'cases'
                     ? 'border-blue-400 ring-2 ring-blue-200 shadow-md shadow-blue-500/10'
                     : 'border-slate-200',
                 ].join(' ')}
               >
                 {/* 勾选 Case：高亮整块 Case List（可选步骤，提示"这块不用管也能跑"） */}
                 <GuidePulse active={guideHighlight === 'cases'} token={guideHighlightToken} />
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex min-w-0 flex-wrap items-center gap-3">
+                {/* 标题行：范围归属 + 勾选/运行操作 */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
                     <h2 className="font-bold">Case List</h2>
-                    <label className="flex items-center gap-2 text-xs font-bold text-slate-500">
-                      Dataset
-                      <div id="dataset-select" className="relative w-56 rounded-xl">
-                        <GuidePulse active={guideHighlight === 'dataset'} token={guideHighlightToken} badge="在这里选 Dataset" />
-                        <Select
-                          value={selectedDatasetId}
-                          onChange={setSelectedDatasetId}
-                          placeholder="请选择 Dataset"
-                          options={[
-                            { value: '', label: '请选择 Dataset' },
-                            ...datasets.map((d) => ({ value: d.id, label: d.name })),
-                          ]}
-                        />
-                      </div>
-                    </label>
+                    <span className="max-w-[320px] truncate text-xs font-semibold text-slate-400" title={selectedDataset?.name || undefined}>
+                      {selectedDataset ? `来自 ${selectedDataset.name}` : '未选择 Dataset'}
+                    </span>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-2">
                     <span className="text-[11px] font-semibold text-slate-400">可选：不勾选也能直接运行全部</span>
-                    <button onClick={toggleSelectAll} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">{allTestableSelected ? '清空' : '全选'}</button>
+                    <button onClick={toggleSelectAll} disabled={!selectedDatasetId} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40">{allTestableSelected ? '清空' : '全选'}</button>
                     <Badge>{selectedCaseIds.length} 已选</Badge>
                     <button
                       onClick={() => run('all')}
@@ -1845,6 +1879,12 @@ export default function WorkbenchPage() {
                       <Play className="h-3 w-3" />运行全部
                     </button>
                   </div>
+                </div>
+                {/* 筛选栏：只作用于本 Case List，不改变 Dataset 选择 */}
+                <div className="mb-4 mt-3 grid gap-2 lg:grid-cols-[1fr_180px_180px]">
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 shrink-0 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} placeholder="搜索 sample_id / 描述（回车生效）" className="w-full bg-transparent text-sm outline-none" /></div>
+                  <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-full" placeholder="全部问题类型" options={[{ value: '', label: '全部问题类型' }, ...problemTypesDict.map((pt) => ({ value: pt.display, label: pt.display }))]} />
+                  <Select value={severityFilter} onChange={setSeverityFilter} className="w-full" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
                 </div>
                 <div className="thin-scrollbar max-h-[70vh] overflow-auto rounded-xl border border-slate-200">
                   <table className="w-full min-w-[480px] table-fixed text-left text-sm">
@@ -1934,7 +1974,15 @@ export default function WorkbenchPage() {
                       })}
                     </tbody>
                   </table>
-                  {cases.length === 0 && <div className="p-8 text-center text-sm text-slate-500">暂无 case，请先到 Dataset 管理页导入 YAML 数据。</div>}
+                  {cases.length === 0 && (
+                    <div className="p-8 text-center text-sm text-slate-500">
+                      {!selectedDatasetId
+                        ? '先在上方 Dataset 选一个数据集，这里会列出它的 case。'
+                        : problemTypeFilter || severityFilter || search
+                          ? '当前筛选条件下没有 case，试试清空筛选。'
+                          : '该数据集暂无 case，请到 Dataset 管理页导入 YAML 数据。'}
+                    </div>
+                  )}
                 </div>
                 {cases.length > 0 && (
                   <div className="mt-3 flex flex-col gap-3 border-t border-slate-100 pt-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
