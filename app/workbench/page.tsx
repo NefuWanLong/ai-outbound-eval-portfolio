@@ -1054,8 +1054,8 @@ export default function WorkbenchPage() {
                     <div className="rounded-xl bg-blue-50 px-3 py-2 text-blue-700"><div className="text-lg">{done}</div><div>完成</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700"><div className="text-lg">{progress.running}</div><div>运行中</div></div>
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.pending}</div><div>待运行</div></div>
-                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700"><div className="text-lg">{progress.matched}</div><div>正确</div></div>
-                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700"><div className="text-lg">{progress.mismatched}</div><div>错误</div></div>
+                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700"><div className="text-lg">{progress.matched}</div><div>没问题</div></div>
+                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700"><div className="text-lg">{progress.mismatched}</div><div>有问题</div></div>
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.failed}</div><div>失败</div></div>
                   </div>
                 </div>
@@ -1076,8 +1076,8 @@ export default function WorkbenchPage() {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
                               {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
-                              <span className="text-emerald-600">正确 {item.matched}</span>
-                              <span className="text-rose-600">错误 {item.mismatched}</span>
+                              <span className="text-emerald-600">没问题 {item.matched}</span>
+                              <span className="text-rose-600">有问题 {item.mismatched}</span>
                               {(item.parseFailed + item.failed) > 0 && <span className="text-amber-600">异常 {item.parseFailed + item.failed}（不计权重）</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
                             </div>
@@ -1134,7 +1134,7 @@ export default function WorkbenchPage() {
                       {finishedResult.totalRuns} 组 Run · {finishedResult.total} 个 case 调用 · 整体准确率 {overallAcc === null ? '—' : `${overallAcc}%`}
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
-                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}正确 {finishedResult.matched} · 错误 {finishedResult.mismatched}{anomalies > 0 ? ` · 异常 ${anomalies}（不计权重）` : ''}
+                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}没问题 {finishedResult.matched} · 有问题 {finishedResult.mismatched}{anomalies > 0 ? ` · 异常 ${anomalies}（不计权重）` : ''}
                     </div>
                     {overallAcc === 0 && judgedTotal > 0 && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
@@ -1171,8 +1171,8 @@ export default function WorkbenchPage() {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
                               {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
-                              <span className="text-emerald-600">正确 {item.matched}</span>
-                              <span className="text-rose-600">错误 {item.mismatched}</span>
+                              <span className="text-emerald-600">没问题 {item.matched}</span>
+                              <span className="text-rose-600">有问题 {item.mismatched}</span>
                               {(item.parseFailed + item.failed) > 0 && <span className="text-amber-600">异常 {item.parseFailed + item.failed}（不计权重）</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
                             </div>

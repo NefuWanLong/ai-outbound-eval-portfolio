@@ -1,0 +1,78 @@
+import { NextResponse } from 'next/server';
+import { queryOne, query } from '@/lib/db';
+import { mapRunItem, refreshRunCounts } from '@/lib/run-utils';
+import { guardAdmin } from '@/lib/current-user';
+
+/**
+ * 用重测结果覆盖 run 里该 case 的既有明细。
+ *
+ * 「重新测试此 case」跑完只是临时展示（不落库）；点「覆盖本次结果」时把
+ * 临时结果写回 evaluation_run_items 的对应行（generator/judge 输出、matched、
+ * status、耗时等），再重算该 run 的判定分布计数，让列表/矩阵/汇总立即反映新结论。
+ */
+export async function POST(
+  request: Request,
+  { params }: { params: Promise<{ id: string; caseId: string }> }
+) {
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
+
+  const { id, caseId } = await params;
+  const body = await request.json().catch(() => ({}));
+  const result = body?.result;
+  if (!result || typeof result !== 'object') {
+    return NextResponse.json({ error: '缺少重测结果 result' }, { status: 400 });
+  }
+
+  const item = await queryOne<{ id: string }>(
+    'select id from jotl97ayswo1_evaluation_run_items where run_id = $1 and case_id = $2 limit 1',
+    [id, caseId]
+  );
+  if (!item) return NextResponse.json({ error: '该 run 下没有这个 case 的明细' }, { status: 404 });
+
+  const generatorOutput = result.generatorOutput != null ? String(result.generatorOutput) : null;
+  const judgeOutput = result.judgeOutput != null ? String(result.judgeOutput) : null;
+  const matched = result.matched === true ? true : result.matched === false ? false : null;
+  const status = ['completed', 'failed', 'parse_failed'].includes(String(result.status)) ? String(result.status) : 'completed';
+
+  await query(
+    `update jotl97ayswo1_evaluation_run_items set
+       raw_model_output = $3,
+       generator_output = $3,
+       generator_matched = $4,
+       judge_output = $5,
+       judge_score = $6,
+       predicted_label = $3,
+       matched = $7,
+       status = $8,
+       latency_ms = $9,
+       retry_attempts = $10,
+       error_message = $11
+     where id = $2`,
+    [
+      item.id,
+      generatorOutput,
+      result.generatorMatched === true ? true : result.generatorMatched === false ? false : null,
+      judgeOutput,
+      typeof result.judgeScore === 'number' ? result.judgeScore : null,
+      matched,
+      status,
+      Number.isFinite(Number(result.latencyMs)) ? Math.round(Number(result.latencyMs)) : null,
+      Number.isFinite(Number(result.retryAttempts)) ? Math.round(Number(result.retryAttempts)) : 0,
+      result.errorMessage ? String(result.errorMessage) : null,
+    ]
+  );
+
+  // 重算该 run 的判定分布（matched/mismatched/失败计数与准确率），列表与矩阵立即生效
+  const run = await refreshRunCounts(id);
+
+  const updated = await queryOne<Record<string, unknown>>(
+    `select i.* from jotl97ayswo1_evaluation_run_items i where i.id = $1`,
+    [item.id]
+  );
+
+  return NextResponse.json({
+    run,
+    item: updated ? { ...mapRunItem(updated) } : null,
+  });
+}

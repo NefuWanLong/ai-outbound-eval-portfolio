@@ -299,3 +299,18 @@
 - 改动：components/CaseDimensionMatrix.tsx 弹窗容器 `max-w-3xl` → `max-w-5xl`（与 app/runs/[id]/page.tsx 的 Case Detail 弹窗对齐）。
 - 验证：tsc --noEmit 0 错误；pnpm build 通过；dev-server.log 正常浏览器流量均 200。
 - 2026-11-18: 两步评测区块标题下新增「最后一轮输入」展示（RunItemDetail.tsx CaseConversation）：取 messages 中最后一条非 assistant 消息，缺失时回退 target_turn.user_prompt；tsc/build/页面 200 通过。
+
+## 2026-11-18 统一结果标签 + 重测「覆盖本次结果」
+- 需求 1（统一结果标签）：用户截图指出同一 case 在「Case 结果列表」显示「错误」而「Case 基础信息」显示「有问题」，全站标签口径不一致。统一为：**没问题**（绿，matched=true）/ **有问题**（红，matched=false）/ **失败**（琥珀，仅运行/解析失败）。
+  - app/runs/[id]/page.tsx：筛选下拉（正确→没问题、错误→有问题）；列表结果列修复 failed/parse_failed case 被标「错误」的 bug（现在标琥珀「失败」）；顶部统计卡「正确/实跑→没问题/实跑」「失败→未通过（有问题 X / 失败 X）」。
+  - components/RunItemDetail.tsx：RetestResult「正确/错误」→「没问题/有问题」；Case 基础信息 matched=null 由「有问题」改为「失败」。
+  - app/workbench/page.tsx：运行中统计卡、各 Prompt 实时/最终准确率的「正确/错误」→「没问题/有问题」。
+  - app/analytics/page.tsx：ResultBreakdown 与「按维度」表头「正确/错误」→「没问题/有问题」。
+  - app/style-preview/page.tsx：mock 数据同步。
+  - 保留：解析器词表提示文案中的「通过/不通过、正确/错误」（描述模型输出格式，非结果标签）。
+- 需求 2（重测覆盖本次结果，此前被打断未完成）：
+  - 新增 `app/api/runs/[id]/case/[caseId]/overwrite/route.ts`（admin）：把单 case 临时重测结果写回 evaluation_run_items（generator/judge 输出、matched、status、耗时、重试），并 refreshRunCounts 重算该 run 判定分布。
+  - lib/run-utils.ts：refreshRunCounts 导出。
+  - components/RunItemDetail.tsx：RetestPanel 增 runId/onOverwrite 透传；RetestResult 增「覆盖本次结果」按钮（覆盖中/已覆盖状态 + 失败提示；非 run 上下文仍显示「临时测试，不保存」）。
+  - 调用方：runs/[id] 页覆盖后 loadDetail() 刷新 + effect 同步抽屉内 item；CaseDimensionMatrix EmbeddedRunDetail 覆盖后静默刷新矩阵并返回维度结论视图（新增 load 回调 + useCallback）。
+- 验证：tsc --noEmit 0 错误；test-judge-verdict 全部通过；pnpm build 通过（含新 overwrite 路由）；/workbench、/analytics、/runs/[id]、/style-preview 200；dev-server.log 无新错误。

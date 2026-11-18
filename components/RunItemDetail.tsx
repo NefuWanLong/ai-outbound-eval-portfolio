@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Play, RefreshCcw, Sparkles, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Play, RefreshCcw, Sparkles, Upload, XCircle } from 'lucide-react';
 import { serializeYamlSample } from '@/lib/case-utils';
 import { Select } from '@/components/Select';
 import {
@@ -208,7 +208,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
       <div className="grid gap-3 text-sm md:grid-cols-3">
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">描述</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">没问题</Badge> : item.matched === false ? <Badge tone="red">有问题</Badge> : <Badge tone="amber">有问题</Badge>}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.matched === true ? <Badge tone="green">没问题</Badge> : item.matched === false ? <Badge tone="red">有问题</Badge> : <Badge tone="amber">失败</Badge>}</div></div>
       </div>
       {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}
     </section>
@@ -309,7 +309,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
   </div>;
 }
 
-function RetestPanel({ caseId, run }: { caseId: string; run: RunSummary }) {
+function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run: RunSummary; runId?: string; onOverwrite?: (item: RunItemDetailData) => void }) {
   const [prompts, setPrompts] = useState<PromptOption[]>([]);
   /** 选中的评测 Prompt 版本条目 id（提交时拆成 单元 id + 版本 id） */
   const [promptId, setPromptId] = useState(run.promptVersionId || '');
@@ -323,6 +323,13 @@ function RetestPanel({ caseId, run }: { caseId: string; run: RunSummary }) {
   const [phase, setPhase] = useState<'idle' | 'running' | 'done'>('idle');
   const [result, setResult] = useState<RunItemDetailData | null>(null);
   const [resultModel, setResultModel] = useState('');
+  /** 覆盖落库：进行中 / 已覆盖 / 失败信息 */
+  const [overwriting, setOverwriting] = useState(false);
+  const [overwritten, setOverwritten] = useState(false);
+  const [overwriteError, setOverwriteError] = useState('');
+
+  // 换 case 或重新跑一次后，覆盖状态复位
+  useEffect(() => { setOverwritten(false); setOverwriteError(''); }, [caseId, result]);
 
   useEffect(() => {
     let active = true;
@@ -446,6 +453,28 @@ function RetestPanel({ caseId, run }: { caseId: string; run: RunSummary }) {
     }
   }
 
+  /** 把临时重测结果写回该 run 的这条 case 明细（覆盖既有结果并重算 run 统计） */
+  async function overwrite() {
+    if (!runId || !result) return;
+    setOverwriting(true);
+    setOverwriteError('');
+    try {
+      const response = await fetch(`/api/runs/${runId}/case/${encodeURIComponent(caseId)}/overwrite`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ result }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '覆盖失败');
+      setOverwritten(true);
+      onOverwrite?.(result);
+    } catch (err) {
+      setOverwriteError(err instanceof Error ? err.message : '覆盖失败');
+    } finally {
+      setOverwriting(false);
+    }
+  }
+
   return <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
     <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3.5">
       <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Sparkles className="h-4 w-4" /></span>
@@ -480,7 +509,18 @@ function RetestPanel({ caseId, run }: { caseId: string; run: RunSummary }) {
       <span className="text-xs text-slate-400">仅对 case {caseId} 单独发起一次评测。</span>
     </div>
     {phase === 'running' && <RetestRunning />}
-    {phase === 'done' && result && <RetestResult item={result} model={resultModel} baseline={run} />}
+    {phase === 'done' && result && (
+      <RetestResult
+        item={result}
+        model={resultModel}
+        baseline={run}
+        canOverwrite={Boolean(runId)}
+        overwriting={overwriting}
+        overwritten={overwritten}
+        overwriteError={overwriteError}
+        onOverwrite={overwrite}
+      />
+    )}
   </section>;
 }
 
@@ -490,15 +530,40 @@ function RetestRunning() {
   </div>;
 }
 
-function RetestResult({ item, model, baseline }: { item: RunItemDetailData; model: string; baseline: RunSummary }) {
+function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwritten, overwriteError, onOverwrite }: {
+  item: RunItemDetailData;
+  model: string;
+  baseline: RunSummary;
+  canOverwrite?: boolean;
+  overwriting?: boolean;
+  overwritten?: boolean;
+  overwriteError?: string;
+  onOverwrite?: () => void;
+}) {
   const matched = item.matched === true;
   return <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
-      {matched ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />正确</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />错误</Badge>}
+      {matched ? <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />没问题</Badge> : <Badge tone="red"><XCircle className="mr-1 h-3 w-3" />有问题</Badge>}
       {item.matchedBy ? <Badge tone={item.matchedBy === 'judge' ? 'blue' : 'amber'}>{item.matchedBy === 'judge' ? '评审结论判定' : '文本精确比对（评审未给出结论）'}</Badge> : null}
-      <span className="ml-auto text-xs font-medium text-slate-400">临时测试，不保存</span>
+      <span className="ml-auto flex items-center gap-2">
+        {canOverwrite && !overwritten && (
+          <button
+            type="button"
+            onClick={onOverwrite}
+            disabled={overwriting}
+            title="用本次重测结果替换该 run 里这个 case 的既有结果，并重算整次运行的统计"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {overwriting ? <RefreshCcw className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+            {overwriting ? '正在覆盖...' : '覆盖本次结果'}
+          </button>
+        )}
+        {overwritten && <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" />已覆盖本次运行结果</Badge>}
+        {!canOverwrite && <span className="text-xs font-medium text-slate-400">临时测试，不保存</span>}
+      </span>
     </div>
+    {overwriteError && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{overwriteError}</div>}
     <div className="grid gap-3 sm:grid-cols-4">
       <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">原始文本</div><div className="mt-1 text-sm font-semibold text-slate-800">{snippet(item.originalText, 60)}</div></div>
       <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs font-medium text-slate-400">模型生成</div><div className="mt-1 text-sm font-semibold text-slate-800">{snippet(item.predictedLabel, 60)}</div></div>
@@ -524,10 +589,11 @@ function RetestResult({ item, model, baseline }: { item: RunItemDetailData; mode
 /**
  * 运行详情 · 单 case 完整视图（重测面板 + case 详情）。
  * run 由调用方提供（整页已加载，或按需 fetch 单 case API 后传入）。
+ * runId + onOverwrite：重测完成后可把结果覆盖回该 run 的这条 case（覆盖后由调用方刷新数据）。
  */
-export function RunItemDetailView({ item, run }: { item: RunItemDetailData; run: RunSummary }) {
+export function RunItemDetailView({ item, run, runId, onOverwrite }: { item: RunItemDetailData; run: RunSummary; runId?: string; onOverwrite?: (item: RunItemDetailData) => void }) {
   return <div className="space-y-5">
-    <RetestPanel caseId={item.caseId} run={run} />
+    <RetestPanel caseId={item.caseId} run={run} runId={runId} onOverwrite={onOverwrite} />
     <CaseConversation item={item} useGenerator={run.useGenerator !== false} />
   </div>;
 }

@@ -564,7 +564,7 @@ async function getRunnableCases(input: RunInput) {
   return { allCases, runnable };
 }
 
-async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed') {
+export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed') {
   const counts = await queryOne<Record<string, unknown>>(
     `select
        count(*) filter (where matched is true and status = 'completed')::int as matched_cases,

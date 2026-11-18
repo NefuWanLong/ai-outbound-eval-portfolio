@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Grid3x3, Loader2, X, XCircle } from 'lucide-react';
 import { RunConfigChips, RunItemDetailView, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
 
@@ -303,7 +303,7 @@ function CaseDimensionDetail({ item, dimensions, datasetId, onOpenRun }: { item:
 }
 
 /** 抽屉内嵌的运行详情：按需拉取单个 case 的完整明细（比整页跳转加载整个 run 快得多） */
-function EmbeddedRunDetail({ runId, caseId, onBack }: { runId: string; caseId: string; onBack: () => void }) {
+function EmbeddedRunDetail({ runId, caseId, onBack, onOverwritten }: { runId: string; caseId: string; onBack: () => void; onOverwritten?: () => void }) {
   const [run, setRun] = useState<RunSummary | null>(null);
   const [item, setItem] = useState<RunItemDetailData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -361,7 +361,7 @@ function EmbeddedRunDetail({ runId, caseId, onBack }: { runId: string; caseId: s
       ) : error ? (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>
       ) : run && item ? (
-        <RunItemDetailView item={item} run={run} />
+        <RunItemDetailView item={item} run={run} runId={runId} onOverwrite={onOverwritten} />
       ) : null}
     </div>
   </div>;
@@ -379,6 +379,28 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
   const [activeCase, setActiveCase] = useState<MatrixCase | null>(null);
   /** 抽屉内嵌运行详情：点「运行详情」后不跳页，直接在本抽屉切换视图 */
   const [embeddedRun, setEmbeddedRun] = useState<{ runId: string; caseId: string } | null>(null);
+
+  const load = useCallback((silent = false) => {
+    if (!silent) setLoading(true);
+    setError(null);
+    const qs = new URLSearchParams();
+    if (batchKey) qs.set('batchKey', batchKey);
+    if (datasetId) qs.set('datasetId', datasetId);
+    if (promptId) qs.set('promptId', promptId);
+    if (model) qs.set('model', model);
+    return fetch(qs.toString() ? `/api/analytics/case-matrix?${qs.toString()}` : '/api/analytics/case-matrix')
+      .then(async (res) => {
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || '加载失败');
+        setData(json);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : '加载失败');
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [batchKey, datasetId, promptId, model]);
 
   useEffect(() => {
     let active = true;
@@ -594,8 +616,13 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
         <div className="fixed inset-0 z-50 flex bg-slate-950/40 p-4" onClick={() => { setActiveCase(null); setEmbeddedRun(null); }}>
           <div className="ml-auto flex h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
             {embeddedRun ? (
-              // 「运行详情」内嵌视图：点返回回到本 case 的维度结论列表
-              <EmbeddedRunDetail runId={embeddedRun.runId} caseId={embeddedRun.caseId} onBack={() => setEmbeddedRun(null)} />
+              // 「运行详情」内嵌视图：点返回回到本 case 的维度结论列表；覆盖结果后刷新矩阵再返回
+              <EmbeddedRunDetail
+                runId={embeddedRun.runId}
+                caseId={embeddedRun.caseId}
+                onBack={() => setEmbeddedRun(null)}
+                onOverwritten={() => { load(true).then(() => setEmbeddedRun(null)); }}
+              />
             ) : (
               <>
                 <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">

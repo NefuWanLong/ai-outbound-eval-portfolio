@@ -24,9 +24,9 @@ import {
 } from 'lucide-react';
 
 const cases = [
-  { id: 'case_001', label: 'badcase', status: '正确', score: 'badcase', note: '计算零的个数错误' },
-  { id: 'case_010', label: 'goodcase', status: '正确', score: 'goodcase', note: '流程完整，标签正确' },
-  { id: 'case_017', label: 'badcase', status: '错误', score: 'goodcase', note: '没有识别板书收束问题' },
+  { id: 'case_001', label: 'badcase', status: '没问题', score: 'badcase', note: '计算零的个数错误' },
+  { id: 'case_010', label: 'goodcase', status: '没问题', score: 'goodcase', note: '流程完整，标签正确' },
+  { id: 'case_017', label: 'badcase', status: '有问题', score: 'goodcase', note: '没有识别板书收束问题' },
 ];
 
 const metrics = [
@@ -157,7 +157,7 @@ function ProfessionalPreview() {
                         <td className="px-3 py-3">{item.label}</td>
                         <td className="px-3 py-3">{item.score}</td>
                         <td className="px-3 py-3">
-                          {item.status === '正确' ? (
+                          {item.status === '没问题' ? (
                             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                           ) : (
                             <XCircle className="h-4 w-4 text-rose-600" />
@@ -367,7 +367,7 @@ function MinimalPreview() {
                       <td className="px-3 py-3">yes</td>
                       <td className="px-3 py-3">{item.label}</td>
                       <td className="px-3 py-3">{item.score}</td>
-                      <td className="px-3 py-3">{item.status === '正确' ? 'true' : 'false'}</td>
+                      <td className="px-3 py-3">{item.status === '没问题' ? 'true' : 'false'}</td>
                     </tr>
                   ))}
                 </tbody>
