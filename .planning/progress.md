@@ -275,3 +275,8 @@
    - 基础信息 4 格（sample_id/原始文本/模型生成/结果[匹配|不匹配|未判定]）→ 3 格：id / 描述（labelComment）/ 结果（matched=true 绿「没问题」，false 红「有问题」，null 琥珀「有问题」）；期望行为保留。
    - 区块顺序：基础信息 → 两步评测（评测内容）→ 目标轮次 → 对话上下文（评测内容与对话上下文互换）。
 3. 验证：tsc ✓、build ✓、/workbench 200 + page-health ✓。
+
+## 2026-11-18 Dataset 切换移至 Case List + 失败/错误口径拆分
+- workbench/page.tsx: Dataset Select 从左侧 ConfigSection ①（评测 Prompt）移除，移入 Case List 卡片头部（标题旁，宽 56），选择后仍自动触发 loadCases；ConfigSection ① 标题改为「① 评测 Prompt」，摘要保留当前 dataset 名。
+- 运行进度统计卡：原 6 格中「失败 = mismatched+parseFailed+failed」拆为 7 格 —— 错误 = progress.mismatched（判定不一致），失败 = progress.failed（仅运行失败），与各 Prompt 行的 正确/错误/异常 口径对齐。
+- 验证：tsc 0 错误、pnpm build 通过、/workbench 200、page-health ok、dev-server.log 无异常。

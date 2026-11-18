@@ -1039,7 +1039,6 @@ export default function WorkbenchPage() {
             };
             const done = Math.min(progress.total, progress.completed);
             const percent = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0;
-            const failureTotal = progress.mismatched + progress.parseFailed + progress.failed;
             return (
               <div className="mb-5 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
                 <div className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
@@ -1050,13 +1049,14 @@ export default function WorkbenchPage() {
                     </div>
                     <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次 / 已运行 {elapsedSeconds}s</div>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold text-slate-600 md:grid-cols-6">
+                  <div className="grid grid-cols-4 gap-2 text-center text-xs font-bold text-slate-600 md:grid-cols-7">
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.total}</div><div>总数</div></div>
                     <div className="rounded-xl bg-blue-50 px-3 py-2 text-blue-700"><div className="text-lg">{done}</div><div>完成</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700"><div className="text-lg">{progress.running}</div><div>运行中</div></div>
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.pending}</div><div>待运行</div></div>
                     <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700"><div className="text-lg">{progress.matched}</div><div>正确</div></div>
-                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700"><div className="text-lg">{failureTotal}</div><div>失败</div></div>
+                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700"><div className="text-lg">{progress.mismatched}</div><div>错误</div></div>
+                    <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.failed}</div><div>失败</div></div>
                   </div>
                 </div>
                 {promptProgress.length > 1 && (
@@ -1192,7 +1192,7 @@ export default function WorkbenchPage() {
                 <h2 className="mb-2 px-0.5 font-bold">运行配置</h2>
                 <div className="space-y-2">
                   <ConfigSection
-                    title="① Prompt 与 Dataset"
+                    title="① 评测 Prompt"
                     summary={`评测 Prompt ${selectedPromptIds.length} 个 · 生成 ${generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : 'zero-shot'} · ${selectedDataset?.name || '未选 Dataset'}`}
                     open={openSections.prompt}
                     onToggle={() => toggleSection('prompt')}
@@ -1297,21 +1297,6 @@ export default function WorkbenchPage() {
                       </div>
                     )}
                   </div>
-
-                  <label className="block text-xs font-bold text-slate-500">
-                    Dataset
-                    <div className="mt-1">
-                      <Select
-                        value={selectedDatasetId}
-                        onChange={setSelectedDatasetId}
-                        placeholder="请选择 Dataset"
-                        options={[
-                          { value: '', label: '请选择 Dataset' },
-                          ...datasets.map((d) => ({ value: d.id, label: d.name })),
-                        ]}
-                      />
-                    </div>
-                  </label>
                   </ConfigSection>
 
                   <ConfigSection
@@ -1566,9 +1551,23 @@ export default function WorkbenchPage() {
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-3">
                     <h2 className="font-bold">Case List</h2>
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                      Dataset
+                      <div className="w-56">
+                        <Select
+                          value={selectedDatasetId}
+                          onChange={setSelectedDatasetId}
+                          placeholder="请选择 Dataset"
+                          options={[
+                            { value: '', label: '请选择 Dataset' },
+                            ...datasets.map((d) => ({ value: d.id, label: d.name })),
+                          ]}
+                        />
+                      </div>
+                    </label>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-2">
                     <button onClick={toggleSelectAll} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">{allTestableSelected ? '清空' : '全选'}</button>
