@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Activity, BarChart3, ChevronDown, ChevronRight, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
+import { Activity, BarChart3, ChevronDown, ChevronRight, Compass, GitCompareArrows, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select, type SelectEntry } from '@/components/Select';
 import { cachedGet } from '@/lib/client-cache';
@@ -34,6 +34,13 @@ const SEVERITY_OPTIONS = [
 ];
 /** 分页大小可选项 */
 const PAGE_SIZES = [20, 50, 100];
+/** 工作台使用流程（展示在页头下方） */
+const USAGE_STEPS = [
+  { step: '1', title: '选择 Dataset 与 Prompt', desc: '在 Case List 顶部切换数据集，勾选要用的评测 Prompt' },
+  { step: '2', title: '配置模型与运行设置', desc: '选择生成/评测模型，确认开关、字段可见性等运行选项' },
+  { step: '3', title: '勾选 Case 并运行', desc: '按需筛选、勾选 case，点击「运行选中 / 筛选 / 全部」' },
+  { step: '4', title: '查看结果与汇总', desc: '在进度区观察运行状态，完成后到「评测结果」查看矩阵与汇总' },
+];
 /** GET /api/prompts 返回的 Prompt 单元（含版本列表），工作台展开成版本条目使用 */
 type PromptUnitRes = { id: string; name: string; description?: string | null; versions?: Array<{ id: string; versionName: string; systemPrompt: string }> };
 type Dataset = { id: string; name: string; totalCases: number; readyCases: number; missingJsonCases: number; missingLabelCases: number; invalidCases: number };
@@ -966,6 +973,19 @@ export default function WorkbenchPage() {
               <button onClick={() => run('filtered')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行筛选</button>
               <button onClick={() => run('all')} disabled={running} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">运行全部</button>
               <button onClick={() => loadBase(true)} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"><RefreshCcw className="h-4 w-4" /></button>
+            </div>
+          </div>
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+              <span className="inline-flex shrink-0 items-center gap-1.5 font-bold text-slate-500"><Compass className="h-3.5 w-3.5" />使用流程</span>
+              <span className="hidden h-3.5 w-px bg-slate-200 xl:inline" />
+              {USAGE_STEPS.map((item, idx) => (
+                <span key={item.step} className="inline-flex min-w-0 items-center gap-1.5" title={item.desc}>
+                  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white">{item.step}</span>
+                  <span className="whitespace-nowrap font-semibold text-slate-700">{item.title}</span>
+                  {idx < USAGE_STEPS.length - 1 && <ChevronRight className="h-3 w-3 shrink-0 text-slate-300" />}
+                </span>
+              ))}
             </div>
           </div>
         </header>
