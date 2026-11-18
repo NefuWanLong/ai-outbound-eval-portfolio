@@ -293,3 +293,8 @@
   - app/runs/[id]/page.tsx 运行详情「第一步生成模型」副标题：未选 Prompt 时显示「不使用System Prompt」。
 - 备注：下拉占位符（不使用 Prompt）、摘要 chip（zero-shot）与 config 注释未改动。
 - 验证：tsc --noEmit 0 错误；pnpm build 通过；/workbench 200；dev-server.log 无异常。
+
+## 2025-xx 弹窗宽度统一（max-w-3xl → max-w-5xl）
+- 需求：结果分析页「Case × 维度」详情弹窗加宽，与运行详情页的 Case Detail 弹窗尺寸一致。
+- 改动：components/CaseDimensionMatrix.tsx 弹窗容器 `max-w-3xl` → `max-w-5xl`（与 app/runs/[id]/page.tsx 的 Case Detail 弹窗对齐）。
+- 验证：tsc --noEmit 0 错误；pnpm build 通过；dev-server.log 正常浏览器流量均 200。
