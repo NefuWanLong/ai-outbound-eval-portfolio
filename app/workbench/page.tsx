@@ -1574,17 +1574,24 @@ export default function WorkbenchPage() {
                     <Badge>{selectedCaseIds.length} 已选</Badge>
                   </div>
                 </div>
-                <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200">
-                  <table className="w-full min-w-[560px] text-left text-sm">
+                <div className="thin-scrollbar max-h-[70vh] overflow-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[480px] table-fixed text-left text-sm">
+                    <colgroup>
+                      <col className="w-[48px]" />
+                      <col />
+                      <col />
+                      <col className="w-[68px]" />
+                      <col className="w-[104px]" />
+                      <col className="w-[72px]" />
+                    </colgroup>
                     <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase text-slate-500 shadow-[inset_0_-1px_0_rgba(226,232,240,1)]">
                       <tr>
-                        <th className="whitespace-nowrap px-3 py-3">选择</th>
-                        <th className="whitespace-nowrap px-3 py-3">sample_id</th>
+                        <th className="px-3 py-3">选择</th>
+                        <th className="px-3 py-3">sample_id</th>
                         <th className="px-3 py-3">问题类型</th>
-                        <th className="whitespace-nowrap px-3 py-3">严重度</th>
-                        <th className="whitespace-nowrap px-3 py-3">状态</th>
-                        <th className="px-3 py-3">说明</th>
-                        <th className="whitespace-nowrap px-3 py-3">操作</th>
+                        <th className="whitespace-nowrap px-2 py-3">严重度</th>
+                        <th className="whitespace-nowrap px-2 py-3">状态</th>
+                        <th className="whitespace-nowrap px-2 py-3">操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1593,12 +1600,15 @@ export default function WorkbenchPage() {
                         return (
                           <tr key={item.id} className="border-t border-slate-200">
                             <td className="px-3 py-3"><input type="checkbox" disabled={!item.testable} checked={selectedCaseIds.includes(item.id)} onChange={() => toggleCase(item.id)} /></td>
-                            <td className="whitespace-nowrap px-3 py-3 font-mono font-semibold">{item.sampleId}</td>
+                            <td className="px-3 py-3">
+                              <div className="truncate font-mono font-semibold" title={item.sampleId}>{item.sampleId}</div>
+                              <div className="mt-0.5 truncate text-[11px] text-slate-400" title={item.labelComment || undefined}>{item.labelComment || '-'}</div>
+                            </td>
                             <td className="px-3 py-3">
                               {item.problemTypes?.length ? (
-                                <div className="flex max-w-[220px] flex-wrap gap-1">
+                                <div className="flex flex-wrap gap-1">
                                   {item.problemTypes.slice(0, 2).map((t, i) => (
-                                    <span key={i} className="inline-flex whitespace-nowrap rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] font-semibold text-violet-700">{t}</span>
+                                    <span key={i} className="inline-block max-w-full truncate rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] font-semibold text-violet-700" title={t}>{t}</span>
                                   ))}
                                   {item.problemTypes.length > 2 && <span className="text-[11px] text-slate-400">+{item.problemTypes.length - 2}</span>}
                                 </div>
@@ -1606,10 +1616,9 @@ export default function WorkbenchPage() {
                                 <span className="text-slate-400">-</span>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-3">{item.severity ? <Badge tone={item.severity === '高' ? 'red' : item.severity === '中' ? 'amber' : 'green'}>{item.severity}</Badge> : '-'}</td>
-                            <td className="whitespace-nowrap px-3 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
-                            <td className="max-w-[180px] truncate px-3 py-3 text-slate-500" title={item.labelComment || undefined}>{item.labelComment || '-'}</td>
-                            <td className="whitespace-nowrap px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
+                            <td className="whitespace-nowrap px-2 py-3">{item.severity ? <Badge tone={item.severity === '高' ? 'red' : item.severity === '中' ? 'amber' : 'green'}>{item.severity}</Badge> : '-'}</td>
+                            <td className="whitespace-nowrap px-2 py-3"><Badge tone={statusMeta.tone}>{statusMeta.label}</Badge></td>
+                            <td className="px-3 py-3"><button disabled={!item.testable || running} onClick={() => run('single', item.id)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold disabled:opacity-40">运行</button></td>
                           </tr>
                         );
                       })}

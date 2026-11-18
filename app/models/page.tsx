@@ -360,7 +360,7 @@ export default function ModelsConfigPage() {
 
   function renderModelTable(rows: ModelRow[], role: 'generator' | 'eval') {
     return (
-      <div className="overflow-x-auto">
+      <div className="thin-scrollbar overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-400">
@@ -629,7 +629,7 @@ export default function ModelsConfigPage() {
             </div>
 
             {(settings?.customModels?.length || 0) > 0 && (
-              <div className="mt-4 overflow-x-auto">
+              <div className="thin-scrollbar mt-4 overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-400">

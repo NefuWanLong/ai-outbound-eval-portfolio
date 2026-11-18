@@ -449,7 +449,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
           <CaseDimensionMatrix batchKey={batch.batchKey} datasetId={batch.datasetId} promptId={promptId} model={model} />
         </div>
       ) : (
-      <div className="overflow-x-auto">
+      <div className="thin-scrollbar overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">

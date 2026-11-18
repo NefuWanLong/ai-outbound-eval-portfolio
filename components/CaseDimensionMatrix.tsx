@@ -504,7 +504,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { 
         ) : null}
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <div className="thin-scrollbar overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="bg-slate-50 text-[11px] font-semibold text-slate-500">

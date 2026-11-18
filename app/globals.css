@@ -49,6 +49,27 @@
     height: 0;
     display: none;
   }
+
+  /* 需要用户感知可横向/纵向滚动的容器（如窄屏下的表格）：保留细滚动条 */
+  .thin-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(203 213 225) transparent;
+  }
+
+  .thin-scrollbar::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+    display: block;
+  }
+
+  .thin-scrollbar::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: rgb(203 213 225);
+  }
+
+  .thin-scrollbar::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
 }
 
 /* shadcn/ui CSS Variables */

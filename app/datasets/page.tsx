@@ -654,7 +654,7 @@ export default function DatasetsPage() {
 
                 {/* 表格 */}
                 <div className="p-5">
-                  <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <div className="thin-scrollbar overflow-x-auto rounded-xl border border-slate-200">
                     <table className="w-full min-w-[820px] text-left text-sm">
                       <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>

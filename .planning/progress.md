@@ -341,3 +341,13 @@
   - app/runs/[id]/page.tsx：表格 min-w 900→820；case_id 列 px-5→px-4、中间列 px-3→px-2.5、操作列 px-5→px-4（min-w 104→92）。
 - 验证：tsc --noEmit 通过；pnpm build 通过；dev server chunk 已含 min-w-[820px]（旧 min-w-[900px] 为 0）。
 - 备注：preview/production 站点需重新部署后生效（最近一次部署 12:11 早于 12:58 的首次修复）。
+
+## 2026-11-18 工作台 Case List 小屏裁切修复（"dataset修复了，但是工作台的caselist没有修复"）
+- 排查：工作台 Case List 位于 `xl:grid-cols-[360px_minmax(0,1fr)]` 的右列，卡片 p-5 后内容宽在 1280px 视口下约 700px；表格 `min-w-[560px]` 时列宽由内容撑开（`sample_id` 的 mono 长串 + `说明` 列 `td` 上的 `truncate` 在 auto 布局下不生效），实际总宽会超出卡片，最右「操作」列被圆角边缘裁切。更关键的是 `app/globals.css` 全局把滚动条 `width/height: 0; display: none`，即使有 `overflow-auto` 也看不到横向滚动条，用户完全没有"可以滚动"的提示，表现为列直接消失。
+- 修复：
+  - app/workbench/page.tsx Case List 表格：改 `table-fixed` + `<colgroup>` 固定列宽（选择 48 / sample_id 与问题类型弹性 / 严重度 68 / 状态 104 / 操作 72），`min-w` 560→480，表格整体总能塞进容器，不再向外溢出；`truncate` 在 fixed 布局下真正生效。
+  - 合并「说明」列到 sample_id 单元格下方（7 列→6 列），保留 `title` 悬浮全文；问题类型 tag 加 `max-w-full truncate` + `title`，长标签不再撑列。
+  - 严重度/状态/操作列表头与单元格 px-3→px-2 收紧，Badge `whitespace-nowrap` 保证单行。
+  - app/globals.css 新增 `.thin-scrollbar` 工具类（8px 细滚动条 + 浅灰滑块），并应用到工作台 Case List、datasets、runs/[id]、analytics、members、models（两处）、CaseDimensionMatrix 的所有 `overflow-x-auto` 容器——极窄屏下真的需要横向滚动时用户能看见滚动条。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；构建产物 chunk 中确认含 `thin-scrollbar max-h-[70vh]`、`min-w-[480px] table-fixed`；`thin-scrollbar` 已进入编译后 CSS；dev-server.log 无新增报错。
+- 备注：preview/production 需重新部署后生效。
