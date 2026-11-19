@@ -185,6 +185,13 @@
 - UI：左列单元行加 ↑/↓ 调序按钮（搜索过滤时隐藏，避免歧义；乐观更新 + 失败回拉）；版本区选中版本加「← 左移 / 右移 →」按钮调整版本 tag 顺序；提示文案补充「可自定义顺序」
 - 验证：扩展 `scripts/test-prompt-store.ts`（reorder 单元/版本、新版本追加末尾）；tsc / build 通过；/prompts 200、dev-server.log 无报错
 
+### Phase 25: 判定术语统一 + Case 基础信息标注问题 - complete
+- 术语统一：判定码展示标签 `1 没问题 → 1 通过`、`0 有问题 → 0 不通过`；矩阵「是否有问题」列 → 「是否通过」；「只看有问题的 case」→「只看不通过的 case」；全站 `准确率` → `通过率`（workbench、style-preview、preview-ui 等补齐）
+- 单一来源：`lib/verdict.ts` VERDICT_META 的 label/hint 更新为通过/不通过；`coerceVerdictCode` 与 `lib/run-utils` 解析器继续兼容历史「没问题/有问题/是否有问题」词表，历史 run 解析不受影响
+- Case 基础信息：原「描述」（实为问题类型）改名「标注问题类型」，新增「标注问题描述」（label.comment 标注备注）完整换行展示；副标题同步更新
+- 涉及文件：lib/verdict.ts、components/RunItemDetail.tsx、components/CaseDimensionMatrix.tsx、app/analytics/page.tsx、app/runs/[id]/page.tsx、app/workbench/page.tsx、app/style-preview/page.tsx、app/api/preview-ui/route.ts
+- 验证：`tsc --noEmit` 0 error、`pnpm run build` Compiled successfully、/workbench /analytics /style-preview /runs 全 200、dev-server.log 无新报错、rum-events.log 无运行时报错
+
 ## Recommended Result View
 - 主入口：`/runs` 运行历史列表
 - 详情方式：点击单条 Run 打开详情页，或从工作台最近运行入口跳转
