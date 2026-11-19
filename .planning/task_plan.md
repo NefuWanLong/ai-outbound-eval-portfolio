@@ -232,3 +232,9 @@
   7. app/prompts/page.tsx：h1 统一、去 TerminalSquare 图标、rounded-2xl→rounded-xl
   8. 其余文件 rounded-2xl→rounded-xl：workbench/models/runs[id]/RunItemDetail/CaseDimensionMatrix
   9. 验证：tsc + build + 页面 200 + dev-server.log/rum-events.log 无新报错
+
+### Phase 27: 运行详情/结果汇总交互微调 - complete
+- 结果汇总（analytics）行内「查看详情」按钮加 whitespace-nowrap，不再折成两行
+- 运行详情（runs/[id]）「运行模型与配置」「Prompt / Dataset」两张说明卡改为默认收起（metaOpen state），点击标题行展开/收起，标题右侧带 Chevron 指示
+- Case 结果列表行内「查看详情」按钮加 whitespace-nowrap
+- 验证：tsc 0 错误（应用代码）、修复了一次中间态 JSX 结构错误（models 卡多出一个 </div>，已用 python div 平衡校验确认 101/101 平衡）、/runs /analytics /runs/x 全 200、page-health 通过（HMR open、无全局改写）、无 RUM 错误

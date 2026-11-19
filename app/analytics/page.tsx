@@ -560,7 +560,7 @@ function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', probl
                         href={`/runs/${r.runId}`}
                         prefetch
                         onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
                       >
                         查看详情<ExternalLink className="h-3 w-3" />
                       </Link>

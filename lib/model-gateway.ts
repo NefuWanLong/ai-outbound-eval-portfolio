@@ -1,5 +1,5 @@
 import { queryOne } from './db';
-import { acquireModelRequestSlot } from './model-rate-limiter';
+import { acquireModelRequestSlot, resolveLimiterBucket } from './model-rate-limiter';
 
 export type CaseLabel = 'goodcase' | 'badcase' | 'unknown';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
@@ -235,20 +235,22 @@ async function requireApiConfig(): Promise<{ baseUrl: string; apiKey: string }> 
  * 按模型解析调用配置：自定义模型自带的 baseUrl / apiKey 优先，缺省回退全局配置。
  * 这样每个模型可以指向不同的网关（URL + Key），全局「API 配置」保存不会覆盖掉模型各自的配置。
  */
-async function resolveApiConfigForModel(model: string): Promise<{ baseUrl: string; apiKey: string }> {
+async function resolveApiConfigForModel(model: string): Promise<{ baseUrl: string; apiKey: string; dedicated: boolean }> {
   const settings = await loadModelApiSettings();
   const custom = settings.customModels.find((item) => item.id === model);
   const ownBaseUrl = custom?.baseUrl?.trim();
   const ownApiKey = custom?.apiKey?.trim();
   const baseUrl = ownBaseUrl ? normalizeBaseUrl(ownBaseUrl) : settings.baseUrl;
   const apiKey = ownApiKey || settings.apiKey;
+  // 自带 baseUrl 或 独立 Key 的模型 = 独立配额，限流用独立桶，别和全局网关互相挤占
+  const dedicated = Boolean(ownBaseUrl || ownApiKey);
   if (!apiKey) {
     if (ownBaseUrl || ownApiKey) {
       throw new Error(`模型 ${model} 未配置 API Key：请到「模型配置」页为该模型填写 API Key`);
     }
     throw new Error('模型 API Key 未配置：请到「模型配置」页填写 API Key（或在环境变量 MODEL_API_KEY 中配置）');
   }
-  return { baseUrl, apiKey };
+  return { baseUrl, apiKey, dedicated };
 }
 
 const REQUEST_TIMEOUT_MS = Number(process.env.MODEL_REQUEST_TIMEOUT_MS) || 120_000;
