@@ -69,7 +69,7 @@ export type RunItemDetailData = {
   generatorMatched?: boolean | null;
   judgeOutput?: string | null;
   judgeScore?: number | null;
-  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
+  /** 四态判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 */
   judgeVerdictCode?: VerdictCode | null;
   judgeReason?: string | null;
   judgeInput?: string | null;
@@ -97,7 +97,7 @@ function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?:
   return <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${cls}`}>{children}</span>;
 }
 
-/** 判定码对应的图标（1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测） */
+/** 判定码对应的图标（1 通过 / 0 不通过 / -1 无法判断 / / 无法评测） */
 export function VerdictIcon({ code, className = 'h-3 w-3' }: { code: VerdictCode; className?: string }) {
   if (code === '1') return <CheckCircle2 className={className} />;
   if (code === '0') return <XCircle className={className} />;
@@ -106,7 +106,7 @@ export function VerdictIcon({ code, className = 'h-3 w-3' }: { code: VerdictCode
 }
 
 /**
- * 四态判定徽标：`1 · 没问题` / `0 · 有问题` / `-1 · 无法判断` / `/ · 无法评测`
+ * 四态判定徽标：`1 · 通过` / `0 · 不通过` / `-1 · 无法判断` / `/ · 无法评测`
  * 统一从 lib/verdict.ts 取文案与配色，避免各处各写一套标签。
  */
 export function VerdictBadge({ code, withCode = true }: { code: VerdictCode | null | undefined; withCode?: boolean }) {
@@ -238,12 +238,16 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
   return <div className="space-y-5">
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <div><h3 className="font-bold">Case 基础信息</h3><p className="text-xs text-slate-500">case 的 id、问题描述与评测结果。</p></div>
+        <div><h3 className="font-bold">Case 基础信息</h3><p className="text-xs text-slate-500">case 的 id、标注问题与评测结果。</p></div>
       </div>
       <div className="grid gap-3 text-sm md:grid-cols-3">
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">描述</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">标注问题类型</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1"><VerdictBadge code={itemVerdictCode(item)} /></div></div>
+      </div>
+      <div className="mt-3 rounded-xl bg-violet-50 p-3 text-sm">
+        <div className="mb-1 text-xs font-bold text-violet-700">标注问题描述</div>
+        <div className="whitespace-pre-wrap break-words text-slate-800">{item.labelComment || '-'}</div>
       </div>
       {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}
     </section>

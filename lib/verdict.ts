@@ -1,10 +1,10 @@
 /**
  * 判定码（客户端安全，无服务端依赖）
  *
- * 评测模型只输出 4 个判定码之一，系统不再靠「通过 / 不通过」这类关键词强行匹配：
+ * 评测模型只输出 4 个判定码之一，系统不再靠自然语言关键词强行匹配：
  *
- *   1   没问题   输出正确、合理，符合要求
- *   0   有问题   输出存在知识错误 / 幻觉 / 答非所问 / 重复啰嗦等问题
+ *   1   通过     输出正确、合理，符合要求
+ *   0   不通过   输出存在知识错误 / 幻觉 / 答非所问 / 重复啰嗦等问题
  *  -1   无法判断  输入信息不足，评审模型无法判断对错
  *   /   无法评测  没有可评判的输出（评判对象为空），或 API 失败 / 解析失败
  *
@@ -16,7 +16,7 @@
 
 export type VerdictCode = '1' | '0' | '-1' | '/';
 
-/** 展示顺序：没问题 → 有问题 → 无法判断 → 无法评测 */
+/** 展示顺序：通过 → 不通过 → 无法判断 → 无法评测 */
 export const VERDICT_CODES: VerdictCode[] = ['1', '0', '-1', '/'];
 
 export type VerdictTone = 'green' | 'red' | 'amber' | 'slate';
@@ -41,8 +41,8 @@ export type VerdictMeta = {
 export const VERDICT_META: Record<VerdictCode, VerdictMeta> = {
   '1': {
     code: '1',
-    label: '没问题',
-    hint: '1 = 没问题：输出正确、合理，符合要求',
+    label: '通过',
+    hint: '1 = 通过：输出正确、合理，符合要求',
     tone: 'green',
     badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
     text: 'text-emerald-700',
@@ -51,8 +51,8 @@ export const VERDICT_META: Record<VerdictCode, VerdictMeta> = {
   },
   '0': {
     code: '0',
-    label: '有问题',
-    hint: '0 = 有问题：输出存在知识错误、幻觉、答非所问等问题',
+    label: '不通过',
+    hint: '0 = 不通过：输出存在知识错误、幻觉、答非所问等问题',
     tone: 'red',
     badge: 'bg-rose-50 text-rose-700 ring-rose-200',
     text: 'text-rose-700',
@@ -140,13 +140,13 @@ export function matchedToCode(matched: boolean | null | undefined): VerdictCode 
   return '-1';
 }
 
-/** 展示文案：`1 没问题` / `0 有问题` / `-1 无法判断` / `/ 无法评测` */
+/** 展示文案：`1 通过` / `0 不通过` / `-1 无法判断` / `/ 无法评测` */
 export function verdictCodeLabel(code: VerdictCode | null | undefined): string {
   if (!code) return '未运行';
   return VERDICT_META[code].label;
 }
 
-/** 带判定码前缀的完整标签：`1 · 没问题` */
+/** 带判定码前缀的完整标签：`1 · 通过` */
 export function verdictCodeFullLabel(code: VerdictCode | null | undefined): string {
   if (!code) return '未运行';
   return `${code} · ${VERDICT_META[code].label}`;

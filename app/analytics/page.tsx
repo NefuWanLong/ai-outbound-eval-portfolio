@@ -363,8 +363,8 @@ function ResultBreakdown({ run }: { run: RunRow }) {
     return <div className="text-xs text-slate-400">该次运行没有可统计的评测明细。</div>;
   }
   const segs = [
-    { label: '1 · 没问题', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
-    { label: '0 · 有问题', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
+    { label: '1 · 通过', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
+    { label: '0 · 不通过', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
     { label: '-1 · 无法判断', value: run.undecided, cls: 'bg-amber-400', text: 'text-amber-600' },
     { label: '/ · 解析失败', value: run.parseFailed, cls: 'bg-slate-300', text: 'text-slate-500' },
     { label: '/ · API 失败', value: run.apiFailed, cls: 'bg-slate-500', text: 'text-slate-600' },
@@ -485,8 +485,8 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
               <th className="px-5 py-3">Prompt</th>
               <th className="px-5 py-3">模型</th>
               <th className="px-5 py-3">通过率</th>
-              <th className="px-5 py-3 text-right">1 · 没问题</th>
-              <th className="px-5 py-3 text-right">0 · 有问题</th>
+              <th className="px-5 py-3 text-right">1 · 通过</th>
+              <th className="px-5 py-3 text-right">0 · 不通过</th>
               <th className="px-5 py-3 text-right">-1 · 无法判断</th>
               <th className="px-5 py-3 text-right">/ · 无法评测</th>
               <th className="px-5 py-3 text-right">评测次数</th>

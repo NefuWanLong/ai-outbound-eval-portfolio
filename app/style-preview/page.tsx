@@ -24,13 +24,13 @@ import {
 } from 'lucide-react';
 
 const cases = [
-  { id: 'case_001', label: 'badcase', status: '没问题', score: 'badcase', note: '计算零的个数错误' },
-  { id: 'case_010', label: 'goodcase', status: '没问题', score: 'goodcase', note: '流程完整，标签正确' },
-  { id: 'case_017', label: 'badcase', status: '有问题', score: 'goodcase', note: '没有识别板书收束问题' },
+  { id: 'case_001', label: 'badcase', status: '通过', score: 'badcase', note: '计算零的个数错误' },
+  { id: 'case_010', label: 'goodcase', status: '通过', score: 'goodcase', note: '流程完整，标签正确' },
+  { id: 'case_017', label: 'badcase', status: '不通过', score: 'goodcase', note: '没有识别板书收束问题' },
 ];
 
 const metrics = [
-  { label: '准确率', value: '86.4%', trend: '+4.2%' },
+  { label: '通过率', value: '86.4%', trend: '+4.2%' },
   { label: '可测试 Case', value: '118', trend: '12 缺标签' },
   { label: '运行中', value: '3', trend: '并发 3' },
   { label: '失败重试', value: '1', trend: '默认策略' },
@@ -157,7 +157,7 @@ function ProfessionalPreview() {
                         <td className="px-3 py-3">{item.label}</td>
                         <td className="px-3 py-3">{item.score}</td>
                         <td className="px-3 py-3">
-                          {item.status === '没问题' ? (
+                          {item.status === '通过' ? (
                             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                           ) : (
                             <XCircle className="h-4 w-4 text-rose-600" />
@@ -367,7 +367,7 @@ function MinimalPreview() {
                       <td className="px-3 py-3">yes</td>
                       <td className="px-3 py-3">{item.label}</td>
                       <td className="px-3 py-3">{item.score}</td>
-                      <td className="px-3 py-3">{item.status === '没问题' ? 'true' : 'false'}</td>
+                      <td className="px-3 py-3">{item.status === '通过' ? 'true' : 'false'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -416,7 +416,7 @@ export default function StylePreviewPage() {
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-500 text-sm font-bold">1</span>
               <div>
                 <h2 className="text-xl font-bold">专业后台风</h2>
-                <p className="text-sm text-zinc-400">信息密度高，适合 Dataset、Case、Run、准确率和对比报告长期管理。</p>
+                <p className="text-sm text-zinc-400">信息密度高，适合 Dataset、Case、Run、通过率和对比报告长期管理。</p>
               </div>
             </div>
             <ProfessionalPreview />

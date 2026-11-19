@@ -9,12 +9,12 @@ import { VERDICT_CODES, VERDICT_META, type VerdictCode } from '@/lib/verdict';
  * 结果汇总 · 按 Case 视图
  *
  * 视角：以「单个 case」为行，横向铺开它在各个维度（Prompt × 版本 × 评测模型）上的判定，
- * 用来回答「这个 case 在哪些维度上有问题」，而不是「这个维度下有多少 case 有问题」。
+ * 用来回答「这个 case 在哪些维度上不通过」，而不是「这个维度下有多少 case 不通过」。
  */
 
 export type MatrixCell = {
   runId: string;
-  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
+  /** 四态判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 */
   verdict: VerdictCode;
   status: string;
   judgeScore: number | null;
@@ -69,7 +69,7 @@ export type CaseMatrixData = {
     cleanCases: number;
     problemCases: number;
     failedCases: number;
-    /** 「有问题」里包含无法判断 / 无法评测的 case 数 */
+    /** 「不通过」里包含无法判断 / 无法评测的 case 数 */
     abnormalCases: number;
     totalCells: number;
     passCells: number;
@@ -107,7 +107,7 @@ function formatPercent(value: number | null) {
 function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summary']; dimensions: MatrixDimension[] }) {
   const [showDimensions, setShowDimensions] = useState(false);
   const passRate = summary.casePassRate;
-  // 通过率条：有问题的部分按「纯不通过 / 含异常」分色
+  // 通过率条：不通过的部分按「纯不通过 / 含异常」分色
   const cleanPct = summary.caseCount > 0 ? (summary.cleanCases / summary.caseCount) * 100 : 0;
   const failedPct = summary.caseCount > 0 ? (summary.failedCases / summary.caseCount) * 100 : 0;
   const abnormalPct = summary.caseCount > 0 ? (summary.abnormalCases / summary.caseCount) * 100 : 0;
@@ -131,7 +131,7 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
           {summary.caseCount} 个 case × {summary.dimensionCount} 个维度
         </span>
         <span className="text-[11px] text-slate-400">
-          汇总口径：按单条 case 的最终结论（「是否有问题」列）统计
+          汇总口径：按单条 case 的最终结论（「是否通过」列）统计
         </span>
         <button
           type="button"
@@ -179,8 +179,8 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
               <tr>
                 <th className="px-2 py-1.5">维度</th>
                 <th className="px-2 py-1.5 text-center">覆盖 case</th>
-                <th className="px-2 py-1.5 text-center">1 · 没问题</th>
-                <th className="px-2 py-1.5 text-center">0 · 有问题</th>
+                <th className="px-2 py-1.5 text-center">1 · 通过</th>
+                <th className="px-2 py-1.5 text-center">0 · 不通过</th>
                 <th className="px-2 py-1.5 text-center">-1 · 无法判断</th>
                 <th className="px-2 py-1.5 text-center">/ · 无法评测</th>
                 <th className="w-40 px-2 py-1.5">通过率</th>
@@ -369,7 +369,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
   const [data, setData] = useState<CaseMatrixData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  /** 默认展示全部 case（含通过的）；需要聚焦问题时再手动切「只看有问题的 case」 */
+  /** 默认展示全部 case（含通过的）；需要聚焦问题时再手动切「只看不通过的 case」 */
   const [onlyProblems, setOnlyProblems] = useState(onlyProblemsDefault);
   /** 维度全名图例默认展开：列头只有 #N，需要图例才能对上维度 */
   const [showLegend, setShowLegend] = useState(true);
@@ -467,7 +467,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
           onClick={() => setOnlyProblems((v) => !v)}
           className={`ml-auto rounded-lg border px-2.5 py-1 font-bold transition ${onlyProblems ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
         >
-          {onlyProblems ? `显示全部 case（${summary.caseCount}）` : '只看有问题的 case'}
+          {onlyProblems ? `显示全部 case（${summary.caseCount}）` : '只看不通过的 case'}
         </button>
       </div>
 
@@ -514,7 +514,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                   </span>
                 </th>
               ))}
-              <th className="w-24 whitespace-nowrap border-b border-l border-slate-200 px-1.5 py-2 text-center">是否有问题</th>
+              <th className="w-24 whitespace-nowrap border-b border-l border-slate-200 px-1.5 py-2 text-center">是否通过</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -571,21 +571,21 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                         </td>
                       );
                     })}
-                    {/* 总体结论：全维度 1 = 没问题；任一维度 0 = 有问题；只有 -1 / / = 未判定 */}
+                    {/* 总体结论：全维度 1 = 通过；任一维度 0 = 不通过；只有 -1 / / = 未判定 */}
                     <td className="border-l border-slate-100 px-1.5 py-2 text-center align-middle">
                       {item.allPassed ? (
                         <span
-                          title={`该 case 跑的 ${coverage} 个维度全部判为 1（没问题）`}
+                          title={`该 case 跑的 ${coverage} 个维度全部判为 1（通过）`}
                           className="inline-block whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
                         >
-                          1 · 没问题
+                          1 · 通过
                         </span>
                       ) : item.failed > 0 ? (
                         <span
                           title={`${problems} / ${coverage} 个维度非 1${item.undecided + item.unscorable > 0 ? `（其中 -1 无法判断 ${item.undecided} / / 无法评测 ${item.unscorable}）` : ''}${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
                           className="inline-block whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200"
                         >
-                          0 · 有问题
+                          0 · 不通过
                         </span>
                       ) : (
                         <span
@@ -615,7 +615,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
       </div>
 
       <p className="text-[11px] leading-4 text-slate-400">
-        行 = 单个 case；列 #N = 一个维度（见上方图例）。判定码：<b>1</b> 没问题 / <b>0</b> 有问题 / <b>-1</b> 无法判断（信息不足）/ <b>/</b> 无法评测（解析或 API 失败），-1 与 / 不计入通过率。点击行展开该 case 在各维度的判定与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度为 1 =「没问题」，任一维度为 0 =「有问题」，其余情况按 -1 / 无法评测 展示。
+        行 = 单个 case；列 #N = 一个维度（见上方图例）。判定码：<b>1</b> 通过 / <b>0</b> 不通过 / <b>-1</b> 无法判断（信息不足）/ <b>/</b> 无法评测（解析或 API 失败），-1 与 / 不计入通过率。点击行展开该 case 在各维度的判定与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度为 1 =「通过」，任一维度为 0 =「不通过」，其余情况按 -1 / 无法评测 展示。
       </p>
 
       {activeCase ? (

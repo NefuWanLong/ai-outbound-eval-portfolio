@@ -761,7 +761,7 @@ export default function WorkbenchPage() {
         const pendingCases = aggregateProgress.pending;
         const matchedCases = aggregateProgress.matched;
         const undecidedCases = aggregateProgress.undecided;
-        // 失败 = 0 有问题 + 无法评测（解析/API 失败）；-1 无法判断单列，不计入失败
+        // 失败 = 0 不通过 + 无法评测（解析/API 失败）；-1 无法判断单列，不计入失败
         const failedCases = aggregateProgress.mismatched + aggregateProgress.parseFailed + aggregateProgress.failed;
         const parseFailedCases = aggregateProgress.parseFailed;
         const completedRuns = runs.filter((run) => run.status === 'completed' || run.status === 'failed').length;
@@ -1379,15 +1379,15 @@ export default function WorkbenchPage() {
                     <div className="rounded-xl bg-blue-50 px-3 py-2 text-blue-700"><div className="text-lg">{done}</div><div>完成</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700"><div className="text-lg">{progress.running}</div><div>运行中</div></div>
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.pending}</div><div>待运行</div></div>
-                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700" title="1 = 没问题"><div className="text-lg">{progress.matched}</div><div>1 · 没问题</div></div>
-                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700" title="0 = 有问题"><div className="text-lg">{progress.mismatched}</div><div>0 · 有问题</div></div>
+                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700" title="1 = 通过"><div className="text-lg">{progress.matched}</div><div>1 · 通过</div></div>
+                    <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700" title="0 = 不通过"><div className="text-lg">{progress.mismatched}</div><div>0 · 不通过</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700" title="-1 = 无法判断（信息不足，不计入通过率）"><div className="text-lg">{progress.undecided}</div><div>-1 · 无法判断</div></div>
                     <div className="rounded-xl bg-slate-100 px-3 py-2 text-slate-600" title="/ = 无法评测（解析失败 + API 失败，不计入通过率）"><div className="text-lg">{progress.failed + progress.parseFailed}</div><div>/ · 无法评测</div></div>
                   </div>
                 </div>
                 {promptProgress.length > 1 && (
                   <div className="border-t border-slate-100 bg-white px-4 py-3">
-                    <div className="mb-2 text-xs font-bold text-slate-500">各 Prompt × 模型 实时准确率</div>
+                    <div className="mb-2 text-xs font-bold text-slate-500">各 Prompt × 模型 实时通过率</div>
                     <div className="grid gap-2 md:grid-cols-2">
                       {promptProgress.map((item) => {
                         const judged = item.matched + item.mismatched;
@@ -1402,8 +1402,8 @@ export default function WorkbenchPage() {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
                               {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
-                              <span className="text-emerald-600">1 · 没问题 {item.matched}</span>
-                              <span className="text-rose-600">0 · 有问题 {item.mismatched}</span>
+                              <span className="text-emerald-600">1 · 通过 {item.matched}</span>
+                              <span className="text-rose-600">0 · 不通过 {item.mismatched}</span>
                               {item.undecided > 0 && <span className="text-amber-600">-1 · 无法判断 {item.undecided}</span>}
                               {(item.parseFailed + item.failed) > 0 && <span className="text-slate-500">/ · 无法评测 {item.parseFailed + item.failed}</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
@@ -1437,7 +1437,7 @@ export default function WorkbenchPage() {
                   <div className="flex min-w-0 items-center gap-2 text-sm">
                     <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                     <span className="font-semibold text-slate-900">本次评测已完成</span>
-                    <span className="truncate text-slate-500">整体准确率 {overallAcc === null ? '—' : `${overallAcc}%`}</span>
+                    <span className="truncate text-slate-500">整体通过率 {overallAcc === null ? '—' : `${overallAcc}%`}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <button type="button" onClick={gotoFinishedResult} className="text-sm font-bold text-blue-600 transition hover:text-blue-700">查看结果</button>
@@ -1457,14 +1457,14 @@ export default function WorkbenchPage() {
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold uppercase tracking-wide text-emerald-700">本次评测已完成</div>
                     <div className="mt-1 text-sm font-semibold text-slate-900">
-                      {finishedResult.totalRuns} 组 Run · {finishedResult.total} 个 case 调用 · 整体准确率 {overallAcc === null ? '—' : `${overallAcc}%`}
+                      {finishedResult.totalRuns} 组 Run · {finishedResult.total} 个 case 调用 · 整体通过率 {overallAcc === null ? '—' : `${overallAcc}%`}
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
-                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}1 没问题 {finishedResult.matched} · 0 有问题 {finishedResult.mismatched}{finishedResult.undecided > 0 ? ` · -1 无法判断 ${finishedResult.undecided}` : ''}{unscorable > 0 ? ` · / 无法评测 ${unscorable}` : ''}（-1 与 / 不计入准确率）
+                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}1 通过 {finishedResult.matched} · 0 不通过 {finishedResult.mismatched}{finishedResult.undecided > 0 ? ` · -1 无法判断 ${finishedResult.undecided}` : ''}{unscorable > 0 ? ` · / 无法评测 ${unscorable}` : ''}（-1 与 / 不计入通过率）
                     </div>
                     {overallAcc === 0 && judgedTotal > 0 && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定码（<code className="rounded bg-slate-100 px-1">1 / 0 / -1 / /</code>），这些 case 会被判为 <code className="rounded bg-slate-100 px-1">/ 无法评测</code> 且不计入通过率。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」，要求只输出 <code className="rounded bg-slate-100 px-1">{'{"verdict": 1}'}</code>），再到运行详情页确认判定来源。
+                        通过率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定码（<code className="rounded bg-slate-100 px-1">1 / 0 / -1 / /</code>），这些 case 会被判为 <code className="rounded bg-slate-100 px-1">/ 无法评测</code> 且不计入通过率。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」，要求只输出 <code className="rounded bg-slate-100 px-1">{'{"verdict": 1}'}</code>），再到运行详情页确认判定来源。
                       </div>
                     )}
                   </div>
@@ -1482,7 +1482,7 @@ export default function WorkbenchPage() {
                 </div>
                 {finishedResult.promptProgress.length > 1 && (
                   <div className="border-t border-slate-100 bg-white px-4 py-3">
-                    <div className="mb-2 text-xs font-bold text-slate-500">各 Prompt × 模型 准确率</div>
+                    <div className="mb-2 text-xs font-bold text-slate-500">各 Prompt × 模型 通过率</div>
                     <div className="grid gap-2 md:grid-cols-2">
                       {finishedResult.promptProgress.map((item) => {
                         const judged = item.matched + item.mismatched;
@@ -1497,8 +1497,8 @@ export default function WorkbenchPage() {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-500">
                               {item.model && <span className="truncate" title={item.model}>{item.model}</span>}
-                              <span className="text-emerald-600">1 · 没问题 {item.matched}</span>
-                              <span className="text-rose-600">0 · 有问题 {item.mismatched}</span>
+                              <span className="text-emerald-600">1 · 通过 {item.matched}</span>
+                              <span className="text-rose-600">0 · 不通过 {item.mismatched}</span>
                               {item.undecided > 0 && <span className="text-amber-600">-1 · 无法判断 {item.undecided}</span>}
                               {(item.parseFailed + item.failed) > 0 && <span className="text-slate-500">/ · 无法评测 {item.parseFailed + item.failed}</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
@@ -1668,7 +1668,7 @@ export default function WorkbenchPage() {
                       </div>
                     )}
                     <RuleHint>
-                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出四态判定码</b>：<code className="rounded bg-slate-100 px-1">1</code> 没问题 / <code className="rounded bg-slate-100 px-1">0</code> 有问题 / <code className="rounded bg-slate-100 px-1">-1</code> 无法判断 / <code className="rounded bg-slate-100 px-1">/</code> 无法评测（如 JSON <code className="rounded bg-slate-100 px-1">{'{"verdict":1,"reason":"原因"}'}</code>）。系统按判定码归类，<code className="rounded bg-slate-100 px-1">-1</code> 与 <code className="rounded bg-slate-100 px-1">/</code> 不计入通过率；也兼容整段只输出一个判定码、<code className="rounded bg-slate-100 px-1">结论：1</code> 标签行，以及历史的分数 / 通过不通过写法。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。判定只取第二步评审结论：评审输出为空或解析不到判定码时一律记为 <code className="rounded bg-slate-100 px-1">/ 无法评测</code>，不会用第一步文本比对兜底。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
+                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出四态判定码</b>：<code className="rounded bg-slate-100 px-1">1</code> 通过 / <code className="rounded bg-slate-100 px-1">0</code> 不通过 / <code className="rounded bg-slate-100 px-1">-1</code> 无法判断 / <code className="rounded bg-slate-100 px-1">/</code> 无法评测（如 JSON <code className="rounded bg-slate-100 px-1">{'{"verdict":1,"reason":"原因"}'}</code>）。系统按判定码归类，<code className="rounded bg-slate-100 px-1">-1</code> 与 <code className="rounded bg-slate-100 px-1">/</code> 不计入通过率；也兼容整段只输出一个判定码、<code className="rounded bg-slate-100 px-1">结论：1</code> 标签行，以及历史的分数 / 通过不通过写法。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。判定只取第二步评审结论：评审输出为空或解析不到判定码时一律记为 <code className="rounded bg-slate-100 px-1">/ 无法评测</code>，不会用第一步文本比对兜底。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
                     </RuleHint>
                     {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
