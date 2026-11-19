@@ -528,3 +528,27 @@
   - `components/RunItemDetail.tsx`：新增导出 `SkippedBadge`；结果、第二步评审、目标轮次判定三处 skipped 显示灰标而非 `/ 无法评测`；第二步输出空态文案改为「停止运行：该 case 未执行，不属于无法评测」；重测结果区去掉「无评审结论 · / 无法评测」徽章。
   - `app/api/analytics/case-matrix/route.ts`：`status='skipped'` 的行整行跳过（既不生成单元格，也不新建 case 行），停止后的批次不再出现假异常 case。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；`scripts/test-judge-verdict.ts` 全部用例通过；临时脚本单测 `summarizeRunItems`（1 个 `1` / 1 个 `0` / 2 个 skipped / 1 个 parse_failed）→ `matched=1, mismatched=1, parseFailed=1, skippedItems=2, unscorable=1, accuracy=0.5`，符合预期；`/workbench`、`/analytics`、`/runs` 均 200，dev-server.log 无新错误。
+
+## 2026-11-19 彻底解决「还是会出现很多模型调用错误」：全局限流 + 输出预算升级
+- 重新取数（最近 6h）：failed+parse_failed 共 217 条 —— **167 条 429（77%）**、34 条空评审输出（parse_failed）、16 条空生成输入。上一轮的「退避重试 + 空输入预筛」只缓解了后两类，**429 完全没解决**。
+- 根因（实测网关）：模型网关对**每个用户**有硬性 **60 RPM** 限制，429 报文原文 `用户 RPM 超限：60/1m0s（当前 60）`。一次多模型对比 = prompts × models 个 run，每个 run 并发 3 个 worker、每个 case 至少 2 次调用（生成 + 评审），全部打同一个 Key，几秒内就打满 60/min。**per-worker 退避救不了全局配额**——退避几秒后窗口仍满，重试继续撞墙（167 条 429 全集中在 2 个自然秒内）。
+- 修复一：**进程级全局限流器**（新文件 `lib/model-rate-limiter.ts`）
+  - 令牌桶：`rate=50/min`、`burst=4` → 任意滚动 60s 内最多 54 个请求，压在 60 以下。
+  - 为什么不用固定/滑动窗口计数：实测滑动窗口 55/min 在第 56 个请求仍被拒——窗口边界会瞬间放行一整批，与网关滚动统计错位。令牌桶把速率摊平，从源头消除突发。
+  - 挂在 `globalThis`（`Symbol.for('jotl97ayswo1.modelRpmLimiter')`）：Next.js 各 route handler 独立打包，模块级变量不共享（与「停止运行」同一个坑）。
+  - 接入点：`lib/model-gateway.ts` 的 `callChatCompletions` 与 `chatViaCompletions` 发请求前统一 `acquireModelRequestSlot()`，覆盖评测、单 case 试跑、追问对话全部调用。
+  - 支持中止：`acquire(shouldAbort)` 排队期间可被「停止运行」取消，不消耗令牌；队列 pump 单次睡眠 ≤250ms 保证中止及时生效。
+  - 环境变量可覆盖：`MODEL_RPM_LIMIT`（默认 50）、`MODEL_RPM_BURST`（默认 4）。
+- 修复二：**输出预算自动升级**（`lib/model-gateway.ts`）
+  - 根因：思考型模型（GLM/DeepSeek）会把整个 `max_tokens` 花在 `reasoning_content` 上，返回 `finish_reason=length` 且 `content` 为空 → parse_failed。实测 `max_tokens=300` 时 content_len=0、reasoning_len=1271。
+  - 修复：抽出 `requestCompletion`，检测「空内容 + finish_reason=length」时**翻倍 `max_tokens` 重试**（4096→8192→16384 上限），拿到内容即止；到上限仍空则 `console.warn` 留痕（不再静默 parse_failed）。
+- 修复三：**停止运行与限流的配合**
+  - 新增 `RunCancelledDuringQueueError`（不重试、不计 API 失败）；worker 命中时把该 case 标 `skipped`（而非 failed）。
+  - `processEvaluationRun` 启动 `watchRunCancellation`：每 1.5s 把 DB `cancel_requested` 灌进内存快速通道，让**排队中**（可能数十秒）的请求也能及时退出。
+- UI：工作台 ⑤ 运行参数增加说明——网关有每分钟配额，所有 run 统一排队限速，大规模运行按配额匀速推进（并发调大不会更快），但不会再成批 429。
+- 测试：
+  - 新增 `scripts/test-rate-limiter.ts`（12 例：滚动窗口限额、burst 立即放行、按速率摊平、available/waitMs、排队中止、中止不耗令牌）全通过。
+  - 新增 `scripts/test-output-escalation.ts`（8 例：截断后翻倍重试、逐级到 16384 停止、正常响应不升级、stop+空内容不升级）全通过。
+  - `scripts/test-retry-and-skip.ts` 增补「限流队列中被停止不重试」；`test-judge-verdict.ts` 仍全通过。
+  - 真实网关压测：70 次并发调用 → 修复前 **16 × 429**，修复后 **0 × 429**（87s 内匀速完成）。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；端到端小 run（2 prompt × 2 model，并发 3）跑通，无 429。
