@@ -658,10 +658,20 @@ async function callChatCompletions(
     maxTokens < MAX_ESCALATED_OUTPUT_TOKENS
   ) {
     maxTokens = Math.min(MAX_ESCALATED_OUTPUT_TOKENS, maxTokens * 2);
+    console.warn(
+      `[model-gateway] ${model} 输出被预算截断（reasoning 吃满 ${outcome.completionTokens} tokens），提升 max_tokens 到 ${maxTokens} 重试`
+    );
     if (!(await acquireModelRequestSlot(shouldAbort))) {
       throw new RunCancelledDuringQueueError();
     }
     outcome = await requestCompletion(model, messages, system, maxTokens, reasoningEffort, baseUrl, apiKey);
+  }
+
+  // 提升到上限仍是空内容：保留可诊断的信息，别让上层只看到「空字符串」
+  if (!outcome.content && outcome.finishReason === 'length') {
+    console.warn(
+      `[model-gateway] ${model} 在 max_tokens=${maxTokens} 下仍无最终内容（reasoning 吃满预算），该次判定将记为无法评测`
+    );
   }
 
   return outcome.content;
@@ -697,31 +707,23 @@ async function chatViaCompletions(input: ChatRequest, model: string) {
   // 空 systemPrompt = zero-shot：不带 system 消息
   const system = String(input.systemPrompt || '').trim();
   const { baseUrl, apiKey } = await resolveApiConfigForModel(model);
-  const response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        ...(system ? [{ role: 'system', content: system }] : []),
-        ...input.messages.map((m) => ({ role: m.role, content: m.content })),
-      ],
-      temperature: 0,
-      max_tokens: chatOutputBudget(input.reasoningEffort),
-      ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
-    }),
-  });
 
-  if (!response.ok) {
-    const errorText = await readError(response);
-    throw new ModelApiError(`Model API ${response.status}: ${errorText.slice(0, 800)}`, response.status, parseRetryAfterMs(response));
+  // 与评测共用同一个全局限流器：追问对话也会占用同一个 API Key 的 RPM 配额
+  if (!(await acquireModelRequestSlot())) {
+    throw new RunCancelledDuringQueueError();
   }
 
-  const data = await response.json();
-  return String(data?.choices?.[0]?.message?.content ?? '').trim();
+  let maxTokens = chatOutputBudget(input.reasoningEffort);
+  let outcome = await requestCompletion(model, input.messages, system, maxTokens, input.reasoningEffort, baseUrl, apiKey);
+
+  // 追问同样可能被 reasoning 吃空预算：翻倍重试到上限
+  while (!outcome.content && outcome.finishReason === 'length' && maxTokens < MAX_ESCALATED_OUTPUT_TOKENS) {
+    maxTokens = Math.min(MAX_ESCALATED_OUTPUT_TOKENS, maxTokens * 2);
+    if (!(await acquireModelRequestSlot())) throw new RunCancelledDuringQueueError();
+    outcome = await requestCompletion(model, input.messages, system, maxTokens, input.reasoningEffort, baseUrl, apiKey);
+  }
+
+  return outcome.content;
 }
 
 export async function runChat(input: ChatRequest): Promise<ChatResponse> {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 重试退避 + 空生成输入预判 验证脚本（纯函数，只读，不改数据） */
 import { runWithRetry, isEmptyGeneratorInput } from '../lib/run-utils';
-import { ModelApiError, isRetryableModelError } from '../lib/model-gateway';
+import { ModelApiError, RunCancelledDuringQueueError, isRetryableModelError } from '../lib/model-gateway';
 import { normalizeGeneratorFieldVisibility } from '../lib/prompt-eval-types';
 
 let failed = 0;
@@ -21,6 +21,7 @@ async function main() {
   check('404 不可重试', !isRetryableModelError(new ModelApiError('404', 404)));
   check('超时可重试', isRetryableModelError(new Error('Model API 请求超时（超过 120s 无响应）')));
   check('普通 Error 不重试', !isRetryableModelError(new Error('something odd')));
+  check('限流队列中被停止不重试', !isRetryableModelError(new RunCancelledDuringQueueError()));
 
   // ── runWithRetry：不可重试错误应立即放弃（只调用 1 次）──
   {

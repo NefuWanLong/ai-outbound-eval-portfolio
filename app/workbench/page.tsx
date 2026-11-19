@@ -2056,6 +2056,11 @@ export default function WorkbenchPage() {
                         {reasoningEffort !== 'default' ? '；已自动放宽输出 token 上限，避免思考挤占最终答案' : ''}
                       </span>
                     </label>
+
+                    <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] font-medium leading-4 text-slate-500">
+                      模型网关有每分钟请求数配额，所有 run 的模型调用会统一排队限速。多模型对比或大规模数据集运行时，
+                      进度会按配额匀速推进（并发设大也不会更快），但不会再出现成批的 429 调用失败。
+                    </p>
                   </ConfigSection>
                 </div>
               </div>
