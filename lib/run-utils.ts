@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
-import { runEvaluation, type ChatMessage, type ReasoningEffort } from './model-gateway';
+import { runEvaluation, isRetryableModelError, ModelApiError, type ChatMessage, type ReasoningEffort } from './model-gateway';
 import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type VerdictCode } from './verdict';
 import { isRunCancelRequested, clearRunCancel } from './run-cancel';
 import {
@@ -23,6 +23,21 @@ export function hashPrompt(systemPrompt: string) {
   return crypto.createHash('sha256').update(systemPrompt).digest('hex');
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 指数退避 + 抖动 + 尊重 Retry-After 的重试。
+ *
+ * 之前的实现「失败后立刻重试」：并发 N 的矩阵运行一旦撞上网关 429，
+ * 所有 worker 在同一秒内反复重试，反而把限流窗口打得更满——库里 167 条
+ * 429 失败全部集中在 2 个自然秒内。这里补上退避，并在遇到不可重试的
+ * 错误（400/401/403/404）时直接放弃，不再空转。
+ *
+ * 退避节奏：base 800ms * 2^(attempt-1)，上限 8s，再叠加 0~30% 随机抖动，
+ * 让同一批并发 worker 错峰重试；若响应带 Retry-After 则优先按它等。
+ */
 export async function runWithRetry<T>(task: () => Promise<T>, retryCount: number, onRetry?: (attempt: number) => Promise<void>) {
   let attempts = 0;
   let lastError: unknown;
@@ -32,11 +47,27 @@ export async function runWithRetry<T>(task: () => Promise<T>, retryCount: number
     } catch (error) {
       lastError = error;
       attempts += 1;
+      // 不可重试的错误（参数/鉴权问题）直接放弃，避免无意义重试
+      if (!isRetryableModelError(error)) break;
       if (attempts > retryCount) break;
       if (onRetry) await onRetry(attempts);
+      await sleep(retryDelayMs(error, attempts));
     }
   }
   return { ok: false as const, error: lastError, attempts: Math.max(0, attempts - 1) };
+}
+
+const RETRY_BASE_DELAY_MS = 800;
+const RETRY_MAX_DELAY_MS = 8_000;
+
+function retryDelayMs(error: unknown, attempt: number): number {
+  // 服务端明确给了 Retry-After：按它等（不超过上限，避免长时间挂死）
+  if (error instanceof ModelApiError && error.retryAfterMs != null) {
+    return Math.min(RETRY_MAX_DELAY_MS, Math.max(0, error.retryAfterMs));
+  }
+  const exponential = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+  // 0~30% 抖动，错开并发 worker 的重试时间
+  return Math.round(exponential * (1 + Math.random() * 0.3));
 }
 
 export async function mapWithConcurrency<T, R>(items: T[], concurrency: number, worker: (item: T, index: number) => Promise<R>) {
@@ -64,6 +95,39 @@ export function summarizeSkipped(cases: Array<{ status: string; testable: boolea
     summary[item.status] = (summary[item.status] || 0) + 1;
   }
   return summary;
+}
+
+/** 「未参与」统计里给空生成输入的 case 用的展示 key */
+export const EMPTY_GENERATOR_INPUT_SKIP_KEY = '无生成输入（开场白 case）';
+
+/**
+ * 判断某个 case 在给定可见性下，第一步生成模型会不会收到空输入。
+ *
+ * 开场白 case（messages=[] 且 user_prompt 空）生成模型无从作答，模型 API 必然 400。
+ * 这类 case 在「发起运行」时就该判定为「未参与」，而不是先发一次注定失败的请求、
+ * 再在结果里记成「API 失败」——那会让每轮运行都凭空多出一批红色失败。
+ * 用「直接评测」（useGenerator=false）时不受影响，因为评判对象是 case 原始输出。
+ */
+export function isEmptyGeneratorInput(
+  item: Record<string, unknown>,
+  visibility: GeneratorFieldVisibility
+): boolean {
+  const targetTurn = (item.target_turn || {}) as TargetTurn;
+  const messages = (item.messages || []) as DialogueMessage[];
+  const generatorMessages = buildGeneratorMessages(
+    {
+      messages,
+      userPrompt: targetTurn.user_prompt || '',
+      originalText: targetTurn.original_text || '',
+      expectedBehavior: item.expected_behavior ? String(item.expected_behavior) : '',
+      problemTypes: Array.isArray(item.problem_types) ? (item.problem_types as unknown[]).map(String) : [],
+      severity: item.severity ? String(item.severity) : null,
+      labelComment: item.label_comment ? String(item.label_comment) : null,
+      note: targetTurn.note || '',
+    },
+    visibility
+  );
+  return generatorMessages.length === 0;
 }
 
 function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
@@ -801,8 +865,21 @@ export async function createEvaluationRun(input: RunInput) {
   const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
   const judgeMaxChars = normalizeJudgeInputMaxChars(input.judgeInputMaxChars);
   const useGenerator = normalizeUseGenerator(input.useGenerator);
-  const { allCases, runnable } = await getRunnableCases(input);
-  const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
+  const { allCases, runnable: candidateRunnable } = await getRunnableCases(input);
+  // 经过生成模型时，开场白 case（无 messages、无 user_prompt）发出去必然 400：
+  // 在发起阶段就归入「未参与」，不再让它们跑一遍变成红色的「API 失败」。
+  const emptyInputCases = useGenerator
+    ? candidateRunnable.filter((item) => isEmptyGeneratorInput(item, fieldVisibility))
+    : [];
+  const emptyInputIds = new Set(emptyInputCases.map((item) => String(item.id)));
+  const runnable = candidateRunnable.filter((item) => !emptyInputIds.has(String(item.id)));
+  const skippedSummary = summarizeSkipped(
+    allCases.map((item) => ({ status: String(item.status), testable: item.testable === true }))
+  );
+  if (emptyInputCases.length > 0) {
+    skippedSummary[EMPTY_GENERATOR_INPUT_SKIP_KEY] =
+      (skippedSummary[EMPTY_GENERATOR_INPUT_SKIP_KEY] || 0) + emptyInputCases.length;
+  }
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
      (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_prompt_version_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, use_generator, created_by, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
@@ -901,11 +978,13 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       let genAttempts = 0;
 
       if (useGenerator) {
-        // 开场白 case（无历史对话、无本轮用户输入）：模型 API 必然 400，直接落失败不再调用
+        // 开场白 case（无历史对话、无本轮用户输入）：模型 API 必然 400。
+        // 正常路径下 createEvaluationRun 已把这类 case 归入「未参与」，不会进到这里；
+        // 这里兜底标记为 skipped（而不是 failed），避免再次污染 API 失败统计。
         if (generatorMessages.length === 0) {
           await query(
             `update jotl97ayswo1_evaluation_run_items
-             set status = 'failed', error_message = $3, retry_attempts = $4
+             set status = 'skipped', error_message = $3, retry_attempts = $4
              where run_id = $1 and case_db_id = $2`,
             [runId, item.id, EMPTY_GENERATOR_INPUT_ERROR, genAttempts]
           );

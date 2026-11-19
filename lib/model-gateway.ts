@@ -30,7 +30,11 @@ const OUTPUT_TOKEN_BUDGET: Record<ReasoningEffort, number> = {
 // 未开启推理（未选择思考程度）时：当前模型即使不传 reasoning_effort 也会先产出
 // reasoning_content，预算太小会把 content 吃空（表现为空输出 / 解析失败），
 // 因此这里也保留足够预算。
-const BASE_OUTPUT_TOKENS = 2048;
+//
+// 实测：GLM / DeepSeek 等推理型模型在 2048 预算下经常「思考用完、content 为空」，
+// 表现为 run 里一批 parse_failed（评审输出为空）。提到 4096 给思考留足空间；
+// 最终答案本身很短（只输出判定码），多出的预算基本被思考消耗，不会显著增加成本。
+const BASE_OUTPUT_TOKENS = 4096;
 
 function outputTokenBudget(effort?: ReasoningEffort) {
   return effort ? OUTPUT_TOKEN_BUDGET[effort] : BASE_OUTPUT_TOKENS;
@@ -270,6 +274,49 @@ async function readError(response: Response) {
   } catch {
     return text;
   }
+}
+
+/**
+ * 模型网关调用失败。带上 HTTP 状态码与 Retry-After，供重试层判断
+ * 「能不能重试」以及「该等多久再试」——429 限流时盲目立刻重试只会继续撞墙。
+ */
+export class ModelApiError extends Error {
+  readonly status: number;
+  readonly retryAfterMs: number | null;
+
+  constructor(message: string, status: number, retryAfterMs: number | null = null) {
+    super(message);
+    this.name = 'ModelApiError';
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+/** 解析 Retry-After（秒数或 HTTP 日期两种格式）为毫秒 */
+function parseRetryAfterMs(response: Response): number | null {
+  const header = response.headers.get('retry-after');
+  if (!header) return null;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return Math.max(0, Math.round(seconds * 1000));
+  const date = Date.parse(header);
+  if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
+  return null;
+}
+
+/**
+ * 是否值得重试：
+ * - 429（限流）、5xx（网关/上游抖动）→ 可重试
+ * - 其他 4xx（400 参数错误 / 401 鉴权 / 403 / 404）→ 请求本身有问题，重试无意义
+ * - 超时 / 网络错误 → 可重试
+ */
+export function isRetryableModelError(error: unknown): boolean {
+  if (error instanceof ModelApiError) {
+    return error.status === 429 || error.status >= 500;
+  }
+  if (error instanceof Error) {
+    return /请求超时|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|network|socket hang up/i.test(error.message);
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -536,7 +583,7 @@ async function callChatCompletions(model: string, messages: ChatMessage[], syste
 
   if (!response.ok) {
     const errorText = await readError(response);
-    throw new Error(`Model API ${response.status}: ${errorText.slice(0, 800)}`);
+    throw new ModelApiError(`Model API ${response.status}: ${errorText.slice(0, 800)}`, response.status, parseRetryAfterMs(response));
   }
 
   const data = await response.json();
@@ -593,7 +640,7 @@ async function chatViaCompletions(input: ChatRequest, model: string) {
 
   if (!response.ok) {
     const errorText = await readError(response);
-    throw new Error(`Model API ${response.status}: ${errorText.slice(0, 800)}`);
+    throw new ModelApiError(`Model API ${response.status}: ${errorText.slice(0, 800)}`, response.status, parseRetryAfterMs(response));
   }
 
   const data = await response.json();
