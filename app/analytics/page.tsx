@@ -310,7 +310,7 @@ export default function AnalyticsPage() {
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
             {pagedBatches.map((b) => (
-              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} promptId={promptId} model={model} problemsOnly={problemsOnly} />
+              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={b.batchKey !== allBatches[0]?.batchKey} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} promptId={promptId} model={model} problemsOnly={problemsOnly} />
             ))}
             <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -400,10 +400,10 @@ function ResultBreakdown({ run }: { run: RunRow }) {
 // 单个批次卡片：批次头 + 两种视图
 // - 按 Case（默认）：单个 case 为行，横向铺开各维度是否通过（回答「这个 case 在哪些维度上有问题」）
 // - 按维度：维度（Prompt × 模型）为行，看该维度的整体通过率
-function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', problemsOnly = false }: { batch: Batch; deleting: boolean; onDelete: () => void; promptId?: string; model?: string; problemsOnly?: boolean }) {
+function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, promptId = '', model = '', problemsOnly = false }: { batch: Batch; defaultCollapsed?: boolean; deleting: boolean; onDelete: () => void; promptId?: string; model?: string; problemsOnly?: boolean }) {
   const isMatrix = batch.runCount > 1;
-  // 卡片内容可折叠：默认展开（problemsOnly 时仍展开，直接看问题 case）
-  const [collapsed, setCollapsed] = useState(false);
+  // 卡片内容可折叠：只有最新一个批次默认展开，其余批次默认收起
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   // 矩阵批次（多维度）默认用「按 Case」视角；单次运行没有横向对比意义，默认「按维度」
   const [view, setView] = useState<'case' | 'dimension'>(problemsOnly ? 'case' : isMatrix ? 'case' : 'dimension');
   // 批次内 run：先按 Prompt 名排序，再按模型名
@@ -431,6 +431,15 @@ function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', probl
   const allOpen = rows.length > 0 && rows.every((r) => expanded.has(r.runId));
   const toggleAll = () =>
     setExpanded(allOpen ? new Set() : new Set(rows.map((r) => r.runId)));
+  // 批次执行人：批次内所有 run 的运行人去重（历史 run 无运行人则不展示）
+  const creators = useMemo(() => {
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const name = r.creatorName || r.createdBy;
+      if (name) seen.add(name);
+    }
+    return Array.from(seen);
+  }, [rows]);
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -453,6 +462,13 @@ function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', probl
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
         {batch.datasetName ? <span className="text-xs text-slate-400">{batch.datasetName}</span> : null}
+        {/* 执行人（灰）：批次内运行人去重，mx-auto 落在头部中部位置；历史 run 无运行人时不展示 */}
+        {creators.length > 0 ? (
+          <span className="mx-auto inline-flex items-center gap-1 text-xs text-slate-400" title={`执行人：${creators.join('、')}`}>
+            <UserRound className="h-3.5 w-3.5 shrink-0" />
+            {creators.join('、')}
+          </span>
+        ) : null}
         {isMatrix ? (
           <div className="ml-auto inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
             <button
