@@ -1390,13 +1390,17 @@ export default function WorkbenchPage() {
                   <div className="border-t border-slate-100 bg-white px-4 py-3">
                     <div className="mb-2 text-xs font-bold text-slate-500">各 Prompt × 模型 实时通过率</div>
                     <div className="grid gap-2 md:grid-cols-2">
-                      {promptProgress.map((item) => {
+                      {(() => {
+                        // 多模型对比：主标签带模型名（模型 Prompt · 版本），同 Prompt × 不同模型一眼可分
+                        const multiModel = new Set(promptProgress.map((item) => item.model).filter(Boolean)).size > 1;
+                        return promptProgress.map((item) => {
                         const judged = item.matched + item.mismatched;
                         const acc = judged > 0 ? Math.round((item.matched / judged) * 100) : null;
+                        const mainLabel = item.model && multiModel ? `${item.model} ${item.promptName}` : item.promptName;
                         return (
                           <div key={item.key} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
                             <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0 truncate text-sm font-semibold text-slate-900" title={item.promptName}>{item.promptName}</div>
+                              <div className="min-w-0 truncate text-sm font-semibold text-slate-900" title={mainLabel}>{mainLabel}</div>
                               <div className={`shrink-0 text-base font-bold ${acc === null ? 'text-slate-400' : acc >= 60 ? 'text-emerald-600' : 'text-rose-600'}`}>
                                 {acc === null ? '—' : `${acc}%`}
                               </div>
@@ -1411,7 +1415,8 @@ export default function WorkbenchPage() {
                             </div>
                           </div>
                         );
-                      })}
+                        });
+                      })()}
                     </div>
                   </div>
                 )}
@@ -1485,13 +1490,17 @@ export default function WorkbenchPage() {
                   <div className="border-t border-slate-100 bg-white px-4 py-3">
                     <div className="mb-2 text-xs font-bold text-slate-500">各 Prompt × 模型 通过率</div>
                     <div className="grid gap-2 md:grid-cols-2">
-                      {finishedResult.promptProgress.map((item) => {
+                      {(() => {
+                        // 多模型对比：主标签带模型名（模型 Prompt · 版本），同 Prompt × 不同模型一眼可分
+                        const multiModel = new Set(finishedResult.promptProgress.map((item) => item.model).filter(Boolean)).size > 1;
+                        return finishedResult.promptProgress.map((item) => {
                         const judged = item.matched + item.mismatched;
                         const acc = judged > 0 ? Math.round((item.matched / judged) * 100) : null;
+                        const mainLabel = item.model && multiModel ? `${item.model} ${item.promptName}` : item.promptName;
                         return (
                           <div key={item.key} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
                             <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0 truncate text-sm font-semibold text-slate-900" title={item.promptName}>{item.promptName}</div>
+                              <div className="min-w-0 truncate text-sm font-semibold text-slate-900" title={mainLabel}>{mainLabel}</div>
                               <div className={`shrink-0 text-base font-bold ${acc === null ? 'text-slate-400' : acc >= 60 ? 'text-emerald-600' : 'text-rose-600'}`}>
                                 {acc === null ? '—' : `${acc}%`}
                               </div>
@@ -1506,7 +1515,8 @@ export default function WorkbenchPage() {
                             </div>
                           </div>
                         );
-                      })}
+                        });
+                      })()}
                     </div>
                   </div>
                 )}

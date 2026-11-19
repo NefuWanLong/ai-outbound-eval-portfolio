@@ -81,8 +81,15 @@ export type CaseMatrixData = {
   };
 };
 
-function dimensionLabel(dim: MatrixDimension) {
-  return dim.versionName ? `${dim.promptName} · ${dim.versionName}` : dim.promptName;
+function dimensionLabel(dim: MatrixDimension, includeModel = false) {
+  const base = dim.versionName ? `${dim.promptName} · ${dim.versionName}` : dim.promptName;
+  return includeModel ? `${dim.model} ${base}` : base;
+}
+
+/** 是否为多模型对比（同一批维度里出现 ≥2 个评测模型）：
+ *  多模型时维度标签必须带上模型名，否则「同一 Prompt × 不同模型」的组合无法区分。 */
+function hasMultipleModels(dimensions: MatrixDimension[]) {
+  return new Set(dimensions.map((dim) => dim.model)).size > 1;
 }
 
 /** 判定码在矩阵里的图标（尺寸更大，颜色取自共享元数据） */
@@ -107,6 +114,8 @@ function formatPercent(value: number | null) {
 function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summary']; dimensions: MatrixDimension[] }) {
   const [showDimensions, setShowDimensions] = useState(false);
   const passRate = summary.casePassRate;
+  // 多模型对比时维度标签需要带模型名，否则同 Prompt × 不同模型无法区分
+  const multiModel = hasMultipleModels(dimensions);
   // 通过率条：不通过的部分按「纯不通过 / 含异常」分色
   const cleanPct = summary.caseCount > 0 ? (summary.cleanCases / summary.caseCount) * 100 : 0;
   const failedPct = summary.caseCount > 0 ? (summary.failedCases / summary.caseCount) * 100 : 0;
@@ -197,7 +206,7 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
                     <td className="px-2 py-1.5">
                       <div className="flex min-w-0 items-center gap-1">
                         <span className="shrink-0 rounded bg-slate-100 px-1 font-bold text-slate-500">#{dim.index}</span>
-                        <span className="truncate" title={`${dimensionLabel(dim)}\n模型：${dim.model}`}>{dimensionLabel(dim)}</span>
+                        <span className="truncate" title={`${dimensionLabel(dim, multiModel)}\n模型：${dim.model}`}>{dimensionLabel(dim, multiModel)}</span>
                       </div>
                     </td>
                     <td className="px-2 py-1.5 text-center tabular-nums">{dim.coverage}</td>
@@ -226,6 +235,8 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
 
 /** 单个 case 的横向维度明细（点击某行/某格展开） */
 function CaseDimensionDetail({ item, dimensions, datasetId, onOpenRun }: { item: MatrixCase; dimensions: MatrixDimension[]; datasetId: string | null; onOpenRun: (runId: string, caseId: string) => void }) {
+  // 多模型对比时主标签带上模型名（#模型 Prompt · 版本），次行仍保留完整模型 ID
+  const multiModel = hasMultipleModels(dimensions);
   return (
     <div className="space-y-2">
       {item.problemTypes.length > 0 || item.severity ? (
@@ -262,7 +273,7 @@ function CaseDimensionDetail({ item, dimensions, datasetId, onOpenRun }: { item:
                   <td className="px-3 py-2">
                     <div className="flex items-center gap-1">
                       <span className="rounded bg-slate-100 px-1 text-[10px] font-bold text-slate-500">#{dim.index}</span>
-                      <span className="font-semibold text-slate-800">{dimensionLabel(dim)}</span>
+                      <span className="font-semibold text-slate-800">{dimensionLabel(dim, multiModel)}</span>
                     </div>
                     <div className="font-mono text-[10px] text-slate-400">{dim.model}</div>
                   </td>
@@ -453,6 +464,8 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
   const { summary } = data;
   // 仅当批次里含多个评测模型时，才在列头额外显示模型名（单模型时维度名已足够）
   const modelCount = new Set(dimensions.map((dim) => dim.model)).size;
+  // 多模型对比：维度标签变成「模型 Prompt · 版本」，同 Prompt × 不同模型一眼可分
+  const multiModel = modelCount > 1;
 
   return (
     <div className="space-y-3">
@@ -495,7 +508,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
             {dimensions.map((dim) => (
               <span key={dim.runId} className="flex min-w-0 items-center gap-1">
                 <span className="shrink-0 rounded bg-white px-1 font-bold text-slate-400 ring-1 ring-slate-200">#{dim.index}</span>
-                <span className="truncate" title={`${dimensionLabel(dim)}${modelCount > 1 ? `\n模型：${dim.model}` : ''}`}>{dimensionLabel(dim)}</span>
+                <span className="truncate" title={`${dimensionLabel(dim, multiModel)}\n模型：${dim.model}`}>{dimensionLabel(dim, multiModel)}</span>
               </span>
             ))}
           </div>
@@ -509,7 +522,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
               <th className="sticky left-0 z-20 w-full min-w-[200px] border-b border-slate-200 bg-slate-50 px-3 py-2 text-left">Case / 维度</th>
               {dimensions.map((dim) => (
                 <th key={dim.runId} className="w-9 min-w-[30px] border-b border-l border-slate-200 px-0.5 py-2 text-center align-bottom">
-                  <span className="text-[10px] font-bold text-slate-400" title={`${dimensionLabel(dim)}${modelCount > 1 ? `\n模型：${dim.model}` : ''}`}>
+                  <span className="text-[10px] font-bold text-slate-400" title={`${dimensionLabel(dim, multiModel)}\n模型：${dim.model}`}>
                     #{dim.index}
                   </span>
                 </th>
@@ -553,7 +566,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                       }
                       const meta = VERDICT_META[cell.verdict];
                       const tip = [
-                        `${dimensionLabel(dim)}（${dim.model}）`,
+                        `${dimensionLabel(dim, multiModel)}（${dim.model}）`,
                         `判定：${cell.verdict} · ${meta.label}${cell.judgeScore !== null ? ` · score ${cell.judgeScore}` : ''}`,
                         cell.judgeReason ? `原因：${cell.judgeReason}` : '',
                         cell.errorMessage ? `错误：${cell.errorMessage}` : '',
@@ -582,14 +595,14 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                         </span>
                       ) : item.failed > 0 ? (
                         <span
-                          title={`${problems} / ${coverage} 个维度非 1${item.undecided + item.unscorable > 0 ? `（其中 -1 无法判断 ${item.undecided} / / 无法评测 ${item.unscorable}）` : ''}${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
+                          title={`${problems} / ${coverage} 个维度非 1${item.undecided + item.unscorable > 0 ? `（其中 -1 无法判断 ${item.undecided} / / 无法评测 ${item.unscorable}）` : ''}${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim, multiModel)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
                           className="inline-block whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200"
                         >
                           0 · 不通过
                         </span>
                       ) : (
                         <span
-                          title={`该 case 的 ${coverage} 个维度都未给出有效判定（-1 无法判断 ${item.undecided} / / 无法评测 ${item.unscorable}）${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
+                          title={`该 case 的 ${coverage} 个维度都未给出有效判定（-1 无法判断 ${item.undecided} / / 无法评测 ${item.unscorable}）${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim, multiModel)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
                           className="inline-block whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 ring-1 ring-amber-200"
                         >
                           {item.unscorable > 0 && item.undecided === 0 ? '/ · 无法评测' : '-1 · 无法判断'}
