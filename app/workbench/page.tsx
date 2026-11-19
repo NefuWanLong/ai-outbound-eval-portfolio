@@ -380,7 +380,7 @@ export default function WorkbenchPage() {
   const [severityFilter, setSeverityFilter] = useState('');
   const [casePageSize, setCasePageSize] = useState(20);
   const [casePage, setCasePage] = useState(1);
-  const [concurrency, setConcurrency] = useState(3);
+  const [concurrency, setConcurrency] = useState(5);
   const [retryCount, setRetryCount] = useState(1);
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('default');
   const [running, setRunning] = useState(false);
@@ -547,8 +547,8 @@ export default function WorkbenchPage() {
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.problemTypeFilter !== undefined) setProblemTypeFilter(prefs.problemTypeFilter);
     if (prefs.severityFilter !== undefined) setSeverityFilter(prefs.severityFilter);
-    // 并发 / 重试可选范围都是 1–5（历史偏好里可能有 0 或 10，恢复时收敛到区间内）
-    if (prefs.concurrency) setConcurrency(Math.min(5, Math.max(1, prefs.concurrency)));
+    // 并发 1–10 / 重试 1–5（历史偏好里可能有 0 等越界值，恢复时收敛到区间内）
+    if (prefs.concurrency) setConcurrency(Math.min(10, Math.max(1, prefs.concurrency)));
     if (prefs.retryCount !== undefined) setRetryCount(Math.min(5, Math.max(1, prefs.retryCount)));
     if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
     // 手风琴开关状态：默认全部收起，按使用者记录各自的展开习惯
@@ -2034,7 +2034,7 @@ export default function WorkbenchPage() {
                     <div className="grid grid-cols-2 gap-3">
                       <label className="text-xs font-bold text-slate-500">
                         并发
-                        <div className="mt-1"><Select value={String(concurrency)} onChange={(v) => setConcurrency(Number(v))} options={['1', '2', '3', '4', '5'].map((v) => ({ value: v, label: v }))} /></div>
+                        <div className="mt-1"><Select value={String(concurrency)} onChange={(v) => setConcurrency(Number(v))} options={['1', '2', '3', '4', '5', '6', '8', '10'].map((v) => ({ value: v, label: v }))} /></div>
                       </label>
                       <label className="text-xs font-bold text-slate-500">
                         重试
@@ -2058,8 +2058,9 @@ export default function WorkbenchPage() {
                     </label>
 
                     <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] font-medium leading-4 text-slate-500">
-                      模型网关有每分钟请求数配额，所有 run 的模型调用会统一排队限速。多模型对比或大规模数据集运行时，
-                      进度会按配额匀速推进（并发设大也不会更快），但不会再出现成批的 429 调用失败。
+                      模型网关有每分钟请求数配额，同一网关的调用会排队限速，从源头避免成批 429。
+                      生成模型与评测模型走不同网关时各自独立配额、互不挤占，因此并发调大可以更快吃满配额。
+                      并发超过配额时多余请求会排队等待，不会失败。
                     </p>
                   </ConfigSection>
                 </div>

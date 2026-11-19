@@ -890,15 +890,24 @@ export async function createEvaluationRun(input: RunInput) {
   if (!run) throw new Error('Failed to create evaluation run');
 
   const runId = String(run.id);
-  for (const item of runnable) {
-    // 从 target_turn 提取 original_text 作为参考文本存入 expected_label
-    const targetTurn = (item.target_turn || {}) as TargetTurn;
-    const originalText = targetTurn.original_text || '';
+  // 批量插入 run items：逐条 insert 是 N 次往返（107 个 case ≈ 107 × RTT，
+  // 多 run 矩阵叠加更明显）。这里每 200 条合并成一条多值 INSERT。
+  const RUN_ITEM_BATCH = 200;
+  for (let start = 0; start < runnable.length; start += RUN_ITEM_BATCH) {
+    const slice = runnable.slice(start, start + RUN_ITEM_BATCH);
+    const values: unknown[] = [];
+    const tuples = slice.map((item, index) => {
+      // 从 target_turn 提取 original_text 作为参考文本存入 expected_label
+      const targetTurn = (item.target_turn || {}) as TargetTurn;
+      const base = index * 4;
+      values.push(runId, item.id, item.sample_id, targetTurn.original_text || '');
+      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},'pending',0)`;
+    });
     await query(
       `insert into jotl97ayswo1_evaluation_run_items
        (run_id, case_db_id, case_id, expected_label, status, retry_attempts)
-       values ($1,$2,$3,$4,'pending',0)`,
-      [runId, item.id, item.sample_id, originalText]
+       values ${tuples.join(',')}`,
+      values
     );
   }
 
@@ -945,12 +954,65 @@ function watchRunCancellation(runId: string) {
   return () => clearInterval(timer);
 }
 
+/**
+ * 节流版 run 计数刷新。
+ *
+ * 每完成一个 case 就 refreshRunCounts 会对 run_items 做一次全表聚合：
+ * 107 个 case = 107 次聚合扫描，并发 10 时这些扫描还会互相排队抢连接池。
+ * 而前端进度是 1.5s 轮询一次，刷太频没有任何收益。
+ *
+ * 这里把「每个 case 的刷新」合并成最多 ~700ms 一次；收尾时必须用
+ * refreshRunCounts 立即结算（最终数字不能靠节流器）。
+ */
+function createThrottledRefresh(runId: string) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let inFlight = false;
+  let pending = false;
+
+  const run = async () => {
+    if (inFlight) {
+      pending = true;
+      return;
+    }
+    inFlight = true;
+    try {
+      await refreshRunCounts(runId);
+    } catch {
+      // 计数刷新失败不影响主流程（收尾时会重算）
+    } finally {
+      inFlight = false;
+      if (pending) {
+        pending = false;
+        void run();
+      }
+    }
+  };
+
+  return {
+    /** 请求一次刷新（节流合并） */
+    schedule() {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void run();
+      }, 700);
+      timer.unref?.();
+    },
+    /** 取消尚未触发的刷新（收尾前调用，避免和立即结算打架） */
+    cancel() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
 export async function processEvaluationRun(runId: string, input: RunInput, runnable: Record<string, unknown>[]) {
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
   const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
   const judgeMaxChars = normalizeJudgeInputMaxChars(input.judgeInputMaxChars);
   const useGenerator = normalizeUseGenerator(input.useGenerator);
   const stopWatching = watchRunCancellation(runId);
+  const throttledRefresh = createThrottledRefresh(runId);
   try {
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
       // 用户点了「停止运行」：不再发起后续 case 的模型调用，直接把剩余 case 标为跳过
@@ -1018,7 +1080,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
              where run_id = $1 and case_db_id = $2`,
             [runId, item.id, EMPTY_GENERATOR_INPUT_ERROR, genAttempts]
           );
-          await refreshRunCounts(runId);
+          throttledRefresh.schedule();
           return;
         }
         const genRetry = await runWithRetry(
@@ -1042,7 +1104,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
                where run_id = $1 and case_db_id = $2`,
               [runId, item.id, genRetry.error.message, genRetry.attempts]
             );
-            await refreshRunCounts(runId);
+            throttledRefresh.schedule();
             return;
           }
           const message = genRetry.error instanceof Error ? genRetry.error.message : 'Generator model API failed';
@@ -1052,7 +1114,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
              where run_id = $1 and case_db_id = $2`,
             [runId, item.id, `第一步生成失败: ${message}`, genRetry.attempts]
           );
-          await refreshRunCounts(runId);
+          throttledRefresh.schedule();
           return;
         }
 
@@ -1114,7 +1176,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
              where run_id = $1 and case_db_id = $2`,
             [runId, item.id, generatorOutput, generatorMatched, genAttempts + judgeRetry.attempts]
           );
-          await refreshRunCounts(runId);
+          throttledRefresh.schedule();
           return;
         }
         const message = judgeRetry.error instanceof Error ? judgeRetry.error.message : 'Judge model API failed';
@@ -1125,7 +1187,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
            where run_id = $1 and case_db_id = $2`,
           [runId, item.id, `第二步评测失败: ${message}`, genAttempts + judgeRetry.attempts, generatorOutput, generatorMatched]
         );
-        await refreshRunCounts(runId);
+        throttledRefresh.schedule();
         return;
       }
 
@@ -1170,7 +1232,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           genAttempts + judgeRetry.attempts,
         ]
       );
-      await refreshRunCounts(runId);
+      throttledRefresh.schedule();
     });
 
     const cancelled = await isRunCancelled(runId);
@@ -1183,11 +1245,14 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         [runId]
       );
     }
+    // 收尾结算前取消残留的节流刷新，确保最终数字只由这次全量重算决定
+    throttledRefresh.cancel();
     const finalized = await refreshRunCounts(runId, cancelled ? 'cancelled' : 'completed');
     stopWatching();
     clearRunCancel(runId);
     return finalized;
   } catch (error) {
+    throttledRefresh.cancel();
     stopWatching();
     clearRunCancel(runId);
     // 已请求停止时不覆盖 cancelled：停止不是失败

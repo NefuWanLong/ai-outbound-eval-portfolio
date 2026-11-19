@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 全局限流器（令牌桶）验证脚本（纯逻辑，不发真实模型请求） */
-import { ModelRateLimiter } from '../lib/model-rate-limiter';
+import { ModelRateLimiter, getModelRpmLimiter, resetModelRpmLimiter, resolveLimiterBucket } from '../lib/model-rate-limiter';
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = '') {
@@ -85,6 +85,35 @@ async function main() {
     const ra = await limiter.acquire(() => true); // 立即中止
     check('已中止者立即返回 false', ra === false, `result=${ra}`);
     check('中止者未消耗令牌', limiter.available === before, `before=${before} after=${limiter.available}`);
+  }
+
+  // ── 分桶：不同网关凭据 = 不同桶，互不挤占 ──
+  {
+    resetModelRpmLimiter();
+    const genBucket = resolveLimiterBucket({ baseUrl: 'https://nlp.zhenguanyu.com/v1', apiKey: 'gen-key', dedicated: true });
+    const judgeBucket = resolveLimiterBucket({ baseUrl: 'https://model.zhenguanyu.com/v1', apiKey: 'judge-key' });
+    check('不同网关 → 不同桶 id', genBucket.id !== judgeBucket.id, `${genBucket.id} vs ${judgeBucket.id}`);
+    check('独立模型走 dedicated 档', genBucket.tier === 'dedicated', genBucket.tier);
+    check('全局模型走 global 档', judgeBucket.tier === 'global', judgeBucket.tier);
+
+    const same = resolveLimiterBucket({ baseUrl: 'https://nlp.zhenguanyu.com/v1', apiKey: 'gen-key', dedicated: true });
+    check('同 host+同 key → 同桶 id', same.id === genBucket.id, same.id);
+
+    const diffKey = resolveLimiterBucket({ baseUrl: 'https://model.zhenguanyu.com/v1', apiKey: 'another-key' });
+    check('同 host 不同 key → 不同桶', diffKey.id !== judgeBucket.id, diffKey.id);
+
+    const genLimiter = getModelRpmLimiter(genBucket);
+    const judgeLimiter = getModelRpmLimiter(judgeBucket);
+    check('两个桶是不同实例', genLimiter !== judgeLimiter, 'distinct');
+
+    // 同一桶重复取得的是同一实例（真正的共享配额）
+    check('同桶复用同一实例', getModelRpmLimiter(genBucket) === genLimiter, 'same');
+
+    // 生成桶把令牌抽干，不应影响评测桶
+    const before = judgeLimiter.available;
+    await Promise.all(Array.from({ length: 8 }, () => genLimiter.acquire()));
+    check('抽干生成桶不影响评测桶', judgeLimiter.available === before, `before=${before} after=${judgeLimiter.available}`);
+    resetModelRpmLimiter();
   }
 
   console.log(failed === 0 ? '\n✅ 全部用例通过' : `\n❌ ${failed} 个用例失败`);

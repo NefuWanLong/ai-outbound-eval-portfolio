@@ -47,8 +47,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: '一次最多运行 24 个 Prompt × Model 组合，请减少选择数量' }, { status: 400 });
   }
 
-  // 并发 / 重试次数：均限定 1–5（重试 = 失败后再试的次数，1 表示最多再试 1 次）
-  const concurrency = Math.max(1, Math.min(5, Number(body.concurrency || 3)));
+  // 并发 / 重试次数：并发 1–10（限流器已按网关配额兜底，调高只是让队列更满、
+  // 更快吃满配额，不会额外触发 429）；重试 = 失败后再试的次数，1–5
+  const concurrency = Math.max(1, Math.min(10, Number(body.concurrency || 5)));
   const retryCount = Math.max(1, Math.min(5, Number(body.retryCount ?? 1)));
   // 发起人（登录名）：guardAdmin 已校验过身份，这里再取一次成员记录用于落库展示
   const member = await getCurrentMember(request);

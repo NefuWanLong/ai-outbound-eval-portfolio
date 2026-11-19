@@ -200,8 +200,9 @@ export async function POST(request: Request) {
     runScope: body.runScope || 'single',
     caseIds: Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined,
     filters: body.filters || undefined,
-    // 并发 / 重试次数：均限定 1–5
-    concurrency: Math.max(1, Math.min(5, Number(body.concurrency || 3))),
+    // 并发 / 重试次数：并发 1–10（限流器已按网关配额兜底，调高只会让队列更满、
+    // 更快吃满配额，不会额外触发 429）；重试 1–5
+    concurrency: Math.max(1, Math.min(10, Number(body.concurrency || 5))),
     retryCount: Math.max(1, Math.min(5, Number(body.retryCount ?? 1))),
     reasoningEffort: isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : null,
   });

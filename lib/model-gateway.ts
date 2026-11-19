@@ -638,13 +638,15 @@ async function callChatCompletions(
 ) {
   // 空 systemPrompt = zero-shot：不带 system 消息
   const system = String(systemPrompt || '').trim();
-  const { baseUrl, apiKey } = await resolveApiConfigForModel(model);
+  const { baseUrl, apiKey, dedicated } = await resolveApiConfigForModel(model);
+  // 按网关凭据分桶：生成(nlp) 与 评测(model) 是两套独立配额，不能共用一个桶互相挤占
+  const bucket = resolveLimiterBucket({ baseUrl, apiKey, dedicated });
 
   let maxTokens = outputTokenBudget(reasoningEffort);
 
-  // 全局限流：网关按「每用户 60 RPM」硬限流，超限直接 429。
-  // 所有模型调用在这里统一排队，把速率压在配额以下，从源头避免整批撞墙。
-  if (!(await acquireModelRequestSlot(shouldAbort))) {
+  // 限流：网关按「每用户 60 RPM」硬限流，超限直接 429。
+  // 同一凭据的调用在同一桶内排队，把速率压在配额以下，从源头避免整批撞墙。
+  if (!(await acquireModelRequestSlot(shouldAbort, bucket))) {
     throw new RunCancelledDuringQueueError();
   }
 
@@ -663,7 +665,7 @@ async function callChatCompletions(
     console.warn(
       `[model-gateway] ${model} 输出被预算截断（reasoning 吃满 ${outcome.completionTokens} tokens），提升 max_tokens 到 ${maxTokens} 重试`
     );
-    if (!(await acquireModelRequestSlot(shouldAbort))) {
+    if (!(await acquireModelRequestSlot(shouldAbort, bucket))) {
       throw new RunCancelledDuringQueueError();
     }
     outcome = await requestCompletion(model, messages, system, maxTokens, reasoningEffort, baseUrl, apiKey);
@@ -708,10 +710,12 @@ function chatOutputBudget(effort?: ReasoningEffort) {
 async function chatViaCompletions(input: ChatRequest, model: string) {
   // 空 systemPrompt = zero-shot：不带 system 消息
   const system = String(input.systemPrompt || '').trim();
-  const { baseUrl, apiKey } = await resolveApiConfigForModel(model);
+  const { baseUrl, apiKey, dedicated } = await resolveApiConfigForModel(model);
+  const bucket = resolveLimiterBucket({ baseUrl, apiKey, dedicated });
 
-  // 与评测共用同一个全局限流器：追问对话也会占用同一个 API Key 的 RPM 配额
-  if (!(await acquireModelRequestSlot())) {
+  // 与评测共用同一凭据的桶：追问对话也占用该 Key 的 RPM 配额，
+  // 但不同网关（生成/评测）各自独立，不会互相挤占
+  if (!(await acquireModelRequestSlot(undefined, bucket))) {
     throw new RunCancelledDuringQueueError();
   }
 
@@ -721,7 +725,7 @@ async function chatViaCompletions(input: ChatRequest, model: string) {
   // 追问同样可能被 reasoning 吃空预算：翻倍重试到上限
   while (!outcome.content && outcome.finishReason === 'length' && maxTokens < MAX_ESCALATED_OUTPUT_TOKENS) {
     maxTokens = Math.min(MAX_ESCALATED_OUTPUT_TOKENS, maxTokens * 2);
-    if (!(await acquireModelRequestSlot())) throw new RunCancelledDuringQueueError();
+    if (!(await acquireModelRequestSlot(undefined, bucket))) throw new RunCancelledDuringQueueError();
     outcome = await requestCompletion(model, input.messages, system, maxTokens, input.reasoningEffort, baseUrl, apiKey);
   }
 
