@@ -443,7 +443,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4">
+      <div className="relative flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4">
         <button
           type="button"
           onClick={() => setCollapsed((v) => !v)}
@@ -462,9 +462,13 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
         {batch.datasetName ? <span className="text-xs text-slate-400">{batch.datasetName}</span> : null}
-        {/* 执行人（灰）：批次内运行人去重，mx-auto 落在头部中部位置；历史 run 无运行人时不展示 */}
+        {/* 执行人（灰）：绝对定位锚在头部 50% 处居中——每行左右内容宽度不同，flex/mx-auto
+            会导致各行名字横向错位；固定锚点保证所有批次行严格垂直对齐。历史 run 无运行人时不展示 */}
         {creators.length > 0 ? (
-          <span className="mx-auto inline-flex items-center gap-1 text-xs text-slate-400" title={`执行人：${creators.join('、')}`}>
+          <span
+            className="pointer-events-none absolute left-1/2 hidden -translate-x-1/2 items-center gap-1 text-xs text-slate-400 md:inline-flex"
+            title={`执行人：${creators.join('、')}`}
+          >
             <UserRound className="h-3.5 w-3.5 shrink-0" />
             {creators.join('、')}
           </span>
