@@ -562,9 +562,9 @@ function coerceBoolish(v: unknown): boolean | null {
   return null;
 }
 
-/** 匹配「结论：X」「判定：X」「输出：通过」「是否通过：否」这类显式标签行 */
+/** 匹配「结论：X」「判定：X」「标签：通过」「输出：通过」「是否通过：否」这类显式标签行 */
 const VERDICT_LABEL_RE =
-  /(最终结论|最终判定|评判结论|评审结论|评审结果|判定码|结论码|结论|判定|结果|输出|verdict|result|conclusion|answer|是否通过|是否合格|是否正确|是否命中|是否存在问题|是否存在错误|是否存在异常|是否有问题|是否有错误|是否有异常|有无问题|有无错误|有无异常|有没有问题)\s*[:：=]\s*([^\n]{0,80})/i;
+  /(最终结论|最终判定|评判结论|评审结论|评审结果|判定码|结论码|结论|判定|结果|标签|label|输出|verdict|result|conclusion|answer|是否通过|是否合格|是否正确|是否命中|是否存在问题|是否存在错误|是否存在异常|是否有问题|是否有错误|是否有异常|有无问题|有无错误|有无异常|有没有问题)\s*[:：=]\s*([^\n]{0,80})/i;
 
 /** 去掉值里的 markdown 修饰，便于按首字判断「是 / 否」 */
 function cleanLabelValue(raw: string): string {
@@ -641,8 +641,8 @@ export type JudgeVerdictResult = {
   reason: string | null;
 };
 
-/** JSON 里可能承载判定码的键名（中英文都认） */
-const VERDICT_CODE_KEYS = ['verdict', 'label', 'code', 'result', '结论', '判定', '结果', '判定码', '结论码', '是否通过', '有问题'];
+/** JSON 里可能承载判定码的键名（中英文都认；「标签」「label」是自定义模板常用的结论字段） */
+const VERDICT_CODE_KEYS = ['verdict', 'label', '标签', 'code', 'result', '结论', '判定', '结果', '判定码', '结论码', '是否通过', '有问题'];
 
 export function parseJudgeVerdict(output: string): JudgeVerdictResult {
   const text = String(output || '');
