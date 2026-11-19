@@ -425,6 +425,14 @@ export default function WorkbenchPage() {
   const [guideHighlightToken, setGuideHighlightToken] = useState(0);
   const guideHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (guideHighlightTimerRef.current) clearTimeout(guideHighlightTimerRef.current); }, []);
+  /**
+   * 本次矩阵运行的 runId 快照。
+   * runIds 要等 /api/runs/matrix 返回才有，用户可能在返回前就点「停止运行」；
+   * 同时用 ref 保存一份，POST 返回后立刻回填，停止按钮就不会因为「还没拿到 runIds」而静默失效。
+   */
+  const runIdsRef = useRef<string[]>([]);
+  /** 用户是否已点过停止（POST 返回前点的，返回后立即补发 cancel） */
+  const stopRequestedRef = useRef(false);
   /** 使用流程引导条是否收起（记住状态） */
   const [guideCollapsed, setGuideCollapsed] = useState(false);
 
@@ -678,6 +686,11 @@ export default function WorkbenchPage() {
     let consecutiveErrors = 0;
     const MAX_CONSECUTIVE_ERRORS = 8;
     // 运行不设时间上限：只要还在跑就持续轮询，用户可随时点「停止运行」。
+    // 停止后仍要轮询到在途调用结算完（统计才准确）；但如果长时间没有任何变化
+    // （例如 worker 所在进程已重启、状态不会再更新），兜底收尾，避免界面永远卡在「正在停止」。
+    let lastProgressSignature = '';
+    let lastProgressAt = Date.now();
+    const STOP_STALL_MS = 90_000;
 
     const stopPolling = () => {
       setRunning(false);
@@ -769,8 +782,54 @@ export default function WorkbenchPage() {
         // 失败 = 0 不通过 + 无法评测（解析/API 失败）；-1 无法判断单列，不计入失败
         const failedCases = aggregateProgress.mismatched + aggregateProgress.parseFailed + aggregateProgress.failed;
         const parseFailedCases = aggregateProgress.parseFailed;
-        const completedRuns = runs.filter((run) => run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled').length;
+        // 「已收尾」的 run：
+        // - completed / failed 即结束；
+        // - cancelled 只是「停止请求已落库」，在途调用还在结算，必须等 running/pending 归零才算收尾，
+        //   否则会立刻弹出「已停止」面板，看起来像停止后统计是残缺的。
+        const settledRuns = details.filter((detail) => {
+          const status = String((detail.run as Run | undefined)?.status || '');
+          if (status === 'completed' || status === 'failed') return true;
+          if (status === 'cancelled') {
+            const progress = detail.progress || {};
+            return Number(progress.running || 0) === 0 && Number(progress.pending || 0) === 0;
+          }
+          return false;
+        }).length;
+        const completedRuns = settledRuns;
         const firstRun = runs[0];
+
+        // 停止后进度长时间不变化 → 兜底收尾（否则界面可能永远停在「正在停止」）
+        const signature = `${aggregateProgress.running}|${aggregateProgress.pending}|${aggregateProgress.completed}|${aggregateProgress.matched}|${aggregateProgress.mismatched}`;
+        if (signature !== lastProgressSignature) {
+          lastProgressSignature = signature;
+          lastProgressAt = Date.now();
+        }
+        const allStopRequested = runs.length > 0 && runs.every((run) => run.status === 'cancelled');
+        if (allStopRequested && Date.now() - lastProgressAt > STOP_STALL_MS) {
+          const stalled = runs.some((run) => run.status === 'cancelled');
+          setFinishedResult({
+            finishedAt: Date.now(),
+            datasetId: selectedDatasetId,
+            datasetName: datasets.find((item) => item.id === selectedDatasetId)?.name,
+            totalRuns: runs.length,
+            total: aggregateProgress.total,
+            matched: aggregateProgress.matched,
+            mismatched: aggregateProgress.mismatched,
+            undecided: aggregateProgress.undecided,
+            parseFailed: aggregateProgress.parseFailed,
+            failed: aggregateProgress.failed,
+            firstRunId: firstRun?.id || runningMeta?.runIds?.[0],
+            promptProgress: perPrompt,
+            cancelled: stalled,
+          });
+          setFinishedCollapsed(false);
+          setRunning(false);
+          setStopping(false);
+          setRunningMeta(null);
+          setPromptProgress([]);
+          setMessage('已停止运行：在途调用长时间无进展，已按当前进度收尾，可到运行结果页查看已完成部分');
+          return;
+        }
 
         setRunProgress(aggregateProgress);
         setRunningMeta((current) => current ? {
@@ -958,6 +1017,8 @@ export default function WorkbenchPage() {
           ? cases.filter((item) => item.testable).length
           : stats.ready;
     const totalRuns = matrixPrompts.length * matrixModels.length;
+    runIdsRef.current = [];
+    stopRequestedRef.current = false;
     setRunning(true);
     setStopping(false);
     setFinishedResult(null);
@@ -1014,8 +1075,13 @@ export default function WorkbenchPage() {
           model: run.model,
         }));
       const runIds = runMetas.map((item) => item.id);
+      runIdsRef.current = runIds;
       setCurrentBatchId(data.matrixBatchId || data.runs?.[0]?.matrixBatchId || data.runs?.[0]?.batchKey || null);
       setRunningMeta((current) => current ? { ...current, runIds, runs: runMetas } : current);
+      // 用户在 POST 返回前就点了停止：runIds 一拿到立即补发 cancel，避免漏停
+      if (stopRequestedRef.current) {
+        await Promise.allSettled(runIds.map((runId) => fetch(`/api/runs/${runId}/cancel`, { method: 'POST' })));
+      }
       setMessage(`已启动矩阵运行：${runIds.length} 组 Run，正在实时同步进度...`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '运行失败');
@@ -1027,15 +1093,25 @@ export default function WorkbenchPage() {
 
   /** 停止运行：通知服务端不再发起新 case 调用，随后进度轮询直到全部 cancelled 后收尾 */
   async function stopRun() {
-    if (stopping || !runningMeta?.runIds?.length) return;
+    if (stopping) return;
+    const runIds = runningMeta?.runIds?.length ? runningMeta.runIds : runIdsRef.current;
+    // 还没拿到 runIds（矩阵 POST 仍在返回中）：先记下意图，返回后立即补发 cancel
+    if (!runIds.length) {
+      stopRequestedRef.current = true;
+      setStopping(true);
+      setMessage('已记录停止请求，正在等待运行创建完成后立即停止…');
+      return;
+    }
     setStopping(true);
     setMessage('正在停止：不再发起新的 case，等待在途调用结算…');
     try {
-      await Promise.allSettled(
-        runningMeta.runIds.map((runId) =>
-          fetch(`/api/runs/${runId}/cancel`, { method: 'POST' })
-        )
+      const results = await Promise.allSettled(
+        runIds.map((runId) => fetch(`/api/runs/${runId}/cancel`, { method: 'POST' }))
       );
+      const failed = results.filter((item) => item.status === 'rejected').length;
+      if (failed > 0) {
+        setMessage(`停止请求部分失败（${failed}/${runIds.length}），正在重试，请稍候…`);
+      }
     } catch {
       // 忽略：即便请求失败，进度轮询也会在服务端结算后结束
     }

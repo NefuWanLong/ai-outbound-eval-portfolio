@@ -828,6 +828,22 @@ export async function createEvaluationRun(input: RunInput) {
   return { run: toRunRecord(run), runnable };
 }
 
+/**
+ * 是否已请求停止运行。
+ *
+ * 权威信号在数据库（cancel_requested），进程内 Set 只作同进程快速通道：
+ * Next.js 会把每个 route handler 单独打包，模块级变量不共享，只靠内存标记
+ * 会出现「cancel 路由写、worker 读不到」的问题（就是停止按钮没反应的原因）。
+ */
+async function isRunCancelled(runId: string) {
+  if (isRunCancelRequested(runId)) return true;
+  const row = await queryOne<{ cancel_requested: boolean | null }>(
+    'select cancel_requested from jotl97ayswo1_evaluation_runs where id = $1',
+    [runId]
+  );
+  return row?.cancel_requested === true;
+}
+
 export async function processEvaluationRun(runId: string, input: RunInput, runnable: Record<string, unknown>[]) {
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
   const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
@@ -836,7 +852,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
   try {
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
       // 用户点了「停止运行」：不再发起后续 case 的模型调用，直接把剩余 case 标为跳过
-      if (isRunCancelRequested(runId)) {
+      if (await isRunCancelled(runId)) {
         await query(
           `update jotl97ayswo1_evaluation_run_items
            set status = 'skipped'
@@ -929,7 +945,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       const evaluatedOutput = useGenerator ? (generatorOutput || '') : originalText;
 
       // 第一步完成后若用户已点停止：不再发起第二步评测，直接把该 case 标为跳过
-      if (isRunCancelRequested(runId)) {
+      if (await isRunCancelled(runId)) {
         await query(
           `update jotl97ayswo1_evaluation_run_items
            set status = 'skipped', generator_output = $3, generator_matched = $4, retry_attempts = $5
@@ -1024,7 +1040,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       await refreshRunCounts(runId);
     });
 
-    const cancelled = isRunCancelRequested(runId);
+    const cancelled = await isRunCancelled(runId);
     // 停止运行：剩余 pending 项标记为 skipped，不再计入失败的 case
     if (cancelled) {
       await query(
@@ -1039,6 +1055,19 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
     return finalized;
   } catch (error) {
     clearRunCancel(runId);
+    // 已请求停止时不覆盖 cancelled：停止不是失败
+    const cancelRow = await queryOne<{ cancel_requested: boolean | null }>(
+      'select cancel_requested from jotl97ayswo1_evaluation_runs where id = $1',
+      [runId]
+    );
+    if (cancelRow?.cancel_requested === true) {
+      await query(
+        `update jotl97ayswo1_evaluation_run_items set status = 'skipped' where run_id = $1 and status = 'pending'`,
+        [runId]
+      );
+      await refreshRunCounts(runId, 'cancelled');
+      return null;
+    }
     await query(
       `update jotl97ayswo1_evaluation_runs set status = 'failed', finished_at = now() where id = $1`,
       [runId]
