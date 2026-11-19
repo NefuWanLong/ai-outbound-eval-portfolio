@@ -1,4 +1,5 @@
 import { queryOne } from './db';
+import { acquireModelRequestSlot } from './model-rate-limiter';
 
 export type CaseLabel = 'goodcase' | 'badcase' | 'unknown';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
@@ -46,6 +47,8 @@ export interface EvaluateRequest {
   systemPrompt?: string | null;
   messages: ChatMessage[];
   reasoningEffort?: ReasoningEffort;
+  /** 排队等限流名额时用于中止（如用户点了「停止运行」） */
+  shouldAbort?: () => boolean;
 }
 
 export interface EvaluateResponse {
@@ -292,6 +295,17 @@ export class ModelApiError extends Error {
   }
 }
 
+/**
+ * 在限流队列里等待时被中止（用户点了「停止运行」）。
+ * 不是模型错误，不应计入 API 失败，也不该重试。
+ */
+export class RunCancelledDuringQueueError extends Error {
+  constructor() {
+    super('运行已停止：请求在限流队列中取消');
+    this.name = 'RunCancelledDuringQueueError';
+  }
+}
+
 /** 解析 Retry-After（秒数或 HTTP 日期两种格式）为毫秒 */
 function parseRetryAfterMs(response: Response): number | null {
   const header = response.headers.get('retry-after');
@@ -310,6 +324,8 @@ function parseRetryAfterMs(response: Response): number | null {
  * - 超时 / 网络错误 → 可重试
  */
 export function isRetryableModelError(error: unknown): boolean {
+  // 限流队列里被用户主动停止：不是错误，不能重试
+  if (error instanceof RunCancelledDuringQueueError) return false;
   if (error instanceof ModelApiError) {
     return error.status === 429 || error.status >= 500;
   }
@@ -559,10 +575,24 @@ export async function testModelConnection(override?: { baseUrl?: string; apiKey?
 // 调用：所有模型统一走 OpenAI 兼容的 /chat/completions
 // ---------------------------------------------------------------------------
 
-async function callChatCompletions(model: string, messages: ChatMessage[], systemPrompt: string | null | undefined, reasoningEffort?: ReasoningEffort) {
-  // 空 systemPrompt = zero-shot：不带 system 消息
-  const system = String(systemPrompt || '').trim();
-  const { baseUrl, apiKey } = await resolveApiConfigForModel(model);
+/** 输出被预算截断时的兜底上限：思考型模型可能把整个预算耗在 reasoning 上 */
+const MAX_ESCALATED_OUTPUT_TOKENS = 16_384;
+
+type CompletionOutcome = {
+  content: string;
+  finishReason: string;
+  completionTokens: number;
+};
+
+async function requestCompletion(
+  model: string,
+  messages: ChatMessage[],
+  system: string,
+  maxTokens: number,
+  reasoningEffort: ReasoningEffort | undefined,
+  baseUrl: string,
+  apiKey: string
+): Promise<CompletionOutcome> {
   const response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -576,7 +606,7 @@ async function callChatCompletions(model: string, messages: ChatMessage[], syste
         ...messages.map((m) => ({ role: m.role, content: m.content })),
       ],
       temperature: 0,
-      max_tokens: outputTokenBudget(reasoningEffort),
+      max_tokens: maxTokens,
       ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     }),
   });
@@ -586,8 +616,55 @@ async function callChatCompletions(model: string, messages: ChatMessage[], syste
     throw new ModelApiError(`Model API ${response.status}: ${errorText.slice(0, 800)}`, response.status, parseRetryAfterMs(response));
   }
 
-  const data = await response.json();
-  return String(data?.choices?.[0]?.message?.content ?? '').trim();
+  const data = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+    usage?: { completion_tokens?: number };
+  };
+  return {
+    content: String(data?.choices?.[0]?.message?.content ?? '').trim(),
+    finishReason: String(data?.choices?.[0]?.finish_reason ?? ''),
+    completionTokens: Number(data?.usage?.completion_tokens ?? 0),
+  };
+}
+
+async function callChatCompletions(
+  model: string,
+  messages: ChatMessage[],
+  systemPrompt: string | null | undefined,
+  reasoningEffort?: ReasoningEffort,
+  shouldAbort?: () => boolean
+) {
+  // 空 systemPrompt = zero-shot：不带 system 消息
+  const system = String(systemPrompt || '').trim();
+  const { baseUrl, apiKey } = await resolveApiConfigForModel(model);
+
+  let maxTokens = outputTokenBudget(reasoningEffort);
+
+  // 全局限流：网关按「每用户 60 RPM」硬限流，超限直接 429。
+  // 所有模型调用在这里统一排队，把速率压在配额以下，从源头避免整批撞墙。
+  if (!(await acquireModelRequestSlot(shouldAbort))) {
+    throw new RunCancelledDuringQueueError();
+  }
+
+  let outcome = await requestCompletion(model, messages, system, maxTokens, reasoningEffort, baseUrl, apiKey);
+
+  // 思考型模型（GLM / DeepSeek）可能把整个 max_tokens 预算耗在 reasoning 上，
+  // 返回 finish_reason=length 且 content 为空 —— 表现为「评审输出为空 → 解析失败」。
+  // 这种情况下翻倍预算再试一次（最多到 MAX_ESCALATED_OUTPUT_TOKENS），
+  // 让思考完还有空间写结论。
+  while (
+    !outcome.content &&
+    outcome.finishReason === 'length' &&
+    maxTokens < MAX_ESCALATED_OUTPUT_TOKENS
+  ) {
+    maxTokens = Math.min(MAX_ESCALATED_OUTPUT_TOKENS, maxTokens * 2);
+    if (!(await acquireModelRequestSlot(shouldAbort))) {
+      throw new RunCancelledDuringQueueError();
+    }
+    outcome = await requestCompletion(model, messages, system, maxTokens, reasoningEffort, baseUrl, apiKey);
+  }
+
+  return outcome.content;
 }
 
 export interface ChatRequest {
@@ -662,7 +739,13 @@ export async function runChat(input: ChatRequest): Promise<ChatResponse> {
 export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateResponse> {
   const startedAt = Date.now();
   const model = resolveModel(input.model);
-  const rawModelOutput = await callChatCompletions(model, input.messages, input.systemPrompt, input.reasoningEffort);
+  const rawModelOutput = await callChatCompletions(
+    model,
+    input.messages,
+    input.systemPrompt,
+    input.reasoningEffort,
+    input.shouldAbort
+  );
 
   return {
     model,

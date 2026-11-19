@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound } from 'lucide-react';
+import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
@@ -246,15 +246,14 @@ export default function AnalyticsPage() {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <main className="flex min-h-screen bg-slate-100 text-slate-950">
       <AppSidebar />
-      <main className="flex-1 px-6 py-6 lg:px-10">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
-              <BarChart3 className="h-5 w-5 text-blue-600" /> 结果汇总
-            </h1>
-          </div>
+      <section className="min-w-0 flex-1">
+        <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">结果汇总</h1>
+            </div>
           <div className="flex flex-wrap items-center gap-2">
             <Select
               value={datasetId}
@@ -292,18 +291,20 @@ export default function AnalyticsPage() {
               <RefreshCcw className="h-4 w-4" /> 刷新
             </button>
           </div>
+          </div>
         </header>
 
+        <div className="px-5 py-5 md:px-8">
         {error ? (
-          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-700">{error}</div>
+          <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-700">{error}</div>
         ) : null}
 
         {loading && !data ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">加载中…</div>
+          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">加载中…</div>
         ) : null}
 
         {data && allBatches.length === 0 && !loading ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">暂无已完成的运行批次</div>
+          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">暂无已完成的运行批次</div>
         ) : null}
 
         {data && visibleBatches.length > 0 ? (
@@ -311,7 +312,7 @@ export default function AnalyticsPage() {
             {pagedBatches.map((b) => (
               <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} promptId={promptId} model={model} problemsOnly={problemsOnly} />
             ))}
-            <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-slate-500">每页</span>
                 <Select
@@ -343,7 +344,8 @@ export default function AnalyticsPage() {
             </div>
           </div>
         ) : null}
-      </main>
+        </div>
+      </section>
 
       <ConfirmDialog
         open={!!pendingBatch}
@@ -356,7 +358,7 @@ export default function AnalyticsPage() {
         onConfirm={confirmDelete}
         onCancel={() => { if (!deletingKey) setPendingBatch(null); }}
       />
-    </div>
+    </main>
   );
 }
 
@@ -431,7 +433,7 @@ function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', probl
     setExpanded(allOpen ? new Set() : new Set(rows.map((r) => r.runId)));
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4">
         <button
           type="button"

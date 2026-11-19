@@ -5,7 +5,7 @@ import { AppSidebar } from '@/components/AppSidebar';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
 import { JUDGE_PROMPT_TEMPLATE } from '@/lib/prompt-templates';
-import { GripVertical, Plus, Save, Search, TerminalSquare, Trash2 } from 'lucide-react';
+import { GripVertical, Plus, Save, Search, Trash2 } from 'lucide-react';
 
 type PromptVersion = {
   id: string;
@@ -373,9 +373,7 @@ export default function PromptsPage() {
         <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div>
-              <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
-                <TerminalSquare className="h-5 w-5 text-blue-600" /> Prompt 管理
-              </h1>
+              <h1 className="text-2xl font-bold tracking-tight">Prompt 管理</h1>
               <p className="mt-1 text-xs text-slate-500">以 Prompt 为单位管理；每个 Prompt 内置多个版本，可自由切换、新增、删除。左侧列表与版本标签都支持按住拖动排序，改动由底部「保存」一次性提交。</p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -389,7 +387,7 @@ export default function PromptsPage() {
           {message && <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold">{message}</div>}
 
           {showVersionDialog && (
-            <div className="mb-5 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
+            <div className="mb-5 rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
               <h2 className="text-lg font-bold">新增版本</h2>
               <p className="mt-1 text-xs text-slate-500">默认复制当前版本内容，可在此基础上修改后另存为新版本。</p>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -408,7 +406,7 @@ export default function PromptsPage() {
           )}
 
           <section className="grid gap-5 xl:grid-cols-[360px_1fr]">
-            <aside className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <aside className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
                 <Search className="h-4 w-4" />
                 <input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-transparent outline-none" placeholder="搜索 Prompt" />
@@ -486,7 +484,7 @@ export default function PromptsPage() {
             </aside>
 
             <section className="space-y-5">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-5 flex items-center justify-between">
                   <div>
                     <h2 className="text-xl font-bold">{selectedId ? name || '未命名 Prompt' : '请选择或新建 Prompt'}</h2>

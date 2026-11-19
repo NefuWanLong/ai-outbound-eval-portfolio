@@ -250,7 +250,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
   }
   if (!lastUserInput && targetTurn?.user_prompt) lastUserInput = String(targetTurn.user_prompt).trim();
   return <div className="space-y-5">
-    <section className="rounded-2xl border border-slate-200 bg-white p-4">
+    <section className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
         <div><h3 className="font-bold">Case 基础信息</h3><p className="text-xs text-slate-500">case 的 id、标注问题与评测结果。</p></div>
       </div>
@@ -266,7 +266,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
       {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}
     </section>
 
-    <section className="rounded-2xl border border-slate-200 bg-white p-4">
+    <section className="rounded-xl border border-slate-200 bg-white p-4">
       <h3 className="mb-3 font-bold">{useGenerator ? '两步评测：模型生成与评审' : '直接评测：case 错误输出（未经过生成模型）'}</h3>
       {lastUserInput && (
         <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
@@ -341,7 +341,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
     </section>
 
     {targetTurn && (
-      <section className="rounded-2xl border border-slate-200 bg-white p-4">
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">目标轮次（target_turn）</h3>
           <div className="flex items-center gap-2">
@@ -374,7 +374,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
       </section>
     )}
 
-    <section className="rounded-2xl border border-slate-200 bg-white p-4">
+    <section className="rounded-xl border border-slate-200 bg-white p-4">
       <h3 className="mb-3 font-bold">对话上下文</h3>
       <div className="space-y-3">
         {messages.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有对话消息。</div>}
@@ -382,7 +382,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
           const meta = roleMeta(message, 'input');
           const isAI = String(message.role || 'user').toLowerCase() === 'assistant';
           return <div key={`msg-${index}`} className={`flex ${isAI ? 'justify-end' : 'justify-start'}`}>
-            <article className={`min-w-0 max-w-[85%] rounded-2xl border p-4 ${isAI ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-slate-50'}`}>
+            <article className={`min-w-0 max-w-[85%] rounded-xl border p-4 ${isAI ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-slate-50'}`}>
               <div className={`mb-2 flex flex-wrap items-center gap-2 ${isAI ? 'justify-end' : ''}`}><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-xs font-bold text-slate-400">#{index + 1}</span></div>
               <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{messageText(message.content)}</pre>
             </article>
@@ -560,7 +560,7 @@ function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run:
     }
   }
 
-  return <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+  return <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
     <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3.5">
       <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Sparkles className="h-4 w-4" /></span>
       <div>

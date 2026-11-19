@@ -486,9 +486,7 @@ export default function DatasetsPage() {
         <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div>
-              <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
-                <Database className="h-5 w-5 text-blue-600" /> Dataset 管理
-              </h1>
+              <h1 className="text-2xl font-bold tracking-tight">Dataset 管理</h1>
               <p className="mt-1 text-sm text-slate-500">对话标注数据集：支持 YAML 导入，包含多轮对话、目标轮次和问题标注。</p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -510,7 +508,7 @@ export default function DatasetsPage() {
 
           <section className={`grid gap-5 ${datasetPanelOpen ? 'xl:grid-cols-[280px_minmax(0,1fr)]' : 'xl:grid-cols-[52px_minmax(0,1fr)]'}`}>
             {!datasetPanelOpen ? (
-              <aside className="hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-sm xl:flex xl:flex-col xl:items-center">
+              <aside className="hidden rounded-xl border border-slate-200 bg-white p-2 shadow-sm xl:flex xl:flex-col xl:items-center">
                 <button onClick={() => setDatasetPanelOpen(true)} title="展开" className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900">
                   <PanelLeftOpen className="h-5 w-5" />
                 </button>
@@ -520,7 +518,7 @@ export default function DatasetsPage() {
                 </div>
               </aside>
             ) : (
-            <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <aside className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-sm font-bold text-slate-900">Dataset 列表</span>
                 <button onClick={() => setDatasetPanelOpen(false)} title="收起" className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700">
@@ -564,7 +562,7 @@ export default function DatasetsPage() {
 
             <section className="min-w-0 space-y-5">
               {/* 导入区域 */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div className="min-w-0">
                     <h2 className="truncate text-lg font-bold">{selected?.name || '请选择或新建 Dataset'}</h2>
@@ -619,7 +617,7 @@ export default function DatasetsPage() {
               </div>
 
               {/* Case 列表 */}
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex flex-col gap-4 border-b border-slate-100 p-5 lg:flex-row lg:items-center lg:justify-between">
                   <div>
                     <h2 className="text-base font-bold">Case List</h2>
@@ -728,7 +726,7 @@ export default function DatasetsPage() {
         {/* 新建 Dataset 弹窗 */}
         {createOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
+            <div className="w-full max-w-2xl overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-slate-900/10">
               <div className="border-b border-slate-200 bg-slate-50 px-6 py-5">
                 <h2 className="text-xl font-bold">新建 Dataset</h2>
                 <p className="mt-1 text-sm text-slate-500">用于管理一组对话标注 case，评测 Run 会绑定到 Dataset。</p>
@@ -749,7 +747,7 @@ export default function DatasetsPage() {
         {/* YAML 粘贴导入弹窗 */}
         {yamlTextOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-            <div className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl">
+            <div className="w-full max-w-3xl rounded-xl bg-white p-5 shadow-xl">
               <h2 className="text-lg font-bold">粘贴 YAML 文本导入</h2>
               <p className="mt-1 text-sm text-slate-500">粘贴 YAML 内容，支持单个或多个 sample（可用 --- 分隔，或多个 sample_id 顶格连续排列，如 evalset.yaml）。</p>
               <textarea value={yamlText} onChange={(e) => setYamlText(e.target.value)} className="mt-4 h-96 w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-5 text-slate-100" placeholder={'sample_id: case_001_1\nmessages:\n  - role: assistant\n    content: ...\ntarget_turn:\n  turn: 1\n  ...'} />
@@ -764,7 +762,7 @@ export default function DatasetsPage() {
         {/* 编辑 Dataset 弹窗 */}
         {editDatasetOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
+            <div className="w-full max-w-2xl overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-slate-900/10">
               <div className="border-b border-slate-200 bg-slate-50 px-6 py-5">
                 <h2 className="text-xl font-bold">编辑 Dataset</h2>
               </div>
@@ -784,7 +782,7 @@ export default function DatasetsPage() {
         {/* 编辑 Case 弹窗 */}
         {editCaseItem && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-            <form onSubmit={saveCase} className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10">
+            <form onSubmit={saveCase} className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-slate-900/10">
               <div className="border-b border-slate-200 bg-slate-50 px-6 py-4">
                 <div className="flex items-center justify-between">
                   <h2 className="truncate text-xl font-bold">编辑 Case <span className="font-mono text-blue-700">{editCaseItem.sampleId}</span></h2>
@@ -827,7 +825,7 @@ export default function DatasetsPage() {
         {/* Case 详情弹窗 */}
         {detailCase && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-            <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
               <div className="border-b border-slate-200 bg-slate-50 px-6 py-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xl font-bold">Case 详情 <span className="font-mono text-blue-700">{detailCase.sampleId}</span></h2>

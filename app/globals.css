@@ -190,5 +190,18 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-family:
+      -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+      'Microsoft YaHei', 'Helvetica Neue', Arial, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* 统一焦点环：键盘操作可见、鼠标点击不打扰 */
+  :focus-visible {
+    outline: 2px solid rgb(37 99 235 / 0.55);
+    outline-offset: 2px;
+    border-radius: 4px;
   }
 }

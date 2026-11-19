@@ -35,21 +35,21 @@ export function AppSidebar() {
   const items = isAdmin ? adminNavItems : [];
 
   return (
-    <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col self-start overflow-y-auto border-r border-zinc-200/70 bg-zinc-50 px-4 py-5 text-zinc-600">
+    <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col self-start overflow-y-auto border-r border-slate-200/70 bg-slate-50 px-4 py-5 text-slate-600">
       {member ? (
-        <div className="mb-5 flex items-center gap-3 border-b border-zinc-200/70 px-1 pb-5">
+        <div className="mb-5 flex items-center gap-3 border-b border-slate-200/70 px-1 pb-5">
           <div
             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${
-              member.role === 'admin' ? 'bg-indigo-600' : 'bg-zinc-400'
+              member.role === 'admin' ? 'bg-blue-600' : 'bg-slate-400'
             }`}
           >
             {(member.displayName || member.userId || '?').slice(0, 1)}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold text-zinc-900">
+            <div className="truncate text-sm font-semibold text-slate-900">
               {member.displayName || member.userId}
             </div>
-            <div className="text-xs text-zinc-400">
+            <div className="text-xs text-slate-400">
               {member.role === 'admin' ? '管理员' : '访客'}
             </div>
           </div>
@@ -65,11 +65,11 @@ export function AppSidebar() {
               href={item.href}
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 active
-                  ? 'bg-indigo-50 text-indigo-700'
-                  : 'text-zinc-500 hover:bg-white hover:text-zinc-900'
+                  ? 'bg-blue-50 text-blue-700'
+                  : 'text-slate-500 hover:bg-white hover:text-slate-900'
               }`}
             >
-              <Icon className={`h-4 w-4 ${active ? 'text-indigo-600' : 'text-zinc-400'}`} />
+              <Icon className={`h-4 w-4 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
               <span>{item.label}</span>
             </Link>
           );
@@ -80,11 +80,11 @@ export function AppSidebar() {
           href={annotationUrl}
           target="_blank"
           rel="noreferrer"
-          className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-zinc-500 transition-colors hover:bg-white hover:text-zinc-900"
+          className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-500 transition-colors hover:bg-white hover:text-slate-900"
         >
-          <Tags className="h-4 w-4 text-zinc-400" />
+          <Tags className="h-4 w-4 text-slate-400" />
           <span>评测集标注</span>
-          <ExternalLink className="ml-auto h-3 w-3 text-zinc-300" />
+          <ExternalLink className="ml-auto h-3 w-3 text-slate-300" />
         </a>
 
         {items.map((item) => {
@@ -96,11 +96,11 @@ export function AppSidebar() {
               href={item.href}
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 active
-                  ? 'bg-indigo-50 text-indigo-700'
-                  : 'text-zinc-500 hover:bg-white hover:text-zinc-900'
+                  ? 'bg-blue-50 text-blue-700'
+                  : 'text-slate-500 hover:bg-white hover:text-slate-900'
               }`}
             >
-              <Icon className={`h-4 w-4 ${active ? 'text-indigo-600' : 'text-zinc-400'}`} />
+              <Icon className={`h-4 w-4 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
               <span>{item.label}</span>
             </Link>
           );

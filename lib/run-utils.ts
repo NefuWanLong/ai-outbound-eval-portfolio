@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
-import { runEvaluation, isRetryableModelError, ModelApiError, type ChatMessage, type ReasoningEffort } from './model-gateway';
+import { runEvaluation, isRetryableModelError, ModelApiError, RunCancelledDuringQueueError, type ChatMessage, type ReasoningEffort } from './model-gateway';
 import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type VerdictCode } from './verdict';
-import { isRunCancelRequested, clearRunCancel } from './run-cancel';
+import { isRunCancelRequested, requestRunCancel, clearRunCancel } from './run-cancel';
 import {
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
@@ -921,11 +921,36 @@ async function isRunCancelled(runId: string) {
   return row?.cancel_requested === true;
 }
 
+/**
+ * 后台把 DB 的 cancel_requested 同步到进程内取消登记表。
+ *
+ * 限流队列的排队等待可能长达数十秒，队列里的同步探针不能查库；如果 cancel
+ * 路由和 worker 落在不同的打包实例里，内存标记也读不到。这里用一个轻量轮询
+ * 把「权威信号（DB）」灌进「快速通道（内存 Set）」，让排队中的请求也能及时退出。
+ */
+function watchRunCancellation(runId: string) {
+  const timer = setInterval(async () => {
+    try {
+      const row = await queryOne<{ cancel_requested: boolean | null }>(
+        'select cancel_requested from jotl97ayswo1_evaluation_runs where id = $1',
+        [runId]
+      );
+      if (row?.cancel_requested === true) requestRunCancel(runId);
+    } catch {
+      // 轮询失败不影响主流程
+    }
+  }, 1500);
+  // 不阻止进程退出
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
 export async function processEvaluationRun(runId: string, input: RunInput, runnable: Record<string, unknown>[]) {
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
   const judgeVisibility = normalizeJudgeFieldVisibility(input.judgeFieldVisibility);
   const judgeMaxChars = normalizeJudgeInputMaxChars(input.judgeInputMaxChars);
   const useGenerator = normalizeUseGenerator(input.useGenerator);
+  const stopWatching = watchRunCancellation(runId);
   try {
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
       // 用户点了「停止运行」：不再发起后续 case 的模型调用，直接把剩余 case 标为跳过
@@ -971,6 +996,11 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         );
       };
 
+      // 限流队列里排队时用的同步中止探针：只查进程内取消标记（cancel 路由会写入）。
+      // 排队可能长达数十秒，探针必须同步、不能刷库；DB 权威标记由每轮
+      // isRunCancelled() 在外层判定。
+      const cancelProbe = () => isRunCancelRequested(runId);
+
       // ── 第一步：生成模型跑 case（useGenerator=false 时跳过，直接评 case 错误轮次输出）──
       let generatorOutput: string | null = null;
       let generatorLatency = 0;
@@ -997,12 +1027,24 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
             systemPrompt: resolveGeneratorSystemPrompt(input),
             messages: generatorMessages,
             reasoningEffort: input.reasoningEffort || undefined,
+            shouldAbort: cancelProbe,
           }),
           input.retryCount,
           onRetry
         );
 
         if (!genRetry.ok) {
+          // 限流队列里被「停止运行」中止：算跳过，不算失败
+          if (genRetry.error instanceof RunCancelledDuringQueueError) {
+            await query(
+              `update jotl97ayswo1_evaluation_run_items
+               set status = 'skipped', error_message = $3, retry_attempts = $4
+               where run_id = $1 and case_db_id = $2`,
+              [runId, item.id, genRetry.error.message, genRetry.attempts]
+            );
+            await refreshRunCounts(runId);
+            return;
+          }
           const message = genRetry.error instanceof Error ? genRetry.error.message : 'Generator model API failed';
           await query(
             `update jotl97ayswo1_evaluation_run_items
@@ -1057,12 +1099,24 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
             judgeMaxChars
           ) }],
           reasoningEffort: input.reasoningEffort || undefined,
+          shouldAbort: cancelProbe,
         }),
         input.retryCount,
         onRetry
       );
 
       if (!judgeRetry.ok) {
+        // 限流队列里被「停止运行」中止：算跳过，不算失败
+        if (judgeRetry.error instanceof RunCancelledDuringQueueError) {
+          await query(
+            `update jotl97ayswo1_evaluation_run_items
+             set status = 'skipped', generator_output = $3, generator_matched = $4, retry_attempts = $5
+             where run_id = $1 and case_db_id = $2`,
+            [runId, item.id, generatorOutput, generatorMatched, genAttempts + judgeRetry.attempts]
+          );
+          await refreshRunCounts(runId);
+          return;
+        }
         const message = judgeRetry.error instanceof Error ? judgeRetry.error.message : 'Judge model API failed';
         await query(
           `update jotl97ayswo1_evaluation_run_items
@@ -1130,9 +1184,11 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       );
     }
     const finalized = await refreshRunCounts(runId, cancelled ? 'cancelled' : 'completed');
+    stopWatching();
     clearRunCancel(runId);
     return finalized;
   } catch (error) {
+    stopWatching();
     clearRunCancel(runId);
     // 已请求停止时不覆盖 cancelled：停止不是失败
     const cancelRow = await queryOne<{ cancel_requested: boolean | null }>(

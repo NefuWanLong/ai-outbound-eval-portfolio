@@ -1307,7 +1307,7 @@ export default function WorkbenchPage() {
           {(() => {
             const nextStep = guideSteps.find((step) => step.key === guideNextKey);
             return (
-              <section className="mb-4 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+              <section className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <Compass className="h-4 w-4 shrink-0 text-blue-600" />
@@ -1393,7 +1393,7 @@ export default function WorkbenchPage() {
               </section>
             );
           })()}
-          <section className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
+          <section className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="shrink-0 font-bold text-slate-400">Dataset</span>
               <span className="max-w-[200px] truncate font-semibold text-slate-700" title={selectedDataset?.name || undefined}>{selectedDataset?.name || '未选择'}</span>
@@ -1469,7 +1469,7 @@ export default function WorkbenchPage() {
             const done = Math.min(progress.total, progress.completed);
             const percent = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0;
             return (
-              <div className="mb-5 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
+              <div className="mb-5 overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
                 <div className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold uppercase tracking-wide text-blue-700">{stopping ? '正在停止评测' : '正在运行评测'}</div>
@@ -1554,7 +1554,7 @@ export default function WorkbenchPage() {
             const wasStopped = finishedResult.cancelled === true;
             if (finishedCollapsed) {
               return (
-                <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-white px-4 py-2.5 shadow-sm">
+                <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-white px-4 py-2.5 shadow-sm">
                   <div className="flex min-w-0 items-center gap-2 text-sm">
                     <span className={`inline-flex h-2 w-2 shrink-0 rounded-full ${wasStopped ? 'bg-amber-500' : 'bg-emerald-500'}`} />
                     <span className="font-semibold text-slate-900">{wasStopped ? '本次评测已停止' : '本次评测已完成'}</span>
@@ -1573,7 +1573,7 @@ export default function WorkbenchPage() {
               );
             }
             return (
-              <div className={`mb-5 overflow-hidden rounded-2xl border bg-white shadow-sm ${wasStopped ? 'border-amber-200' : 'border-emerald-200'}`}>
+              <div className={`mb-5 overflow-hidden rounded-xl border bg-white shadow-sm ${wasStopped ? 'border-amber-200' : 'border-emerald-200'}`}>
                 <div className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
                   <div className="min-w-0 flex-1">
                     <div className={`text-xs font-bold uppercase tracking-wide ${wasStopped ? 'text-amber-700' : 'text-emerald-700'}`}>{wasStopped ? '本次评测已停止' : '本次评测已完成'}</div>
@@ -1641,7 +1641,7 @@ export default function WorkbenchPage() {
 
           <section className="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
             <aside id="run-config" className="scroll-mt-4 space-y-4 pb-6 xl:pr-1">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                 <h2 className="mb-2 px-0.5 font-bold">运行配置</h2>
                 <div className="space-y-2">
                   <ConfigSection
@@ -2066,7 +2066,7 @@ export default function WorkbenchPage() {
               <div
                 id="case-list"
                 className={[
-                  'relative scroll-mt-4 rounded-2xl border bg-white p-5 shadow-sm transition-shadow',
+                  'relative scroll-mt-4 rounded-xl border bg-white p-5 shadow-sm transition-shadow',
                   guideHighlight === 'cases'
                     ? 'border-blue-400 ring-2 ring-blue-200 shadow-md shadow-blue-500/10'
                     : 'border-slate-200',

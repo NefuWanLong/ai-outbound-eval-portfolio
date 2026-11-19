@@ -211,3 +211,24 @@
 | 项目内 `.claude/skills/planning-with-files/SKILL.md` 不存在 | 读取项目内 skill | 使用现有 `.planning` 文件继续执行规划流程 |
 | 登录 workflow 首次失败：Dev server process exited unexpectedly | 在空项目中直接调用 workflow | 先 scaffold `nextjs-fullstack` 模板并安装依赖 |
 | Next.js dev 启动失败：Turbopack native bindings 不可用 / GLIBC_2.29 缺失 | 使用默认 Next dev/build | 修改 package.json dev/build 脚本为 webpack 模式 |
+
+### Phase 26: 全局视觉与交互简洁化 - complete
+- 目标：统一整个系统的视觉语言，让页面更整洁简单（用户偏好：清爽、紧凑、层次分明、轻量卡片、单一强调色）
+- 审计结论：
+  - 灰色家族分裂：页面主体用 slate（900+ 次），侧边栏 AppSidebar 用 zinc（~50 次）→ 统一到 slate
+  - 强调色分裂：主按钮用 blue-600，侧边栏用 indigo-600 → 统一到 blue（单一强调色）
+  - 页头三种样式：5 页用「全宽白底+下边框」头（workbench/models/datasets/prompts/runs），2 页用「无边框浮动」头（analytics/members）→ 统一为前者
+  - h1 字体两种：`text-2xl font-bold tracking-tight` vs `text-xl font-black`+装饰图标 → 统一为前者、去掉装饰图标
+  - 圆角偏大：`rounded-2xl`(1rem) 共 50 处 → 统一收紧为 `rounded-xl`(0.75rem)
+  - 缺全局字体：未指定中文无衬线字体栈 → 加 PingFang SC 等
+  - layout `html lang="en"` → `zh-CN`（中文站正确语言标记）
+- 改动清单：
+  1. app/globals.css：body 字体栈 + antialiasing + 全局 :focus-visible 焦点环
+  2. app/layout.tsx：lang="en" → lang="zh-CN"
+  3. components/AppSidebar.tsx：zinc→slate、indigo→blue
+  4. app/analytics/page.tsx：根容器/页头转 Pattern A、h1 统一、去 BarChart3 图标、rounded-2xl→rounded-xl
+  5. app/members/page.tsx：同上（去 Users 图标）
+  6. app/datasets/page.tsx：h1 统一、去 Database 头图（列表项图标保留）、rounded-2xl→rounded-xl
+  7. app/prompts/page.tsx：h1 统一、去 TerminalSquare 图标、rounded-2xl→rounded-xl
+  8. 其余文件 rounded-2xl→rounded-xl：workbench/models/runs[id]/RunItemDetail/CaseDimensionMatrix
+  9. 验证：tsc + build + 页面 200 + dev-server.log/rum-events.log 无新报错

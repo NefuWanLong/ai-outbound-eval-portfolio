@@ -633,7 +633,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
 
       {activeCase ? (
         <div className="fixed inset-0 z-50 flex bg-slate-950/40 p-4" onClick={() => { setActiveCase(null); setEmbeddedRun(null); }}>
-          <div className="ml-auto flex h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+          <div className="ml-auto flex h-full w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
             {embeddedRun ? (
               // 「运行详情」内嵌视图：点返回回到本 case 的维度结论列表；覆盖结果后刷新矩阵再返回
               <EmbeddedRunDetail

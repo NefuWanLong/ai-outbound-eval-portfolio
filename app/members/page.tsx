@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, UserPlus, Users, Trash2, Loader2, RefreshCcw } from 'lucide-react';
+import { ShieldCheck, UserPlus, Trash2, Loader2, RefreshCcw } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select } from '@/components/Select';
 import { useCurrentUser } from '@/lib/use-current-user';
@@ -117,14 +117,13 @@ export default function MembersPage() {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <main className="flex min-h-screen bg-slate-100 text-slate-950">
       <AppSidebar />
-      <main className="flex-1 px-6 py-6 lg:px-10">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="flex items-center gap-2 text-xl font-black text-slate-900">
-              <Users className="h-5 w-5 text-blue-600" /> 成员管理
-            </h1>
+      <section className="min-w-0 flex-1">
+        <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">成员管理</h1>
             <p className="mt-1 text-sm text-slate-500">
               管理员可添加访客与管理员，通过 userid 校验身份。访客只读，管理员可执行所有写操作。
             </p>
@@ -137,14 +136,16 @@ export default function MembersPage() {
               <RefreshCcw className="h-4 w-4" /> 刷新
             </button>
           ) : null}
+          </div>
         </header>
 
+        <div className="px-5 py-5 md:px-8">
         {meLoading ? (
           <div className="flex items-center gap-2 text-sm text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin" /> 加载中…
           </div>
         ) : !isAdmin ? (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-6 text-sm text-amber-800">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-6 text-sm text-amber-800">
             <div className="flex items-center gap-2 font-semibold">
               <ShieldCheck className="h-4 w-4" /> 仅管理员可访问成员管理
             </div>
@@ -159,7 +160,7 @@ export default function MembersPage() {
             ) : null}
 
             {/* 添加成员 */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="mb-4 flex items-center gap-2 text-sm font-bold text-slate-900">
                 <UserPlus className="h-4 w-4 text-blue-600" /> 添加成员
               </h2>
@@ -203,7 +204,7 @@ export default function MembersPage() {
             </section>
 
             {/* 成员列表 */}
-            <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
               <div className="border-b border-slate-100 px-5 py-3 text-sm font-bold text-slate-900">
                 成员列表 {loading ? '' : `（${members.length}）`}
               </div>
@@ -273,7 +274,8 @@ export default function MembersPage() {
             </section>
           </div>
         )}
-      </main>
-    </div>
+        </div>
+      </section>
+    </main>
   );
 }

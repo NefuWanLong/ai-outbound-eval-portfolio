@@ -478,7 +478,7 @@ export default function ModelsConfigPage() {
           )}
 
           {/* ── API 配置 ── */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-bold">API 配置</h2>
@@ -557,7 +557,7 @@ export default function ModelsConfigPage() {
           </div>
 
           {/* ── 自定义模型 ── */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="font-bold">自定义模型</h2>
             <p className="mt-0.5 text-xs text-slate-400">
               网关 /models 未列出的模型 ID 可在此手动加入。每个模型可配置<strong className="text-slate-600">独立的 API 地址 / API Key</strong>
@@ -729,7 +729,7 @@ export default function ModelsConfigPage() {
           </div>
 
           {/* ── 模型列表：按两步评测拆成「生成模型 / 测试模型」两组 ── */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-bold">模型分组</h2>
