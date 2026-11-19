@@ -1390,6 +1390,8 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
   unscorableCases: number;
   parseFailedCases: number;
   apiFailedCases: number;
+  /** 停止运行后未执行的 case（status='skipped'）：既不算判定，也不算无法评测 */
+  skippedItems: number;
   accuracy: number | null;
 } {
   let matched = 0;
@@ -1397,8 +1399,15 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
   let undecided = 0;
   let parseFailed = 0;
   let apiFailed = 0;
+  let skipped = 0;
   for (const row of rows) {
     const status = String(row.status || '');
+    // 用户点了「停止运行」：该 case 从未发起调用，不能计入「/ 无法评测」，
+    // 否则停止后的运行详情会被一堆假的解析失败污染，还会误报「没有评审结论」。
+    if (status === 'skipped') {
+      skipped += 1;
+      continue;
+    }
     if (status === 'failed') {
       apiFailed += 1;
       continue;
@@ -1422,6 +1431,7 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
     unscorableCases: parseFailed + apiFailed,
     parseFailedCases: parseFailed,
     apiFailedCases: apiFailed,
+    skippedItems: skipped,
     accuracy: decisive > 0 ? matched / decisive : null,
   };
 }

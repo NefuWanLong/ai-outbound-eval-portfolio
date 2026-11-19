@@ -125,6 +125,18 @@ export function VerdictBadge({ code, withCode = true }: { code: VerdictCode | nu
   );
 }
 
+/** 停止运行后未执行的 case：没有判定码，也不属于「/ 无法评测」 */
+export function SkippedBadge() {
+  return (
+    <span
+      title="用户停止运行，该 case 未发起模型调用；不计入任何判定码，也不计入通过率"
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-500 ring-1 ring-slate-200"
+    >
+      停止未执行
+    </span>
+  );
+}
+
 /** 从 run item 取判定码（新数据直接有 judgeVerdictCode，老数据按 matched 反推） */
 export function itemVerdictCode(item: Pick<RunItemDetailData, 'judgeVerdictCode' | 'matched'>): VerdictCode {
   if (item.judgeVerdictCode) return item.judgeVerdictCode;
@@ -245,7 +257,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
       <div className="grid gap-3 text-sm md:grid-cols-3">
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">标注问题类型</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1"><VerdictBadge code={itemVerdictCode(item)} /></div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1">{item.status === 'skipped' ? <SkippedBadge /> : <VerdictBadge code={itemVerdictCode(item)} />}</div></div>
       </div>
       <div className="mt-3 rounded-xl bg-violet-50 p-3 text-sm">
         <div className="mb-1 text-xs font-bold text-violet-700">标注问题描述</div>
@@ -289,7 +301,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         <div className="mb-3 flex items-center justify-between gap-3">
           <div className="text-xs font-bold uppercase tracking-wide text-violet-700">第二步 · Prompt + 评测模型评审（只评输出，输入仅参考）</div>
           <div className="flex items-center gap-2">
-            <VerdictBadge code={itemVerdictCode(item)} />
+            {item.status === 'skipped' ? <SkippedBadge /> : <VerdictBadge code={itemVerdictCode(item)} />}
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
             {item.matchedBy === 'judge' && <Badge tone="blue">评审结论判定</Badge>}
             <Badge tone="purple">Judge</Badge>
@@ -308,11 +320,13 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
           <div className="max-h-72 overflow-auto rounded-lg border border-violet-100 bg-white p-3 leading-6 text-slate-800">
             <pre className="whitespace-pre-wrap break-words font-sans">{
               item.judgeOutput ||
-              (item.status === 'failed'
-                ? `（第二步评测未执行：${item.errorMessage || '评测调用失败，详见错误信息'}）`
-                : item.status === 'parse_failed' || !item.matchedBy
-                  ? '（没有第二步评审结论：评测模型未返回内容或返回内容里解析不出 1 / 0 / -1 / / 判定码，判定为「/ 无法评测」）'
-                  : '（本次无第二步评审输出）')
+              (item.status === 'skipped'
+                ? '（停止运行：该 case 未执行，不属于「无法评测」）'
+                : item.status === 'failed'
+                  ? `（第二步评测未执行：${item.errorMessage || '评测调用失败，详见错误信息'}）`
+                  : item.status === 'parse_failed' || !item.matchedBy
+                    ? '（没有第二步评审结论：评测模型未返回内容或返回内容里解析不出 1 / 0 / -1 / / 判定码，判定为「/ 无法评测」）'
+                    : '（本次无第二步评审输出）')
             }</pre>
           </div>
         </div>
@@ -331,7 +345,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">目标轮次（target_turn）</h3>
           <div className="flex items-center gap-2">
-            <VerdictBadge code={itemVerdictCode(item)} />
+            {item.status === 'skipped' ? <SkippedBadge /> : <VerdictBadge code={itemVerdictCode(item)} />}
             {item.matchedBy === 'judge' && <Badge tone="blue">评审判定</Badge>}
           </div>
         </div>
@@ -351,10 +365,10 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         <div className="mt-3 rounded-xl bg-violet-50 p-3 text-sm">
           <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-bold text-violet-700">
             判定码与判别原因
-            <VerdictBadge code={itemVerdictCode(item)} withCode={false} />
+            {item.status === 'skipped' ? <SkippedBadge /> : <VerdictBadge code={itemVerdictCode(item)} withCode={false} />}
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
           </div>
-          <div className="whitespace-pre-wrap text-slate-800">{item.judgeReason || (item.judgeOutput ? '（评审输出里未解析到明确的判别原因，完整输出见上方「两步评测」）' : '（本次无评审输出）')}</div>
+          <div className="whitespace-pre-wrap text-slate-800">{item.status === 'skipped' ? '（用户停止运行，该 case 未发起模型调用，没有判定）' : (item.judgeReason || (item.judgeOutput ? '（评审输出里未解析到明确的判别原因，完整输出见上方「两步评测」）' : '（本次无评审输出）'))}</div>
         </div>
         {targetTurn.note ? <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">备注（note）</div><div className="whitespace-pre-wrap text-slate-700">{String(targetTurn.note)}</div></div> : null}
       </section>
@@ -615,7 +629,7 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
       <VerdictBadge code={itemVerdictCode(item)} />
-      {item.matchedBy === 'judge' ? <Badge tone="blue">评审结论判定</Badge> : <Badge tone="amber">无评审结论 · / 无法评测</Badge>}
+      {item.status === 'skipped' ? null : (item.matchedBy === 'judge' ? <Badge tone="blue">评审结论判定</Badge> : <Badge tone="amber">无评审结论 · / 无法评测</Badge>)}
       <span className="ml-auto flex items-center gap-2">
         {canOverwrite && !overwritten && (
           <button

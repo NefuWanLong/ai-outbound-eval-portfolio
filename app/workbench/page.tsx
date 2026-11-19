@@ -765,7 +765,9 @@ export default function WorkbenchPage() {
             total: acc.total + Number(item.total || 0),
             running: acc.running + Number(item.running || 0),
             pending: acc.pending + Number(item.pending || 0),
-            completed: acc.completed + Number(item.completed || 0) + Number(item.parseFailed || 0) + Number(item.failed || 0),
+            // skipped = 点了「停止运行」后未执行的 case：也算「已结算」，
+            // 否则停止后进度条会因为 pending 归零但 completed 不涨而永远到不了 100%
+            completed: acc.completed + Number(item.completed || 0) + Number(item.parseFailed || 0) + Number(item.failed || 0) + Number(item.skipped || 0),
             matched: acc.matched + Number(item.matched || 0),
             mismatched: acc.mismatched + Number(item.mismatched || 0),
             undecided: acc.undecided + Number(item.undecided || 0),

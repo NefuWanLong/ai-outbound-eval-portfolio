@@ -499,3 +499,32 @@
   - 工作台 ⑤ 运行参数：并发 `1,2,3,4,5`（原 1/3/5/10），重试 `1,2,3,4,5`（原 0/1/2）；恢复本地偏好时把越界值收敛到 1–5。
   - 后端收敛：`/api/runs/matrix`、`/api/runs` 并发 `Math.max(1, Math.min(5, …))`；重试 `Math.max(1, Math.min(5, …))`；`run-utils.runSingleCaseEvaluation` 与 `/api/runs/single-case-eval` 同样改为 1–5。
 - 验证：迁移已执行（`created_by` 列存在）；`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；`/workbench` 200、`/api/analytics` 401（未登录网关，符合预期）；库内 members 可 join 出姓名。
+
+## 2026-11-19 修复「停止运行」点了没反应
+- 现象：点「停止运行」后进度条继续跑，run 最终仍是 completed。
+- 根因（两处叠加）：
+  1. 取消标记只存在**进程内存**的模块级 `new Set()` 里。Next.js 会把每个 route handler 独立打包，`/api/runs/[id]/cancel` 写入的 Set 与 `/api/runs/matrix` 里 worker 读取的 Set **不是同一个实例**，标记永远读不到。
+  2. 客户端 `stopRun()` 在 `runIds` 尚未返回时直接 `return`，用户在矩阵 POST 返回前点停止等于没点。
+- 修复：
+  - `lib/run-cancel.ts`：注册表挂到 `globalThis`（`Symbol.for('jotl97ayswo1.runCancel.registry')`），同一进程内跨 bundle 实例共享。
+  - 新增迁移 `supabase/migrations/20261119150000_run_cancel.sql`：`evaluation_runs.cancel_requested boolean not null default false`；`supabase/full-schema.sql` 同步列与幂等升级段。数据库成为**跨进程/重启**的权威信号，内存 Set 降级为快速通道。
+  - 新路由 `POST /api/runs/[id]/cancel`：`guardMember` → 查 run（不存在 404）→ 已 completed/failed/cancelled 直接返回 `alreadyFinished` → 否则 `set cancel_requested = true, status = 'cancelled', finished_at = now() where status in ('running','pending')` → `requestRunCancel(id)` → 若无 `running/retrying` 在途项则把剩余 `pending` 标 `skipped`。
+  - `lib/run-utils.ts`：新增 `isRunCancelled(runId)`（内存 → DB），三个检查点：每个 case 开始前、第一步生成后（不再发起第二步评测）、最终结算；命中即把 pending 标 `skipped`，收尾 `refreshRunCounts(runId, 'cancelled')`；catch 分支查 `cancel_requested`，为真则保持 cancelled 而非 failed。
+  - `app/workbench/page.tsx`：`runIdsRef` / `stopRequestedRef` 兜底（POST 返回前点停止 → 记录意图，runIds 到位后补发 cancel）；`stopping` 状态 + 按钮置灰「停止中…」；轮询收尾要求 `cancelled` 的 run `running===0 && pending===0` 才算 settled，避免在途调用未结算就弹「已停止」；`STOP_STALL_MS=90_000` 停滞兜底；完成面板琥珀色「本次评测已停止」并区分文案。
+  - 下游查询：`/api/analytics`、`/api/analytics/case-matrix` 的 run 过滤纳入 `cancelled`，停止后已完成部分仍可见。
+- 验证：迁移已执行（`cancel_requested` 列存在，boolean default false）；`npx tsc --noEmit` 0 错误；`pnpm run build` 通过（`/api/runs/[id]/cancel` 已出现在路由表）；`/workbench` 200、`/analytics` 200、`POST /api/runs/x/cancel` 未登录 401。浏览器内的点击验证仍受环境限制（Chrome DevTools MCP 无法以 root 启动），需人工点一次确认交互手感。
+
+## 2026-11-19 停止运行后的收尾口径：skipped 不再冒充「/ 无法评测」
+- 问题：停止时剩余 case 会被标 `status='skipped'`，但统计口径只认 `failed`/`parse_failed`，`skipped` 落进了「没有评审结论 → `/` 无法评测」分支，导致：
+  - 运行详情把被跳过的 case 全算进「/ · 无法评测」与「解析失败」，并误弹「没有评审结论，请改 Prompt」提示；
+  - 结果汇总的 Case 维度矩阵出现一堆假 `-1 / /` 单元格，问题 Case 被挤满；
+  - 工作台轮询的 `completed` 不含 skipped，停止后进度条可能到不了 100%。
+- 修复：
+  - `lib/run-utils.ts` `summarizeRunItems`：新增 `skippedItems` 计数，`status='skipped'` 先行 `continue` —— 不计判定、不计无法评测、不计错误；`actualCases` 不含 skipped。
+  - `app/api/runs/[id]/route.ts`：`...recalculated` 直接把新字段透传到详情页。
+  - `/api/runs/[id]/progress`：新增 `skipped_items` → `progress.skipped`。
+  - `app/workbench/page.tsx`：聚合时把 `skipped` 计入 `completed`，停止后进度条能正常到 100%。
+  - `app/runs/[id]/page.tsx`：「未参与」= 数据不完整 `skippedCases` + 停止未执行 `skippedItems`（明细文案区分两者）；`noJudgeVerdictCount` 排除 skipped；结果列对 skipped 显示灰底「停止未执行」；按判定码筛选时跳过 skipped 行（它们没有判定码）。
+  - `components/RunItemDetail.tsx`：新增导出 `SkippedBadge`；结果、第二步评审、目标轮次判定三处 skipped 显示灰标而非 `/ 无法评测`；第二步输出空态文案改为「停止运行：该 case 未执行，不属于无法评测」；重测结果区去掉「无评审结论 · / 无法评测」徽章。
+  - `app/api/analytics/case-matrix/route.ts`：`status='skipped'` 的行整行跳过（既不生成单元格，也不新建 case 行），停止后的批次不再出现假异常 case。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；`scripts/test-judge-verdict.ts` 全部用例通过；临时脚本单测 `summarizeRunItems`（1 个 `1` / 1 个 `0` / 2 个 skipped / 1 个 parse_failed）→ `matched=1, mismatched=1, parseFailed=1, skippedItems=2, unscorable=1, accuracy=0.5`，符合预期；`/workbench`、`/analytics`、`/runs` 均 200，dev-server.log 无新错误。

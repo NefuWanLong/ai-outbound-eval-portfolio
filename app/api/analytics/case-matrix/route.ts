@@ -256,6 +256,11 @@ export async function GET(request: Request) {
       if (f && (!finishedAt || f > finishedAt)) finishedAt = f;
 
       const caseId = String(row.case_id);
+      const status = String(row.item_status || '');
+      // 停止运行后未执行的 case：该维度没有结果，整行跳过（连 case 行也不要新建），
+      // 否则停止后的批次会冒出一堆没有任何判定的 case。
+      if (status === 'skipped') continue;
+
       let entry = caseMap.get(caseId);
       if (!entry) {
         entry = {
@@ -273,7 +278,6 @@ export async function GET(request: Request) {
         caseMap.set(caseId, entry);
       }
 
-      const status = String(row.item_status || '');
       // 判定口径与运行详情页一致（同一个 resolveItemVerdict）：
       // 优先用当前解析器重新解析评审输出，未给出结论时才回退入库结果
       const resolved = resolveItemVerdict(row);

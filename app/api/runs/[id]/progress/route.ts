@@ -30,6 +30,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
        count(*) filter (where i.status = 'completed')::int as completed_items,
        count(*) filter (where i.status = 'parse_failed')::int as parse_failed_items,
        count(*) filter (where i.status = 'failed')::int as failed_items,
+       -- 停止运行后未执行的 case：与「已结算」并列，但不算成功也不算失败
+       count(*) filter (where i.status = 'skipped')::int as skipped_items,
        count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '-1' end) = '1')::int as matched_items,
        count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '/' end) = '0')::int as mismatched_items,
        -- 四态判定码口径（与 lib/verdict.ts / run-utils 的读取路径一致）：
@@ -71,6 +73,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       undecided: Number(run.undecided_items || 0),
       parseFailed: Number(run.parse_failed_items || 0),
       failed: Number(run.failed_items || 0),
+      /** 停止后未执行的 case（既非完成也非失败） */
+      skipped: Number(run.skipped_items || 0),
     },
   });
 }
