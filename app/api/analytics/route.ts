@@ -28,7 +28,8 @@ export async function GET(request: Request) {
   // 不产生 evaluation_runs 记录，因此这里无需按 run_scope 过滤——
   // 所有已落库的 completed run（含工作台的单 case 运行）都应计入结果汇总。
   const params: string[] = [];
-  const conditions: string[] = ["r.status = 'completed'"];
+  // cancelled = 用户中途停止，已跑完的 case 仍有统计价值，一并纳入结果汇总
+  const conditions: string[] = ["r.status in ('completed', 'cancelled')"];
   const add = (build: (i: number) => string, value: string) => {
     params.push(value);
     conditions.push(build(params.length));

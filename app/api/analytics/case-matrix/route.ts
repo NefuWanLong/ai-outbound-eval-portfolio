@@ -113,7 +113,8 @@ export async function GET(request: Request) {
   const requestedBatch = searchParams.get('batchKey');
 
   const params: unknown[] = [];
-  const conditions: string[] = ["r.status = 'completed'"];
+  // cancelled = 用户中途停止，已跑完的 case 仍有统计价值，一并纳入
+  const conditions: string[] = ["r.status in ('completed', 'cancelled')"];
   if (datasetId) {
     params.push(datasetId);
     conditions.push(`r.dataset_id = $${params.length}`);

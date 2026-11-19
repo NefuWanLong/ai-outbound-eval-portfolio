@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
 import { runEvaluation, type ChatMessage, type ReasoningEffort } from './model-gateway';
 import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type VerdictCode } from './verdict';
+import { isRunCancelRequested, clearRunCancel } from './run-cancel';
 import {
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
@@ -754,7 +755,7 @@ async function getRunnableCases(input: RunInput) {
   return { allCases, runnable };
 }
 
-export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed') {
+export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed' | 'cancelled') {
   // 判定码：新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推，
   // 保证解析器升级后老 run 的统计口径与新数据一致。
   // 两者都没有 = 没有评审结论 → `/` 无法评测（与读取路径 resolveItemVerdict 一致）。
@@ -764,7 +765,7 @@ export async function refreshRunCounts(runId: string, finalStatus?: 'completed' 
        count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '1')::int as matched_cases,
        count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '0')::int as mismatched_cases,
        count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '-1')::int as undecided_cases,
-       count(*) filter (where status = 'parse_failed' or (status not in ('failed','parse_failed') and judge_verdict is null and matched is null))::int as parse_failed_cases,
+       count(*) filter (where status = 'parse_failed' or (status not in ('failed','parse_failed','skipped') and judge_verdict is null and matched is null))::int as parse_failed_cases,
        count(*) filter (where status = 'failed')::int as api_failed_cases
      from jotl97ayswo1_evaluation_run_items where run_id = $1`,
     [runId]
@@ -834,6 +835,16 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
   const useGenerator = normalizeUseGenerator(input.useGenerator);
   try {
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
+      // 用户点了「停止运行」：不再发起后续 case 的模型调用，直接把剩余 case 标为跳过
+      if (isRunCancelRequested(runId)) {
+        await query(
+          `update jotl97ayswo1_evaluation_run_items
+           set status = 'skipped'
+           where run_id = $1 and case_db_id = $2 and status = 'pending'`,
+          [runId, item.id]
+        );
+        return;
+      }
       const targetTurn = (item.target_turn || {}) as TargetTurn;
       const originalText = targetTurn.original_text || '';
       const messages = (item.messages || []) as DialogueMessage[];
@@ -916,6 +927,17 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
 
       // 评判对象：经过生成模型 = 第一步输出；否则 = case 错误轮次输出（original_text）
       const evaluatedOutput = useGenerator ? (generatorOutput || '') : originalText;
+
+      // 第一步完成后若用户已点停止：不再发起第二步评测，直接把该 case 标为跳过
+      if (isRunCancelRequested(runId)) {
+        await query(
+          `update jotl97ayswo1_evaluation_run_items
+           set status = 'skipped', generator_output = $3, generator_matched = $4, retry_attempts = $5
+           where run_id = $1 and case_db_id = $2`,
+          [runId, item.id, generatorOutput, generatorMatched, genAttempts]
+        );
+        return;
+      }
 
       // ── 第二步：Prompt + 评测模型，只评评判对象（输入仅作参考）──
       const judgeRetry = await runWithRetry(
@@ -1002,8 +1024,21 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       await refreshRunCounts(runId);
     });
 
-    return await refreshRunCounts(runId, 'completed');
+    const cancelled = isRunCancelRequested(runId);
+    // 停止运行：剩余 pending 项标记为 skipped，不再计入失败的 case
+    if (cancelled) {
+      await query(
+        `update jotl97ayswo1_evaluation_run_items
+         set status = 'skipped'
+         where run_id = $1 and status = 'pending'`,
+        [runId]
+      );
+    }
+    const finalized = await refreshRunCounts(runId, cancelled ? 'cancelled' : 'completed');
+    clearRunCancel(runId);
+    return finalized;
   } catch (error) {
+    clearRunCancel(runId);
     await query(
       `update jotl97ayswo1_evaluation_runs set status = 'failed', finished_at = now() where id = $1`,
       [runId]

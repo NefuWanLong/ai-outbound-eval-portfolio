@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Activity, BarChart3, Check, ChevronDown, ChevronRight, Compass, GitCompareArrows, Play, Search, X } from 'lucide-react';
+import { Activity, BarChart3, Check, ChevronDown, ChevronRight, Compass, GitCompareArrows, Play, Search, Square, X } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select, type SelectEntry } from '@/components/Select';
 import { cachedGet } from '@/lib/client-cache';
@@ -66,6 +66,8 @@ type FinishedResult = {
   failed: number;
   firstRunId?: string;
   promptProgress: PromptProgress[];
+  /** 用户中途「停止运行」，只跑了部分 case */
+  cancelled?: boolean;
 };
 
 const WORKBENCH_PREFS_KEY = 'prompteval.workbench.prefs.v3';
@@ -382,6 +384,8 @@ export default function WorkbenchPage() {
   const [retryCount, setRetryCount] = useState(1);
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('default');
   const [running, setRunning] = useState(false);
+  /** 已点击「停止运行」，正在等待在途调用结算 */
+  const [stopping, setStopping] = useState(false);
   const [message, setMessage] = useState('');
   const [currentRun, setCurrentRun] = useState<Run | null>(null);
   const [currentBatchId, setCurrentBatchId] = useState<string | null>(null);
@@ -672,12 +676,12 @@ export default function WorkbenchPage() {
 
     let cancelled = false;
     let consecutiveErrors = 0;
-    const pollStartedAt = Date.now();
     const MAX_CONSECUTIVE_ERRORS = 8;
-    const MAX_POLL_MS = 30 * 60 * 1000;
+    // 运行不设时间上限：只要还在跑就持续轮询，用户可随时点「停止运行」。
 
     const stopPolling = () => {
       setRunning(false);
+      setStopping(false);
       setRunningMeta(null);
       setPromptProgress([]);
     };
@@ -700,7 +704,7 @@ export default function WorkbenchPage() {
 
         if (details.length === 0) {
           consecutiveErrors += 1;
-          if (Date.now() - pollStartedAt > MAX_POLL_MS || consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+          if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
             stopPolling();
             setMessage('运行进度长时间无法获取，已停止刷新。请到运行结果页确认最终状态。');
           } else {
@@ -765,7 +769,7 @@ export default function WorkbenchPage() {
         // 失败 = 0 不通过 + 无法评测（解析/API 失败）；-1 无法判断单列，不计入失败
         const failedCases = aggregateProgress.mismatched + aggregateProgress.parseFailed + aggregateProgress.failed;
         const parseFailedCases = aggregateProgress.parseFailed;
-        const completedRuns = runs.filter((run) => run.status === 'completed' || run.status === 'failed').length;
+        const completedRuns = runs.filter((run) => run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled').length;
         const firstRun = runs[0];
 
         setRunProgress(aggregateProgress);
@@ -786,6 +790,7 @@ export default function WorkbenchPage() {
 
         if (completedRuns >= runs.length && runs.length > 0) {
           const metaSnapshot = runningMeta;
+          const wasCancelled = runs.some((run) => run.status === 'cancelled');
           setFinishedResult({
             finishedAt: Date.now(),
             datasetId: selectedDatasetId,
@@ -799,23 +804,25 @@ export default function WorkbenchPage() {
             failed: aggregateProgress.failed,
             firstRunId: firstRun?.id || metaSnapshot?.runIds?.[0],
             promptProgress: perPrompt,
+            cancelled: wasCancelled,
           });
           setFinishedCollapsed(false);
           setRunning(false);
+          setStopping(false);
           setRunningMeta(null);
           setPromptProgress([]);
-          setMessage(`矩阵运行完成：共生成 ${runs.length} 次 Run，可到运行结果页查看全部组合`);
+          setMessage(
+            wasCancelled
+              ? `已停止运行：共 ${runs.length} 次 Run，未跑完的 case 已跳过，可到运行结果页查看已完成部分`
+              : `矩阵运行完成：共生成 ${runs.length} 次 Run，可到运行结果页查看全部组合`
+          );
           return;
         }
 
-        if (Date.now() - pollStartedAt > MAX_POLL_MS) {
-          stopPolling();
-          setMessage('运行超过 30 分钟仍未结束，已停止刷新。请到运行结果页确认最终状态。');
-        }
       } catch (error) {
         if (cancelled) return;
         consecutiveErrors += 1;
-        if (Date.now() - pollStartedAt > MAX_POLL_MS || consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
           stopPolling();
           setMessage('运行进度长时间无法获取，已停止刷新。请到运行结果页确认最终状态。');
         } else {
@@ -952,6 +959,7 @@ export default function WorkbenchPage() {
           : stats.ready;
     const totalRuns = matrixPrompts.length * matrixModels.length;
     setRunning(true);
+    setStopping(false);
     setFinishedResult(null);
     setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, undecided: 0, parseFailed: 0, failed: 0 });
     setPromptProgress([]);
@@ -1013,6 +1021,23 @@ export default function WorkbenchPage() {
       setMessage(error instanceof Error ? error.message : '运行失败');
       setRunningMeta(null);
       setRunning(false);
+      setStopping(false);
+    }
+  }
+
+  /** 停止运行：通知服务端不再发起新 case 调用，随后进度轮询直到全部 cancelled 后收尾 */
+  async function stopRun() {
+    if (stopping || !runningMeta?.runIds?.length) return;
+    setStopping(true);
+    setMessage('正在停止：不再发起新的 case，等待在途调用结算…');
+    try {
+      await Promise.allSettled(
+        runningMeta.runIds.map((runId) =>
+          fetch(`/api/runs/${runId}/cancel`, { method: 'POST' })
+        )
+      );
+    } catch {
+      // 忽略：即便请求失败，进度轮询也会在服务端结算后结束
     }
   }
 
@@ -1369,11 +1394,22 @@ export default function WorkbenchPage() {
               <div className="mb-5 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
                 <div className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold uppercase tracking-wide text-blue-700">正在运行评测</div>
+                    <div className="text-xs font-bold uppercase tracking-wide text-blue-700">{stopping ? '正在停止评测' : '正在运行评测'}</div>
                     <div className="mt-1 text-sm font-semibold text-slate-900">
                       {runningMeta.totalRuns || 1} 组 Run · {progress.total} 个 case 调用 · 已完成 {done} / {progress.total}
                     </div>
-                    <div className="mt-1 text-xs text-slate-500">并发 {concurrency} × / 重试 {retryCount} 次 / 已运行 {elapsedSeconds}s</div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      {stopping ? '正在等待在途调用结算…' : `并发 ${concurrency} × / 重试 ${retryCount} 次 / 已运行 ${elapsedSeconds}s`}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={stopRun}
+                      disabled={stopping}
+                      className="mt-3 inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Square className="h-4 w-4 fill-current" />
+                      {stopping ? '停止中…' : '停止运行'}
+                    </button>
                   </div>
                   <div className="grid grid-cols-4 gap-2 text-center text-xs font-bold text-slate-600 md:grid-cols-8">
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.total}</div><div>总数</div></div>
@@ -1437,12 +1473,13 @@ export default function WorkbenchPage() {
             const judgedTotal = finishedResult.matched + finishedResult.mismatched;
             const overallAcc = judgedTotal > 0 ? Math.round((finishedResult.matched / judgedTotal) * 100) : null;
             const unscorable = finishedResult.parseFailed + finishedResult.failed;
+            const wasStopped = finishedResult.cancelled === true;
             if (finishedCollapsed) {
               return (
                 <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-white px-4 py-2.5 shadow-sm">
                   <div className="flex min-w-0 items-center gap-2 text-sm">
-                    <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                    <span className="font-semibold text-slate-900">本次评测已完成</span>
+                    <span className={`inline-flex h-2 w-2 shrink-0 rounded-full ${wasStopped ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                    <span className="font-semibold text-slate-900">{wasStopped ? '本次评测已停止' : '本次评测已完成'}</span>
                     <span className="truncate text-slate-500">整体通过率 {overallAcc === null ? '—' : `${overallAcc}%`}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -1458,10 +1495,10 @@ export default function WorkbenchPage() {
               );
             }
             return (
-              <div className="mb-5 overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
+              <div className={`mb-5 overflow-hidden rounded-2xl border bg-white shadow-sm ${wasStopped ? 'border-amber-200' : 'border-emerald-200'}`}>
                 <div className="flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold uppercase tracking-wide text-emerald-700">本次评测已完成</div>
+                    <div className={`text-xs font-bold uppercase tracking-wide ${wasStopped ? 'text-amber-700' : 'text-emerald-700'}`}>{wasStopped ? '本次评测已停止' : '本次评测已完成'}</div>
                     <div className="mt-1 text-sm font-semibold text-slate-900">
                       {finishedResult.totalRuns} 组 Run · {finishedResult.total} 个 case 调用 · 整体通过率 {overallAcc === null ? '—' : `${overallAcc}%`}
                     </div>
