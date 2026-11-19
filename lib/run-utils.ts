@@ -753,13 +753,14 @@ async function getRunnableCases(input: RunInput) {
 export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed') {
   // 判定码：新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推，
   // 保证解析器升级后老 run 的统计口径与新数据一致。
-  const codeExpr = `coalesce(judge_verdict, case when matched is true then '1' when matched is false then '0' else '-1' end)`;
+  // 两者都没有 = 没有评审结论 → `/` 无法评测（与读取路径 resolveItemVerdict 一致）。
+  const codeExpr = `coalesce(judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
   const counts = await queryOne<Record<string, unknown>>(
     `select
        count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '1')::int as matched_cases,
        count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '0')::int as mismatched_cases,
        count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '-1')::int as undecided_cases,
-       count(*) filter (where status = 'parse_failed')::int as parse_failed_cases,
+       count(*) filter (where status = 'parse_failed' or (status not in ('failed','parse_failed') and judge_verdict is null and matched is null))::int as parse_failed_cases,
        count(*) filter (where status = 'failed')::int as api_failed_cases
      from jotl97ayswo1_evaluation_run_items where run_id = $1`,
     [runId]
@@ -955,12 +956,15 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
 
       const judgeOutput = judgeRetry.value.rawModelOutput || '';
       const verdict = parseJudgeVerdict(judgeOutput);
-      // 没有可评判的输出 = 无法评测（/），不再当成「解析失败」去猜
+      // 没有可评判的输出（评判对象为空）= 无法评测（/）
       const isUnscorable = !evaluatedOutput.trim();
-      // 最终判定：优先第二步评审结论；评审未给出结论时回退第一步文本匹配；
-      // 两者都没有 → 无法判断（-1）
-      const matched = verdict.pass ?? generatorMatched;
-      const code: VerdictCode = isUnscorable ? '/' : (verdict.code ?? matchedToCode(matched));
+      // 判定只认第二步评审：评审输出为空 / 解析不出判定码，一律「/ 无法评测」。
+      // 不再回退第一步文本比对——文本比对只是复读一致度，把它当判定会在没有评审
+      // 结论时凭空造出 1 / 0（就是「没有评测输出却匹配第一轮输出」的问题）。
+      // 第一步比对结果仍存进 generator_matched，仅作参考展示。
+      const judged = !isUnscorable && verdict.code !== null;
+      const code: VerdictCode = judged ? (verdict.code as VerdictCode) : '/';
+      const matched = codeToMatched(code);
 
       await query(
         `update jotl97ayswo1_evaluation_run_items
@@ -986,7 +990,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           code,
           generatorOutput,
           matched,
-          isUnscorable ? 'parse_failed' : 'completed',
+          judged ? 'completed' : 'parse_failed',
           generatorLatency + (judgeRetry.value.latencyMs || 0),
           genAttempts + judgeRetry.attempts,
         ]
@@ -1066,8 +1070,9 @@ export interface SingleCaseEvaluationResult {
   /** 第二步评测模型收到的用户消息（输入） */
   judgeInput: string | null;
   matched: boolean | null;
-  /** 判定来源：judge = 第二步评审结论；text_match = 评审未给出结论，回退与 original_text 的文本精确匹配 */
-  matchedBy: 'judge' | 'text_match' | null;
+  /** 判定来源：judge = 第二步评审结论；null = 没有评审结论（判定为「/ 无法评测」）。
+   *  第一步文本比对（generatorMatched）只作参考展示，从不作为判定来源。 */
+  matchedBy: 'judge' | null;
   rawModelOutput: string | null;
   errorMessage: string | null;
   latencyMs: number | null;
@@ -1176,7 +1181,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     return {
       status: 'failed', generatedText: generatorOutput, generatorOutput, generatorMatched,
       judgeOutput: null, judgeScore: null, verdictCode: '/', judgeReason: null, judgeInput,
-      matched: generatorMatched, matchedBy: generatorMatched === null ? null : 'text_match',
+      matched: null, matchedBy: null,
       rawModelOutput: generatorOutput,
       errorMessage: `第二步评测失败: ${message}`, latencyMs: genLatency, retryAttempts: genAttempts + judgeRetry.attempts,
     };
@@ -1185,13 +1190,15 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   const judgeOutput = judgeRetry.value.rawModelOutput || '';
   const verdict = parseJudgeVerdict(judgeOutput);
   const isUnscorable = !evaluatedOutput.trim();
-  // 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配（不经过生成模型时只取评审结论）
-  const matched = verdict.pass ?? generatorMatched;
-  const matchedBy: 'judge' | 'text_match' | null = matched === null ? null : verdict.pass !== null ? 'judge' : 'text_match';
-  const verdictCode: VerdictCode = isUnscorable ? '/' : (verdict.code ?? matchedToCode(matched));
+  // 与批量运行同一口径：判定只认第二步评审结论，没有结论一律「/ 无法评测」，
+  // 不回退第一步文本比对（generatorMatched 仅作参考展示）。
+  const judged = !isUnscorable && verdict.code !== null;
+  const verdictCode: VerdictCode = judged ? (verdict.code as VerdictCode) : '/';
+  const matched = codeToMatched(verdictCode);
+  const matchedBy: 'judge' | null = judged ? 'judge' : null;
 
   return {
-    status: isUnscorable ? 'parse_failed' : 'completed',
+    status: judged ? 'completed' : 'parse_failed',
     generatedText: generatorOutput,
     generatorOutput,
     generatorMatched,
@@ -1217,15 +1224,20 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
  * 2. 没有可评判的输出（status = parse_failed）→ `/` 无法评测
  * 3. 用**当前**解析器重新解析 `judge_output`：解析出判定码就用它（这样解析器升级后，
  *    历史数据也能按新口径显示，不必重跑）
- * 4. 解析不出 → 用入库的 `judge_verdict`（新数据）或 `matched`（旧数据）反推
+ * 4. 解析不出 → 用入库的 `judge_verdict`（新数据）/ `matched`（旧数据）
+ * 5. 什么都没有 → `/` 无法评测
+ *
+ * 判定只来自第二步评审：`judge_verdict` 和 `matched` 都是评审结论的存储形态。
+ * 第一步的文本比对（generator_matched）只是复读一致度，从不参与判定——
+ * 没有评审结论就是「/ 无法评测」，不会回退去匹配第一轮输出。
  *
  * 「-1 无法判断」是评审模型给出的明确结论（信息不足），与「/ 无法评测」不同：
- * 前者说明评测跑通了但没法下结论，后者说明压根没有可评的内容 / 调用失败。
+ * 前者说明评测跑通了但没法下结论，后者说明压根没有可评的内容 / 调用失败 / 解析不出结论。
  */
 export function resolveItemVerdict(row: Record<string, unknown>): {
   code: VerdictCode;
   matched: boolean | null;
-  matchedBy: 'judge' | 'text_match' | null;
+  matchedBy: 'judge' | null;
   judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null;
   judgeOutput: string | null;
 } {
@@ -1249,16 +1261,16 @@ export function resolveItemVerdict(row: Record<string, unknown>): {
       judgeOutput,
     };
   }
-  // 评审没给出结论：回退入库值（新数据有 judge_verdict，旧数据只有 matched）
+  // 评审没给出结论：回退入库值（都是评审结论的存储形态）
   if (storedCode !== null) {
-    return { code: storedCode, matched: codeToMatched(storedCode), matchedBy: 'text_match', judgeVerdict, judgeOutput };
+    return { code: storedCode, matched: codeToMatched(storedCode), matchedBy: 'judge', judgeVerdict, judgeOutput };
   }
   if (stored !== null) {
     const code = matchedToCode(stored);
-    return { code, matched: stored, matchedBy: 'text_match', judgeVerdict, judgeOutput };
+    return { code, matched: stored, matchedBy: 'judge', judgeVerdict, judgeOutput };
   }
-  // 既无评审结论也无入库结论 → 无法判断
-  return { code: '-1', matched: null, matchedBy: null, judgeVerdict, judgeOutput };
+  // 既无评审结论也无入库结论 → 没有可用判定，视为无法评测（不做文本比对兜底）
+  return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput };
 }
 
 export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
@@ -1330,7 +1342,8 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
     const { code } = resolveItemVerdict(row);
     if (code === '1') matched += 1;
     else if (code === '0') mismatched += 1;
-    else undecided += 1; // -1 无法判断 → 不参与通过率分母
+    else if (code === '-1') undecided += 1; // -1 无法判断 → 不参与通过率分母
+    else parseFailed += 1; // '/' 无法评测（没有评审结论 / 解析不出判定码）
   }
   const decisive = matched + mismatched;
   return {

@@ -74,7 +74,7 @@ export type RunItemDetailData = {
   judgeReason?: string | null;
   judgeInput?: string | null;
   matched: boolean | null;
-  matchedBy?: 'judge' | 'text_match' | null;
+  matchedBy?: 'judge' | null;
   status: string;
   latencyMs: number | null;
   errorMessage: string | null;
@@ -266,7 +266,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
             <pre className="whitespace-pre-wrap break-words font-sans">{useGenerator ? (item.generatorOutput || item.rawModelOutput || item.errorMessage || '-') : '（未经过生成模型；本次直接用 case 错误轮次输出 original_text 作为唯一评判对象）'}</pre>
           </div>
           {useGenerator && item.generatorMatched !== null && item.generatorMatched !== undefined && (
-            <div className="mt-2 text-xs text-slate-500">与 original_text 文本比对：{item.generatorMatched ? '一致' : '不一致'}</div>
+            <div className="mt-2 text-xs text-slate-500">与 original_text 文本比对：{item.generatorMatched ? '一致' : '不一致'}（仅参考，不参与判定）</div>
           )}
         </div>
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm shadow-sm">
@@ -285,7 +285,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
           <div className="flex items-center gap-2">
             <VerdictBadge code={itemVerdictCode(item)} />
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
-            {item.matchedBy === 'text_match' && <Badge tone="amber">评审未给出判定码 · 回退文本比对</Badge>}
+            {item.matchedBy === 'judge' && <Badge tone="blue">评审结论判定</Badge>}
             <Badge tone="purple">Judge</Badge>
           </div>
         </div>
@@ -304,9 +304,9 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
               item.judgeOutput ||
               (item.status === 'failed'
                 ? `（第二步评测未执行：${item.errorMessage || '评测调用失败，详见错误信息'}）`
-                : item.status === 'parse_failed'
-                  ? '（本次运行没有可评判的模型输出，判定为「/ 无法评测」）'
-                  : '（本次运行无第二步评审输出，匹配结果取第一步文本比对）')
+                : item.status === 'parse_failed' || !item.matchedBy
+                  ? '（没有第二步评审结论：评测模型未返回内容或返回内容里解析不出 1 / 0 / -1 / / 判定码，判定为「/ 无法评测」）'
+                  : '（本次无第二步评审输出）')
             }</pre>
           </div>
         </div>
@@ -326,7 +326,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
           <h3 className="font-bold">目标轮次（target_turn）</h3>
           <div className="flex items-center gap-2">
             <VerdictBadge code={itemVerdictCode(item)} />
-            {item.matchedBy && <Badge tone={item.matchedBy === 'judge' ? 'blue' : 'amber'}>{item.matchedBy === 'judge' ? '评审判定' : '文本比对'}</Badge>}
+            {item.matchedBy === 'judge' && <Badge tone="blue">评审判定</Badge>}
           </div>
         </div>
         <div className="grid gap-3 text-sm md:grid-cols-2">
@@ -609,7 +609,7 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
       <VerdictBadge code={itemVerdictCode(item)} />
-      {item.matchedBy ? <Badge tone={item.matchedBy === 'judge' ? 'blue' : 'amber'}>{item.matchedBy === 'judge' ? '评审结论判定' : '文本精确比对（评审未给出结论）'}</Badge> : null}
+      {item.matchedBy === 'judge' ? <Badge tone="blue">评审结论判定</Badge> : <Badge tone="amber">无评审结论 · / 无法评测</Badge>}
       <span className="ml-auto flex items-center gap-2">
         {canOverwrite && !overwritten && (
           <button

@@ -467,3 +467,12 @@
   - components/CaseDimensionMatrix.tsx：删除本地 VerdictIcon/VERDICT_META，复用共享组件；维度与 case 统计拆 `undecided` + `unscorable`；维度通过率分母改为 `passed + failed`；「是否有问题」列改三态；图例与页脚说明改为四态。
 - scripts/test-judge-verdict.ts：整表重写为判定码用例（JSON 各写法、整段单码、标签行、含 `判定码：0`、历史分数与历史纯文本兼容、判定码优先于矛盾分数），共 ~90 例。
 - 验证：`npx tsc --noEmit` 0 错误；测试脚本全部用例通过（库内分布 `/` 12、`0` 205、`1` 134）；`pnpm run build` 通过；/workbench、/analytics、/runs 均 200；dev-server.log / rum-events.log 无新错误。
+
+## 2026-11-19 去掉「没有评审输出就回退第一步文本比对」的兜底
+- 问题：用户问「没有评测模型的输出不应该报无法评测吗，为什么会匹配第一轮输出？」——此前 `matched = verdict.pass ?? generatorMatched`，评审没给出结论时会拿第一步生成文本与 `original_text` 的精确比对结果当成 1/0，等于用「复读一致度」冒充判定。
+- 修复：判定来源收敛为「只认第二步评审结论」。
+  - 写入路径（批量 `processEvaluationRun` + 单 case `runSingleCaseEvaluation`）：`judged = !isUnscorable && verdict.code !== null`，`code = judged ? verdict.code : '/'`，`matched = codeToMatched(code)`；解析不出判定码落 `status='parse_failed'` + `judge_verdict='/'`。`generator_matched` 仍照常记录，只作参考展示。
+  - 读取路径 `resolveItemVerdict`：failed/parse_failed → `/`；能解析出判定码 → 用它；回退入库 `judge_verdict` / `matched` 时 `matchedBy` 统一标 `judge`（二者都是评审结论的存储形态）；都没有 → `/`（原为 `-1`）。
+  - 类型：`matchedBy` 收窄为 `'judge' | null`（`text_match` 语义下线）。
+  - UI：RunItemDetail 去掉「回退文本比对」徽章，「评测模型输出」空态改为「没有评审结论 → 判定为 / 无法评测」；第一步文本比对标注「仅参考，不参与判定」；runs/[id] amber 横幅改为「没有评审结论」提示（不会再出现「长期 0% 是因文本比对不命中」的说法）；workbench 两处提示同步。
+- 验证：`npx tsc --noEmit` 0 错误；`scripts/test-judge-verdict.ts` ~90 例全部通过；库内无 `text_match` 存量行（205 个 0 / 134 个 1 / 12 个 failed），历史数据展示口径不变。

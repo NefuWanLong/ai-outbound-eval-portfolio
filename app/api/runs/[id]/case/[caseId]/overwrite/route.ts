@@ -34,8 +34,9 @@ export async function POST(
   const generatorOutput = result.generatorOutput != null ? String(result.generatorOutput) : null;
   const judgeOutput = result.judgeOutput != null ? String(result.judgeOutput) : null;
   const status = ['completed', 'failed', 'parse_failed'].includes(String(result.status)) ? String(result.status) : 'completed';
-  // 判定码是权威存储值：优先取重测返回的 verdictCode，缺省时按 matched 反推；
-  // 失败 / 无可评输出一律落成「/ 无法评测」，与写入路径口径一致
+  // 判定码是权威存储值：优先取重测返回的 verdictCode，缺省时按 matched 反推。
+  // 失败 / 解析不出评审结论一律落成「/ 无法评测」，与写入路径口径一致
+  // （没有评审结论时按 matched 反推也是 -1 无法判断，不会回退第一步文本比对）
   const verdictCode: VerdictCode =
     status === 'failed' || status === 'parse_failed'
       ? '/'

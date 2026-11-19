@@ -31,10 +31,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
        count(*) filter (where i.status = 'parse_failed')::int as parse_failed_items,
        count(*) filter (where i.status = 'failed')::int as failed_items,
        count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '-1' end) = '1')::int as matched_items,
-       count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '-1' end) = '0')::int as mismatched_items,
+       count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '/' end) = '0')::int as mismatched_items,
        -- 四态判定码口径（与 lib/verdict.ts / run-utils 的读取路径一致）：
-       -- 判定码优先，旧数据按 matched 反推；失败 / 无可评输出一律算「/ 无法评测」
-       count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '-1' end) = '-1')::int as undecided_items
+       -- 判定码优先，旧数据按 matched 反推；失败 / 没有评审结论一律算「/ 无法评测」
+       count(*) filter (where i.status not in ('failed','parse_failed') and coalesce(i.judge_verdict, case when i.matched is true then '1' when i.matched is false then '0' else '/' end) = '-1')::int as undecided_items
      from jotl97ayswo1_evaluation_runs r
      left join jotl97ayswo1_evaluation_run_items i on i.run_id = r.id
      where r.id = $1

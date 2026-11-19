@@ -347,10 +347,10 @@ export interface EvaluationRunItemRecord {
   /** 第二步评测模型收到的用户消息输入（读取时按 case 数据重建展示） */
   judgeInput?: string | null;
   predictedLabel: string | null;
-  /** 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配 */
+  /** 最终判定：只取第二步评审结论；没有评审结论即为 null（展示为「/ 无法评测」） */
   matched: boolean | null;
-  /** 判定来源：judge = 第二步评审结论；text_match = 评审未给出结论，回退与 original_text 的文本精确匹配 */
-  matchedBy: 'judge' | 'text_match' | null;
+  /** 判定来源：judge = 第二步评审结论；null = 无评审结论（第一步文本比对仅作参考，不参与判定） */
+  matchedBy: 'judge' | null;
   status: RunItemStatus;
   latencyMs: number | null;
   errorMessage: string | null;

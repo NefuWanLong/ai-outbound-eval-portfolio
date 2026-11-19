@@ -1464,7 +1464,7 @@ export default function WorkbenchPage() {
                     </div>
                     {overallAcc === 0 && judgedTotal > 0 && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定码（<code className="rounded bg-slate-100 px-1">1 / 0 / -1 / /</code>），系统只能回退与 original_text 的文本精确比对，生成回复几乎不可能逐字一致判为正确。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」，要求只输出 <code className="rounded bg-slate-100 px-1">{'{"verdict": 1}'}</code>），再到运行详情页确认判定来源。
+                        准确率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定码（<code className="rounded bg-slate-100 px-1">1 / 0 / -1 / /</code>），这些 case 会被判为 <code className="rounded bg-slate-100 px-1">/ 无法评测</code> 且不计入通过率。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」，要求只输出 <code className="rounded bg-slate-100 px-1">{'{"verdict": 1}'}</code>），再到运行详情页确认判定来源。
                       </div>
                     )}
                   </div>
@@ -1668,11 +1668,11 @@ export default function WorkbenchPage() {
                       </div>
                     )}
                     <RuleHint>
-                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出四态判定码</b>：<code className="rounded bg-slate-100 px-1">1</code> 没问题 / <code className="rounded bg-slate-100 px-1">0</code> 有问题 / <code className="rounded bg-slate-100 px-1">-1</code> 无法判断 / <code className="rounded bg-slate-100 px-1">/</code> 无法评测（如 JSON <code className="rounded bg-slate-100 px-1">{'{"verdict":1,"reason":"原因"}'}</code>）。系统按判定码归类，<code className="rounded bg-slate-100 px-1">-1</code> 与 <code className="rounded bg-slate-100 px-1">/</code> 不计入通过率；也兼容整段只输出一个判定码、<code className="rounded bg-slate-100 px-1">结论：1</code> 标签行，以及历史的分数 / 通过不通过写法。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。完全解析不到判定时才会回退与 original_text 的<b className="text-slate-500">文本精确比对</b>，生成回复几乎不可能逐字一致判为正确，准确率会长期为 0%。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
+                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出四态判定码</b>：<code className="rounded bg-slate-100 px-1">1</code> 没问题 / <code className="rounded bg-slate-100 px-1">0</code> 有问题 / <code className="rounded bg-slate-100 px-1">-1</code> 无法判断 / <code className="rounded bg-slate-100 px-1">/</code> 无法评测（如 JSON <code className="rounded bg-slate-100 px-1">{'{"verdict":1,"reason":"原因"}'}</code>）。系统按判定码归类，<code className="rounded bg-slate-100 px-1">-1</code> 与 <code className="rounded bg-slate-100 px-1">/</code> 不计入通过率；也兼容整段只输出一个判定码、<code className="rounded bg-slate-100 px-1">结论：1</code> 标签行，以及历史的分数 / 通过不通过写法。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。判定只取第二步评审结论：评审输出为空或解析不到判定码时一律记为 <code className="rounded bg-slate-100 px-1">/ 无法评测</code>，不会用第一步文本比对兜底。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
                     </RuleHint>
                     {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        生成 Prompt 与评测 Prompt 选了同一个：第二步会按生成指令继续作答，评不出结论，最终只能回退文本比对。请把评测 Prompt 换成评审类指令。
+                        生成 Prompt 与评测 Prompt 选了同一个：第二步会按生成指令继续作答，评不出判定码，这些 case 会被判为「/ 无法评测」。请把评测 Prompt 换成评审类指令。
                       </div>
                     )}
                   </div>
