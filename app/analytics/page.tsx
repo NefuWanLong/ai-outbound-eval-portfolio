@@ -122,11 +122,15 @@ export default function AnalyticsPage() {
   const [deletingKey, setDeletingKey] = useState('');
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
+  // ?view=problems：左侧导航「问题 Case」入口，默认只看有问题的 case
+  const [problemsOnly, setProblemsOnly] = useState(false);
 
   // 初始若带 ?datasetId= 则限定 Dataset 范围（沿用运行结果页的跳转能力）
   useEffect(() => {
-    const scoped = new URLSearchParams(window.location.search).get('datasetId');
+    const params = new URLSearchParams(window.location.search);
+    const scoped = params.get('datasetId');
     if (scoped) setDatasetId(scoped);
+    setProblemsOnly(params.get('view') === 'problems');
   }, []);
 
   useEffect(() => {
@@ -202,12 +206,17 @@ export default function AnalyticsPage() {
   // 筛选、每页条数或批次总数变化时回到第 1 页
   useEffect(() => { setPage(1); }, [effectiveView, pageSize, visibleBatches.length]);
 
-  const hasFilter = Boolean(datasetId || promptId || model || (batchView && batchView !== ALL_BATCHES));
+  const hasFilter = Boolean(datasetId || promptId || model || problemsOnly || (batchView && batchView !== ALL_BATCHES));
   function clearFilters() {
     setDatasetId('');
     setPromptId('');
     setModel('');
     setBatchView(null);
+    if (problemsOnly) {
+      setProblemsOnly(false);
+      // 清掉 URL 上的 view=problems，保证刷新后不回到「只看问题」
+      if (typeof window !== 'undefined') window.history.replaceState(null, '', '/analytics');
+    }
   }
 
   async function confirmDelete() {
@@ -296,7 +305,7 @@ export default function AnalyticsPage() {
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
             {pagedBatches.map((b, idx) => (
-              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} expandFirst={idx === 0} promptId={promptId} model={model} />
+              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} expandFirst={idx === 0} promptId={promptId} model={model} problemsOnly={problemsOnly} />
             ))}
             <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -385,10 +394,12 @@ function ResultBreakdown({ run }: { run: RunRow }) {
 // 单个批次卡片：批次头 + 两种视图
 // - 按 Case（默认）：单个 case 为行，横向铺开各维度是否通过（回答「这个 case 在哪些维度上有问题」）
 // - 按维度：维度（Prompt × 模型）为行，看该维度的整体通过率
-function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = '', model = '' }: { batch: Batch; deleting: boolean; onDelete: () => void; expandFirst?: boolean; promptId?: string; model?: string }) {
+function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = '', model = '', problemsOnly = false }: { batch: Batch; deleting: boolean; onDelete: () => void; expandFirst?: boolean; promptId?: string; model?: string; problemsOnly?: boolean }) {
   const isMatrix = batch.runCount > 1;
+  // 卡片内容可折叠：默认展开（problemsOnly 时仍展开，直接看问题 case）
+  const [collapsed, setCollapsed] = useState(false);
   // 矩阵批次（多维度）默认用「按 Case」视角；单次运行没有横向对比意义，默认「按维度」
-  const [view, setView] = useState<'case' | 'dimension'>(isMatrix ? 'case' : 'dimension');
+  const [view, setView] = useState<'case' | 'dimension'>(problemsOnly ? 'case' : isMatrix ? 'case' : 'dimension');
   // 批次内 run：先按 Prompt 名排序，再按模型名
   const rows = useMemo(() => {
     return [...batch.runs].sort((a, b) => {
@@ -416,8 +427,20 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4">
+        <button
+          type="button"
+          onClick={() => setCollapsed((v) => !v)}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? '展开该批次' : '收起该批次'}
+          title={collapsed ? '展开' : '收起'}
+          className="rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+        >
+          <ChevronDown className={`h-4 w-4 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+        </button>
         <Layers className="h-4 w-4 text-blue-600" />
-        <span className="text-sm font-bold text-slate-900">{formatDate(batch.startedAt)}</span>
+        <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-sm font-bold text-slate-900">
+          {formatDate(batch.startedAt)}
+        </button>
         <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-600">
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
@@ -449,9 +472,9 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
           <Trash2 className="h-3.5 w-3.5" />{deleting ? '删除中' : '删除'}
         </button>
       </div>
-      {view === 'case' ? (
+      {collapsed ? null : view === 'case' ? (
         <div className="px-5 py-4">
-          <CaseDimensionMatrix batchKey={batch.batchKey} datasetId={batch.datasetId} promptId={promptId} model={model} />
+          <CaseDimensionMatrix batchKey={batch.batchKey} datasetId={batch.datasetId} promptId={promptId} model={model} onlyProblemsDefault={problemsOnly} />
         </div>
       ) : (
       <div className="thin-scrollbar overflow-x-auto">

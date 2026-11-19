@@ -476,3 +476,12 @@
   - 类型：`matchedBy` 收窄为 `'judge' | null`（`text_match` 语义下线）。
   - UI：RunItemDetail 去掉「回退文本比对」徽章，「评测模型输出」空态改为「没有评审结论 → 判定为 / 无法评测」；第一步文本比对标注「仅参考，不参与判定」；runs/[id] amber 横幅改为「没有评审结论」提示（不会再出现「长期 0% 是因文本比对不命中」的说法）；workbench 两处提示同步。
 - 验证：`npx tsc --noEmit` 0 错误；`scripts/test-judge-verdict.ts` ~90 例全部通过；库内无 `text_match` 存量行（205 个 0 / 134 个 1 / 12 个 failed），历史数据展示口径不变。
+
+## 2026-11-19 侧边栏：结果汇总折叠 + 评测集标注入口
+- `components/AppSidebar.tsx`：
+  - 「结果汇总」改为可折叠分组：主行仍是 `/analytics` 链接（保留 `PieChart` 图标与高亮），右侧新增 chevron 按钮切换展开；默认收起，命中 `/analytics`、`/runs`、`/runs/[id]` 时自动展开；展开状态写入 localStorage（`app-sidebar-analytics-open`）。
+  - 展开后两个子项：`批次结果`（`/analytics`）、`问题 Case`（`/analytics?view=problems`）。子项用普通 `<a>`，因为 `problemsOnly` 只在挂载时读取 query，需要整页加载才能切换。
+  - 新增「评测集标注」入口：`<a target="_blank" rel="noreferrer">` 指向 `https://aiwh.rush.zhenguanyu.com/admin/data`，`Tags` 图标 + `ExternalLink` 角标，不参与站内高亮。
+- `app/analytics/page.tsx`：批次卡片（`BatchCard`）头部新增折叠按钮（chevron + 日期可点），默认展开；新增 `problemsOnly` prop/state，由 `?view=problems` 驱动，`hasFilter` 计入该条件，清除筛选时 `history.replaceState` 去掉 query。
+- `components/CaseDimensionMatrix.tsx`：新增 `onlyProblemsDefault` prop，用于「问题 Case」入口默认打开「只看有问题的 case」。
+- 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 编译通过；/workbench、/analytics、/analytics?view=problems 均 200；dev-server.log 无新错误。

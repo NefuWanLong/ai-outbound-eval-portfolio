@@ -365,12 +365,12 @@ function EmbeddedRunDetail({ runId, caseId, onBack, onOverwritten }: { runId: st
   </div>;
 }
 
-export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model }: { batchKey?: string; datasetId?: string | null; promptId?: string; model?: string }) {
+export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, onlyProblemsDefault = false }: { batchKey?: string; datasetId?: string | null; promptId?: string; model?: string; onlyProblemsDefault?: boolean }) {
   const [data, setData] = useState<CaseMatrixData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   /** 默认展示全部 case（含通过的）；需要聚焦问题时再手动切「只看有问题的 case」 */
-  const [onlyProblems, setOnlyProblems] = useState(false);
+  const [onlyProblems, setOnlyProblems] = useState(onlyProblemsDefault);
   /** 维度全名图例默认展开：列头只有 #N，需要图例才能对上维度 */
   const [showLegend, setShowLegend] = useState(true);
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
