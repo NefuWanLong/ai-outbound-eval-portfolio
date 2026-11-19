@@ -304,8 +304,8 @@ export default function AnalyticsPage() {
 
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
-            {pagedBatches.map((b, idx) => (
-              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} expandFirst={idx === 0} promptId={promptId} model={model} problemsOnly={problemsOnly} />
+            {pagedBatches.map((b) => (
+              <BatchCard key={b.batchKey} batch={b} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} promptId={promptId} model={model} problemsOnly={problemsOnly} />
             ))}
             <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -394,7 +394,7 @@ function ResultBreakdown({ run }: { run: RunRow }) {
 // 单个批次卡片：批次头 + 两种视图
 // - 按 Case（默认）：单个 case 为行，横向铺开各维度是否通过（回答「这个 case 在哪些维度上有问题」）
 // - 按维度：维度（Prompt × 模型）为行，看该维度的整体通过率
-function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = '', model = '', problemsOnly = false }: { batch: Batch; deleting: boolean; onDelete: () => void; expandFirst?: boolean; promptId?: string; model?: string; problemsOnly?: boolean }) {
+function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', problemsOnly = false }: { batch: Batch; deleting: boolean; onDelete: () => void; promptId?: string; model?: string; problemsOnly?: boolean }) {
   const isMatrix = batch.runCount > 1;
   // 卡片内容可折叠：默认展开（problemsOnly 时仍展开，直接看问题 case）
   const [collapsed, setCollapsed] = useState(false);
@@ -412,10 +412,8 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
       return a.model.localeCompare(b.model);
     });
   }, [batch.runs]);
-  // 第一个批次默认展开首行的结果构成
-  const [expanded, setExpanded] = useState<Set<string>>(() =>
-    expandFirst && rows[0] ? new Set([rows[0].runId]) : new Set()
-  );
+  // 单条运行结果默认折叠：列表只保留一行摘要，点开某条才展开它的结果构成
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const toggle = (runId: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -423,6 +421,10 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
       else next.add(runId);
       return next;
     });
+  // 批次内是否全部展开 / 全部收起（方便一次性操作多条运行结果）
+  const allOpen = rows.length > 0 && rows.every((r) => expanded.has(r.runId));
+  const toggleAll = () =>
+    setExpanded(allOpen ? new Set() : new Set(rows.map((r) => r.runId)));
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -477,7 +479,18 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
           <CaseDimensionMatrix batchKey={batch.batchKey} datasetId={batch.datasetId} promptId={promptId} model={model} onlyProblemsDefault={problemsOnly} />
         </div>
       ) : (
-      <div className="thin-scrollbar overflow-x-auto">
+      <div>
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-2">
+          <span className="text-xs text-slate-400">单条运行结果默认收起，点击行展开结果构成</span>
+          <button
+            type="button"
+            onClick={toggleAll}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-50"
+          >
+            {allOpen ? '全部收起' : '全部展开'}
+          </button>
+        </div>
+        <div className="thin-scrollbar overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -498,11 +511,15 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
               const isOpen = expanded.has(r.runId);
               return (
                 <React.Fragment key={r.runId}>
-                  <tr className="border-b border-slate-50 last:border-0 hover:bg-slate-50/60">
+                  <tr
+                    onClick={() => toggle(r.runId)}
+                    className={`cursor-pointer border-b border-slate-50 last:border-0 ${isOpen ? 'bg-blue-50/30' : 'hover:bg-slate-50/60'}`}
+                  >
                     <td className="px-2 py-3 text-center">
                       <button
-                        onClick={() => toggle(r.runId)}
+                        onClick={(e) => { e.stopPropagation(); toggle(r.runId); }}
                         className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        aria-expanded={isOpen}
                         aria-label={isOpen ? '收起结果构成' : '展开结果构成'}
                       >
                         {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -525,6 +542,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
                       <Link
                         href={`/runs/${r.runId}`}
                         prefetch
+                        onClick={(e) => e.stopPropagation()}
                         className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
                       >
                         查看详情<ExternalLink className="h-3 w-3" />
@@ -545,6 +563,7 @@ function BatchCard({ batch, deleting, onDelete, expandFirst = false, promptId = 
             })}
           </tbody>
         </table>
+        </div>
       </div>
       )}
     </section>
