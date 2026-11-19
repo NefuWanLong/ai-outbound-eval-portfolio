@@ -142,6 +142,14 @@ function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemProm
   return String(input.generatorSystemPrompt || '').trim();
 }
 
+/**
+ * 开场白 case（messages=[] 且 user_prompt 空，assistant 先开口）没有可生成的输入，
+ * 模型 API 收到空 messages 数组会直接 400（list index out of range）。快速失败并给出可读原因，
+ * 省掉无意义的重试调用。用户可改用「直接评测」（评 case 错误轮次输出）或给 target_turn 补 user_prompt。
+ */
+export const EMPTY_GENERATOR_INPUT_ERROR =
+  '第一步生成失败: 生成模型输入为空（该 case 无 messages 历史、无 user_prompt，生成模型无从作答；可改用「直接评测」或给 target_turn 补 user_prompt）';
+
 /** 生成模型可见性过滤前的 case 全量内容 */
 export interface GeneratorCaseContent {
   messages: DialogueMessage[];
@@ -861,6 +869,17 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       let genAttempts = 0;
 
       if (useGenerator) {
+        // 开场白 case（无历史对话、无本轮用户输入）：模型 API 必然 400，直接落失败不再调用
+        if (generatorMessages.length === 0) {
+          await query(
+            `update jotl97ayswo1_evaluation_run_items
+             set status = 'failed', error_message = $3, retry_attempts = $4
+             where run_id = $1 and case_db_id = $2`,
+            [runId, item.id, EMPTY_GENERATOR_INPUT_ERROR, genAttempts]
+          );
+          await refreshRunCounts(runId);
+          return;
+        }
         const genRetry = await runWithRetry(
           () => runEvaluation({
             model: input.generatorModel,
@@ -1086,6 +1105,15 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   let genAttempts = 0;
 
   if (useGenerator) {
+    // 开场白 case（无历史对话、无本轮用户输入）：模型 API 必然 400，直接落失败不再调用
+    if (generatorMessages.length === 0) {
+      return {
+        status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
+        judgeOutput: null, judgeScore: null, verdictCode: '/', judgeReason: null, judgeInput: null,
+        matched: null, matchedBy: null, rawModelOutput: null,
+        errorMessage: EMPTY_GENERATOR_INPUT_ERROR, latencyMs: null, retryAttempts: 0,
+      };
+    }
     const genRetry = await runWithRetry(
       () => runEvaluation({
         model: input.generatorModel,

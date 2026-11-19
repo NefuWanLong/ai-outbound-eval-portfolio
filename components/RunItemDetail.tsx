@@ -300,7 +300,14 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         <div>
           <div className="mb-1.5 text-xs font-bold text-violet-700">评测模型输出</div>
           <div className="max-h-72 overflow-auto rounded-lg border border-violet-100 bg-white p-3 leading-6 text-slate-800">
-            <pre className="whitespace-pre-wrap break-words font-sans">{item.judgeOutput || '（本次运行无第二步评审输出，匹配结果取第一步文本比对）'}</pre>
+            <pre className="whitespace-pre-wrap break-words font-sans">{
+              item.judgeOutput ||
+              (item.status === 'failed'
+                ? `（第二步评测未执行：${item.errorMessage || '评测调用失败，详见错误信息'}）`
+                : item.status === 'parse_failed'
+                  ? '（本次运行没有可评判的模型输出，判定为「/ 无法评测」）'
+                  : '（本次运行无第二步评审输出，匹配结果取第一步文本比对）')
+            }</pre>
           </div>
         </div>
       </div>
