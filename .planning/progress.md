@@ -485,3 +485,17 @@
 - `app/analytics/page.tsx`：批次卡片（`BatchCard`）头部新增折叠按钮（chevron + 日期可点），默认展开；新增 `problemsOnly` prop/state，由 `?view=problems` 驱动，`hasFilter` 计入该条件，清除筛选时 `history.replaceState` 去掉 query。
 - `components/CaseDimensionMatrix.tsx`：新增 `onlyProblemsDefault` prop，用于「问题 Case」入口默认打开「只看有问题的 case」。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 编译通过；/workbench、/analytics、/analytics?view=problems 均 200；dev-server.log 无新错误。
+
+## 2026-11-19 结果汇总展示运行人 + 并发/重试范围改为 1–5
+- 运行人（新增 `jotl97ayswo1_evaluation_runs.created_by`，存登录名，与 `members.user_id` 同口径）：
+  - 迁移 `supabase/migrations/20261119120000_run_creator.sql`（`add column if not exists created_by text` + comment），`supabase/full-schema.sql` 同步建表列与幂等升级段。
+  - 写入：`RunInput.createdBy`；`createEvaluationRun` insert 增列；`/api/runs/matrix` 与 `/api/runs` 在 `guardAdmin` 后取 `getCurrentMember(request)`，把 `member.userId` 落库。
+  - 读取：`toRunRecord` → `createdBy`；类型 `EvaluationRunRecord.createdBy` / `RunSummary.createdBy`。
+  - 展示：
+    - `/api/analytics` 每条 run 返回 `createdBy` + `creatorName`（left join members 取 `display_name`）。
+    - 结果汇总「按维度」表新增「运行人」列（UserRound 图标，优先姓名、hover 显示登录名，历史 run 显示 `-`），展开行 colSpan 9→10。
+    - `/api/runs/[id]` 返回 `creatorName`；运行详情「运行模型与配置」新增「运行人」（姓名 + 次行登录名）。
+- 并发 / 重试可选范围统一为 1–5：
+  - 工作台 ⑤ 运行参数：并发 `1,2,3,4,5`（原 1/3/5/10），重试 `1,2,3,4,5`（原 0/1/2）；恢复本地偏好时把越界值收敛到 1–5。
+  - 后端收敛：`/api/runs/matrix`、`/api/runs` 并发 `Math.max(1, Math.min(5, …))`；重试 `Math.max(1, Math.min(5, …))`；`run-utils.runSingleCaseEvaluation` 与 `/api/runs/single-case-eval` 同样改为 1–5。
+- 验证：迁移已执行（`created_by` 列存在）；`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；`/workbench` 200、`/api/analytics` 401（未登录网关，符合预期）；库内 members 可 join 出姓名。

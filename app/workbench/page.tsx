@@ -535,8 +535,9 @@ export default function WorkbenchPage() {
     if (prefs.search !== undefined) setSearch(prefs.search);
     if (prefs.problemTypeFilter !== undefined) setProblemTypeFilter(prefs.problemTypeFilter);
     if (prefs.severityFilter !== undefined) setSeverityFilter(prefs.severityFilter);
-    if (prefs.concurrency) setConcurrency(prefs.concurrency);
-    if (prefs.retryCount !== undefined) setRetryCount(prefs.retryCount);
+    // 并发 / 重试可选范围都是 1–5（历史偏好里可能有 0 或 10，恢复时收敛到区间内）
+    if (prefs.concurrency) setConcurrency(Math.min(5, Math.max(1, prefs.concurrency)));
+    if (prefs.retryCount !== undefined) setRetryCount(Math.min(5, Math.max(1, prefs.retryCount)));
     if (prefs.reasoningEffort) setReasoningEffort(prefs.reasoningEffort);
     // 手风琴开关状态：默认全部收起，按使用者记录各自的展开习惯
     setOpenSections(normalizeOpenSections(prefs.openSections));
@@ -1908,11 +1909,11 @@ export default function WorkbenchPage() {
                     <div className="grid grid-cols-2 gap-3">
                       <label className="text-xs font-bold text-slate-500">
                         并发
-                        <div className="mt-1"><Select value={String(concurrency)} onChange={(v) => setConcurrency(Number(v))} options={['1', '3', '5', '10'].map((v) => ({ value: v, label: v }))} /></div>
+                        <div className="mt-1"><Select value={String(concurrency)} onChange={(v) => setConcurrency(Number(v))} options={['1', '2', '3', '4', '5'].map((v) => ({ value: v, label: v }))} /></div>
                       </label>
                       <label className="text-xs font-bold text-slate-500">
                         重试
-                        <div className="mt-1"><Select value={String(retryCount)} onChange={(v) => setRetryCount(Number(v))} options={['0', '1', '2'].map((v) => ({ value: v, label: v }))} /></div>
+                        <div className="mt-1"><Select value={String(retryCount)} onChange={(v) => setRetryCount(Number(v))} options={['1', '2', '3', '4', '5'].map((v) => ({ value: v, label: v }))} /></div>
                       </label>
                     </div>
 

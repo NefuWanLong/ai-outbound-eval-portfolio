@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { executeEvaluationRun, summarizeRunItems, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
-import { guardAdmin, guardMember } from '@/lib/current-user';
+import { getCurrentMember, guardAdmin, guardMember } from '@/lib/current-user';
 import { isReasoningEffort } from '@/lib/model-gateway';
 import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, normalizeUseGenerator } from '@/lib/prompt-eval-types';
 
@@ -119,6 +119,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = await guardAdmin(request);
   if (denied) return denied;
+  // 发起人（登录名）：用于结果汇总展示「运行人」
+  const member = await getCurrentMember(request);
   const body = await request.json();
   if (!body.promptId || !body.datasetId) return NextResponse.json({ error: 'promptId and datasetId are required' }, { status: 400 });
   if (!String(body.model || '').trim()) return NextResponse.json({ error: 'model is required：请先选择第二步评测模型' }, { status: 400 });
@@ -194,11 +196,13 @@ export async function POST(request: Request) {
     judgeInputMaxChars,
     useGenerator,
     systemPrompt,
+    createdBy: member?.userId || null,
     runScope: body.runScope || 'single',
     caseIds: Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined,
     filters: body.filters || undefined,
-    concurrency: Math.max(1, Math.min(10, Number(body.concurrency || 3))),
-    retryCount: Math.max(0, Math.min(2, Number(body.retryCount ?? 1))),
+    // 并发 / 重试次数：均限定 1–5
+    concurrency: Math.max(1, Math.min(5, Number(body.concurrency || 3))),
+    retryCount: Math.max(1, Math.min(5, Number(body.retryCount ?? 1))),
     reasoningEffort: isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : null,
   });
   return NextResponse.json({ run }, { status: 201 });

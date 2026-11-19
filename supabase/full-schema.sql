@@ -186,6 +186,8 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   judge_input_max_chars integer,
   -- 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出）
   use_generator boolean not null default true,
+  -- 发起运行的登录名（members.user_id 同口径；历史 run 为空）
+  created_by text,
   run_scope text not null default 'single' check (run_scope in ('single', 'all', 'filtered', 'selected')),
   concurrency integer not null default 3,
   retry_count integer not null default 1,
@@ -249,6 +251,8 @@ alter table jotl97ayswo1_evaluation_runs add column if not exists judge_field_vi
 alter table jotl97ayswo1_evaluation_runs add column if not exists judge_input_max_chars integer;
 -- 幂等升级：是否经过生成模型（与 supabase/migrations/20261117090000_use_generator_flag.sql 一致）
 alter table jotl97ayswo1_evaluation_runs add column if not exists use_generator boolean not null default true;
+-- 幂等升级：运行发起人（与 supabase/migrations/20261119120000_run_creator.sql 一致）
+alter table jotl97ayswo1_evaluation_runs add column if not exists created_by text;
 -- 幂等升级：Prompt 单元/版本重构（与 supabase/migrations/20261117150000_prompt_unit_version_refactor.sql 一致）
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_prompt_version_id uuid references jotl97ayswo1_prompt_versions(id) on delete set null;
 alter table jotl97ayswo1_prompt_versions drop constraint if exists jotl97ayswo1_prompt_versions_prompt_id_content_hash_key;

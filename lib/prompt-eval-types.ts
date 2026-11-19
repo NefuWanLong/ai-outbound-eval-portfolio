@@ -305,6 +305,8 @@ export interface EvaluationRunRecord {
   judgeInputMaxChars: number | null;
   /** 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出） */
   useGenerator: boolean;
+  /** 发起运行人（登录名；历史 run 为空） */
+  createdBy: string | null;
   runScope: RunScope;
   concurrency: number;
   retryCount: number;

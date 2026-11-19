@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   const caseId = String(body.caseId || '');
   const model = String(body.model || '').trim();
   const generatorModel = String(body.generatorModel || '').trim();
-  const retryCount = Math.max(0, Math.min(2, Number(body.retryCount ?? 1)));
+  const retryCount = Math.max(1, Math.min(5, Number(body.retryCount ?? 1)));
   const reasoningEffort = isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : null;
 
   if (!datasetId) return NextResponse.json({ error: 'datasetId is required' }, { status: 400 });

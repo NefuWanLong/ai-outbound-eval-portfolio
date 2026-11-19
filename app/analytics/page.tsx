@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3 } from 'lucide-react';
+import { BarChart3, RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
@@ -22,6 +22,10 @@ type RunRow = {
   groupName: string | null;
   versionName?: string | null;
   model: string;
+  /** 运行人登录名（历史 run 为空） */
+  createdBy?: string | null;
+  /** 运行人姓名（成员表 display_name；无则回退登录名） */
+  creatorName?: string | null;
   matched: number;
   mismatched: number;
   /** 无法判断（-1）：评审跑通但信息不足 */
@@ -497,6 +501,7 @@ function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', probl
               <th className="w-8 px-2 py-3" />
               <th className="px-5 py-3">Prompt</th>
               <th className="px-5 py-3">模型</th>
+              <th className="px-5 py-3">运行人</th>
               <th className="px-5 py-3">通过率</th>
               <th className="px-5 py-3 text-right">1 · 通过</th>
               <th className="px-5 py-3 text-right">0 · 不通过</th>
@@ -532,6 +537,16 @@ function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', probl
                     <td className="px-5 py-3">
                       <span className="font-medium text-slate-800">{r.model}</span>
                     </td>
+                    <td className="px-5 py-3">
+                      {r.createdBy ? (
+                        <span className="inline-flex items-center gap-1.5" title={`登录名 ${r.createdBy}`}>
+                          <UserRound className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="font-medium text-slate-700">{r.creatorName || r.createdBy}</span>
+                        </span>
+                      ) : (
+                        <span className="text-slate-300">-</span>
+                      )}
+                    </td>
                     <td className="px-5 py-3"><AccuracyBar value={r.accuracy} /></td>
                     <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">{r.matched}</td>
                     <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">{r.mismatched}</td>
@@ -552,7 +567,7 @@ function BatchCard({ batch, deleting, onDelete, promptId = '', model = '', probl
                   {isOpen ? (
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
-                      <td colSpan={9} className="px-5 py-4">
+                      <td colSpan={10} className="px-5 py-4">
                         <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（生成 → 评审两步评测的明细分布）</div>
                         <ResultBreakdown run={r} />
                       </td>

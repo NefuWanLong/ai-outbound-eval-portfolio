@@ -4,7 +4,7 @@ import { queryOne, queryRows } from '@/lib/db';
 import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort } from '@/lib/model-gateway';
 import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, normalizeUseGenerator } from '@/lib/prompt-eval-types';
-import { guardAdmin } from '@/lib/current-user';
+import { getCurrentMember, guardAdmin } from '@/lib/current-user';
 
 type MatrixModelInput = {
   model: string;
@@ -47,8 +47,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: '一次最多运行 24 个 Prompt × Model 组合，请减少选择数量' }, { status: 400 });
   }
 
-  const concurrency = Math.max(1, Math.min(10, Number(body.concurrency || 3)));
-  const retryCount = Math.max(0, Math.min(2, Number(body.retryCount ?? 1)));
+  // 并发 / 重试次数：均限定 1–5（重试 = 失败后再试的次数，1 表示最多再试 1 次）
+  const concurrency = Math.max(1, Math.min(5, Number(body.concurrency || 3)));
+  const retryCount = Math.max(1, Math.min(5, Number(body.retryCount ?? 1)));
+  // 发起人（登录名）：guardAdmin 已校验过身份，这里再取一次成员记录用于落库展示
+  const member = await getCurrentMember(request);
   const reasoningEffort = isReasoningEffort(body.reasoningEffort) ? body.reasoningEffort : null;
   const runScope = body.runScope || 'all';
   const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String) : undefined;
@@ -138,6 +141,7 @@ export async function POST(request: Request) {
         judgeInputMaxChars,
         useGenerator,
         systemPrompt,
+        createdBy: member?.userId || null,
         runScope,
         caseIds,
         filters,

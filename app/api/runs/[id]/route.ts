@@ -22,8 +22,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
        v.version_name,
        v.version_type,
        v.note as version_note,
-       v.created_at as version_created_at
+       v.created_at as version_created_at,
+       m.display_name as creator_display_name
      from jotl97ayswo1_evaluation_runs r
+     left join jotl97ayswo1_members m on m.user_id = r.created_by
      join jotl97ayswo1_prompts p on p.id = r.prompt_id
      left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
      left join jotl97ayswo1_prompts gp on gp.id = r.generator_prompt_id
@@ -78,6 +80,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       versionType: run.version_type,
       versionNote: run.version_note,
       versionCreatedAt: run.version_created_at,
+      creatorName: run.creator_display_name ?? null,
     },
     items: items.map((row) => {
       const targetTurn = (row.target_turn || {}) as Record<string, unknown>;

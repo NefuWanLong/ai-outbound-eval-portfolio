@@ -55,6 +55,8 @@ export async function GET(request: Request) {
               r.parse_failed_cases,
               r.api_failed_cases,
               r.actual_run_cases,
+              r.created_by,
+              m.display_name as creator_display_name,
               r.started_at,
               r.finished_at
        from jotl97ayswo1_evaluation_runs r
@@ -62,6 +64,7 @@ export async function GET(request: Request) {
        left join jotl97ayswo1_prompt_groups g on g.id = p.group_id
        left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
        join jotl97ayswo1_datasets d on d.id = r.dataset_id
+       left join jotl97ayswo1_members m on m.user_id = r.created_by
        where ${conditions.join(' and ')}
        order by r.started_at desc, r.id desc`,
       params
@@ -93,6 +96,9 @@ export async function GET(request: Request) {
       groupName: string | null;
       versionName: string | null;
       model: string;
+      /** 运行人：优先姓名，回退登录名；历史 run 为空 */
+      createdBy: string | null;
+      creatorName: string | null;
       matched: number;
       mismatched: number;
       /** 无法判断（-1） */
@@ -151,6 +157,8 @@ export async function GET(request: Request) {
         groupName: (row.group_name as string) || null,
         versionName: (row.version_name as string) || null,
         model: row.model as string,
+        createdBy: row.created_by ? String(row.created_by) : null,
+        creatorName: (row.creator_display_name as string | null) || null,
         matched: stats.matchedCases,
         mismatched: stats.mismatchedCases,
         undecided: stats.undecidedCases,

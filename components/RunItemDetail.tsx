@@ -48,6 +48,8 @@ export type RunSummary = {
   judgeFieldVisibility?: JudgeFieldVisibility | null;
   judgeInputMaxChars?: number | null;
   useGenerator?: boolean;
+  /** 运行人登录名（历史 run 为空） */
+  createdBy?: string | null;
   runScope: string;
   concurrency: number;
   retryCount: number;

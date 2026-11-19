@@ -80,6 +80,8 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     judgeFieldVisibility: normalizeJudgeFieldVisibility(row.judge_field_visibility),
     judgeInputMaxChars: normalizeJudgeInputMaxChars(row.judge_input_max_chars),
     useGenerator: normalizeUseGenerator(row.use_generator),
+    /** 发起人登录名（历史 run 为空） */
+    createdBy: row.created_by ? String(row.created_by) : null,
     runScope: row.run_scope as RunScope,
     concurrency: Number(row.concurrency),
     retryCount: Number(row.retry_count),
@@ -126,6 +128,8 @@ type RunInput = {
   useGenerator?: boolean | null;
   /** 第二步评测模型的 system prompt */
   systemPrompt: string;
+  /** 发起人登录名（members.user_id）；仅用于记录展示，不影响评测逻辑 */
+  createdBy?: string | null;
   runScope: RunScope;
   caseIds?: string[];
   filters?: { status?: string; severity?: string; search?: string; problemType?: string };
@@ -800,10 +804,10 @@ export async function createEvaluationRun(input: RunInput) {
   const skippedSummary = summarizeSkipped(allCases.map((item) => ({ status: String(item.status), testable: item.testable === true })));
   const run = await queryOne<Record<string, unknown>>(
     `insert into jotl97ayswo1_evaluation_runs
-     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_prompt_version_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, use_generator, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,'running',$17,$18,$19,$20,$21::jsonb)
+     (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_prompt_version_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, use_generator, created_by, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,$17,'running',$18,$19,$20,$21,$22::jsonb)
      returning *`,
-    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, generatorPromptVersionId, JSON.stringify(fieldVisibility), JSON.stringify(judgeVisibility), judgeMaxChars, useGenerator, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
+    [input.promptId, promptVersionId, input.matrixBatchId || null, input.datasetId, input.model, input.generatorModel || null, input.generatorPromptId || null, generatorPromptVersionId, JSON.stringify(fieldVisibility), JSON.stringify(judgeVisibility), judgeMaxChars, useGenerator, input.createdBy || null, input.runScope, input.concurrency, input.retryCount, input.reasoningEffort || null, allCases.length, allCases.filter((item) => item.testable === true).length, runnable.length, allCases.length - runnable.length, JSON.stringify(skippedSummary)]
   );
   if (!run) throw new Error('Failed to create evaluation run');
 
@@ -1082,7 +1086,7 @@ export interface SingleCaseEvaluationResult {
 // 临时单 case 评测（两步）：第一步生成、第二步评审，不写任何数据库记录。
 // useGenerator=false 时跳过第一步，直接评 case 错误轮次输出（original_text）。
 export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput): Promise<SingleCaseEvaluationResult> {
-  const retryCount = Math.max(0, Math.min(2, input.retryCount ?? 1));
+  const retryCount = Math.max(1, Math.min(5, input.retryCount ?? 1));
   const dialogueMessages: DialogueMessage[] = input.messages.map((m) => ({ role: m.role as DialogueMessage['role'], content: m.content }));
   const userPrompt = String(input.userPrompt || '');
   const fieldVisibility = normalizeGeneratorFieldVisibility(input.generatorFieldVisibility);
