@@ -1516,11 +1516,12 @@ export function resolveItemVerdict(row: Record<string, unknown>): {
   const stored = row.matched === null || row.matched === undefined ? null : row.matched === true;
   const storedCode = isVerdictCode(row.judge_verdict) ? row.judge_verdict : null;
 
-  // 没有可评判的输出 / 调用失败 → 无法评测
-  if (status === 'failed' || status === 'parse_failed') {
+  // parse_failed = 写库当时的解析器认不出评审输出。解析器会持续升级（如补词表、
+  // 兼容伪 JSON），历史 judge_output 完整入库，读取时必须先用**当前解析器**重判——
+  // 重判不出结论才落「/ 无法评测」。若在这里直接短路，解析器升级永远救不回历史数据。
+  if (status === 'failed') {
     return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput };
   }
-  // 评审给出结论 → 以评审为准（重新解析，兼容历史数据）
   if (judgeVerdict && judgeVerdict.code !== null) {
     return {
       code: judgeVerdict.code,
@@ -1613,10 +1614,8 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
       apiFailed += 1;
       continue;
     }
-    if (status === 'parse_failed') {
-      parseFailed += 1;
-      continue;
-    }
+    // parse_failed 不再直接归桶：写库当时的解析器认不出 ≠ 现在认不出，
+    // 统一口径走 resolveItemVerdict 让当前解析器重判（重判不出自然落 parseFailed）
     const { code } = resolveItemVerdict(row);
     if (code === '1') matched += 1;
     else if (code === '0') mismatched += 1;
