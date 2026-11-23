@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { queryOne, queryRows } from '@/lib/db';
-import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
+import { startEvaluationRun, toRunRecord, validateGeneratorFieldVisibility, validateJudgeFieldVisibility, type GenerationCache } from '@/lib/run-utils';
 import { isReasoningEffort } from '@/lib/model-gateway';
 import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, normalizeUseGenerator } from '@/lib/prompt-eval-types';
 import { getCurrentMember, guardAdmin } from '@/lib/current-user';
@@ -96,6 +96,9 @@ export async function POST(request: Request) {
     }
   }
 
+  // 同一批次共享生成缓存：同一生成配置 + case 只生成一次，多个评测模型复用同一份回复
+  const generationCache: GenerationCache = new Map();
+
   const runs = [];
   for (const promptInput of normalizedPrompts) {
     const prompt = await queryOne<Record<string, unknown>>(
@@ -149,6 +152,7 @@ export async function POST(request: Request) {
         concurrency,
         retryCount,
         reasoningEffort,
+        generationCache,
       });
       runs.push(run);
     }

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
-import { runEvaluation, isRetryableModelError, ModelApiError, RunCancelledDuringQueueError, type ChatMessage, type ReasoningEffort } from './model-gateway';
+import { runEvaluation, isRetryableModelError, ModelApiError, RunCancelledDuringQueueError, type ChatMessage, type ReasoningEffort, type EvaluateResponse } from './model-gateway';
 import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type VerdictCode } from './verdict';
 import { isRunCancelRequested, requestRunCancel, clearRunCancel } from './run-cancel';
 import {
@@ -168,6 +168,71 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
   };
 }
 
+// ── 矩阵批次内共享生成结果 ──
+// 一个矩阵批次（同一生成模型 × 多个评测模型）里，同一个 case 的回复只需要生成一次，
+// 所有评测模型都评同一份回复，避免「每个评测模型各生成一次」导致回复不一致、评测不可比。
+// 缓存作用域是单次矩阵请求（在 matrix route 里 new 一个 Map 传入），不会跨请求污染。
+
+export type GenerationValue = {
+  output: string;
+  latencyMs: number;
+  attempts: number;
+};
+
+export type GenerationResult =
+  | { ok: true; value: GenerationValue }
+  | { ok: false; error: unknown; attempts: number };
+
+export type GenerationCache = Map<string, Promise<GenerationResult>>;
+
+/** 生成缓存 key：生成配置（模型 / system prompt / 可见字段 / reasoning） + case 数据库 id */
+function generationCacheKey(input: RunInput, item: Record<string, unknown>): string {
+  const config = JSON.stringify({
+    model: input.generatorModel,
+    systemPrompt: resolveGeneratorSystemPrompt(input),
+    visibility: normalizeGeneratorFieldVisibility(input.generatorFieldVisibility),
+    reasoningEffort: input.reasoningEffort || null,
+  });
+  return `${crypto.createHash('sha256').update(config).digest('hex')}:${String(item.id)}`;
+}
+
+/**
+ * 从共享缓存取生成结果；没有则发起一次生成（含完整重试循环）并缓存 Promise。
+ * - 进行中的 Promise 直接复用（并发去重）
+ * - 成功后结果留在缓存，后续 run 直接复用同一份输出
+ * - 失败（含重试后仍失败）删除条目，避免一次失败污染整个批次；其他 run 可各自重试
+ */
+async function getSharedGeneration(
+  cache: GenerationCache,
+  key: string,
+  run: () => Promise<EvaluateResponse>,
+  retryCount: number
+): Promise<GenerationResult> {
+  const existing = cache.get(key);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<GenerationResult> => {
+    const result = await runWithRetry(run, retryCount);
+    if (!result.ok) return { ok: false, error: result.error, attempts: result.attempts };
+    return {
+      ok: true,
+      value: {
+        output: result.value.rawModelOutput || '',
+        latencyMs: result.value.latencyMs || 0,
+        attempts: result.attempts,
+      },
+    };
+  })();
+  cache.set(key, promise);
+
+  // 失败不缓存：删除条目，其他 run 的后续尝试可以重新发起生成
+  promise.then((result) => {
+    if (!result.ok && cache.get(key) === promise) cache.delete(key);
+  });
+
+  return promise;
+}
+
 type RunInput = {
   promptId: string;
   promptVersionId?: string | null;
@@ -201,6 +266,8 @@ type RunInput = {
   concurrency: number;
   retryCount: number;
   reasoningEffort?: ReasoningEffort | null;
+  /** 矩阵批次共享生成缓存：同一生成配置 + case 只生成一次，多个评测模型复用同一份回复 */
+  generationCache?: GenerationCache | null;
 };
 
 // ── 两步评测：第一步生成 + 第二步评审 ──
@@ -1084,17 +1151,38 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           throttledRefresh.schedule();
           return;
         }
-        const genRetry = await runWithRetry(
-          () => runEvaluation({
-            model: input.generatorModel,
-            systemPrompt: resolveGeneratorSystemPrompt(input),
-            messages: generatorMessages,
-            reasoningEffort: input.reasoningEffort || undefined,
-            shouldAbort: cancelProbe,
-          }),
-          input.retryCount,
-          onRetry
-        );
+        let genRetry: { ok: true; value: EvaluateResponse; attempts: number } | { ok: false; error: unknown; attempts: number };
+        if (input.generationCache) {
+          // 矩阵批次共享生成：同一生成配置 + case 只生成一次，多个评测模型复用同一份回复。
+          // 共享生成不带 run 级 shouldAbort——单个 run 停止不应中止整批共享生成，
+          // run 级停止由生成前后的 isRunCancelled 检查点处理。
+          const shared = await getSharedGeneration(
+            input.generationCache,
+            generationCacheKey(input, item),
+            () => runEvaluation({
+              model: input.generatorModel,
+              systemPrompt: resolveGeneratorSystemPrompt(input),
+              messages: generatorMessages,
+              reasoningEffort: input.reasoningEffort || undefined,
+            }),
+            input.retryCount
+          );
+          genRetry = shared.ok
+            ? { ok: true, value: { model: input.generatorModel, rawModelOutput: shared.value.output, latencyMs: shared.value.latencyMs }, attempts: shared.value.attempts }
+            : { ok: false, error: shared.error, attempts: shared.attempts };
+        } else {
+          genRetry = await runWithRetry(
+            () => runEvaluation({
+              model: input.generatorModel,
+              systemPrompt: resolveGeneratorSystemPrompt(input),
+              messages: generatorMessages,
+              reasoningEffort: input.reasoningEffort || undefined,
+              shouldAbort: cancelProbe,
+            }),
+            input.retryCount,
+            onRetry
+          );
+        }
 
         if (!genRetry.ok) {
           // 限流队列里被「停止运行」中止：算跳过，不算失败
