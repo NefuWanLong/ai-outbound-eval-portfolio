@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 
 export async function GET() {
+  // Safe DB schema migration and TEXT alignment for manual verdict and counts
   try {
     const results: string[] = [];
 
