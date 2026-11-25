@@ -349,10 +349,14 @@ export interface EvaluationRunItemRecord {
   /** 第二步评测模型收到的用户消息输入（读取时按 case 数据重建展示） */
   judgeInput?: string | null;
   predictedLabel: string | null;
-  /** 最终判定：只取第二步评审结论；没有评审结论即为 null（展示为「/ 无法评测」） */
+  /** 最终判定：只取第二步评审结论；若有人工核验则优先取人工核验结论；没有评审结论即为 null（展示为「/ 无法评测」） */
   matched: boolean | null;
-  /** 判定来源：judge = 第二步评审结论；null = 无评审结论（第一步文本比对仅作参考，不参与判定） */
-  matchedBy: 'judge' | null;
+  /** 判定来源：judge = 第二步评审结论；manual = 人工核验结论；null = 无评审结论（第一步文本比对仅作参考，不参与判定） */
+  matchedBy: 'judge' | 'manual' | null;
+  /** 人工判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 */
+  manualVerdictCode?: '1' | '0' | '-1' | '/' | null;
+  /** 人工纠偏备注 */
+  manualComment?: string | null;
   status: RunItemStatus;
   latencyMs: number | null;
   errorMessage: string | null;

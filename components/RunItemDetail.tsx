@@ -76,7 +76,11 @@ export type RunItemDetailData = {
   judgeReason?: string | null;
   judgeInput?: string | null;
   matched: boolean | null;
-  matchedBy?: 'judge' | null;
+  matchedBy?: 'judge' | 'manual' | null;
+  /** 人工核验判定码 */
+  manualVerdictCode?: VerdictCode | null;
+  /** 人工纠偏备注 */
+  manualComment?: string | null;
   status: string;
   latencyMs: number | null;
   errorMessage: string | null;
@@ -304,6 +308,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
             {item.status === 'skipped' ? <SkippedBadge /> : <VerdictBadge code={itemVerdictCode(item)} />}
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
             {item.matchedBy === 'judge' && <Badge tone="blue">评审结论判定</Badge>}
+            {item.matchedBy === 'manual' && <Badge tone="green">人工核验纠偏</Badge>}
             <Badge tone="purple">Judge</Badge>
           </div>
         </div>
@@ -670,6 +675,180 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
   </div>;
 }
 
+export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDetailData; runId?: string; onUpdate?: (item: RunItemDetailData) => void }) {
+  const [verdict, setVerdict] = useState<VerdictCode | null>(null);
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    setVerdict(item.manualVerdictCode || null);
+    setComment(item.manualComment || '');
+    setError('');
+    setSuccess(false);
+  }, [item.id, item.manualVerdictCode, item.manualComment]);
+
+  if (!runId) return null;
+
+  const hasChanges = verdict !== (item.manualVerdictCode || null) || comment !== (item.manualComment || '');
+
+  async function handleSave() {
+    setSubmitting(true);
+    setError('');
+    setSuccess(false);
+    try {
+      const res = await fetch(`/api/runs/${runId}/case/${item.caseId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          manualVerdict: verdict,
+          manualComment: comment.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存失败');
+      setSuccess(true);
+      if (onUpdate && data.item) {
+        onUpdate(data.item);
+      }
+    } catch (err: any) {
+      setError(err.message || '保存失败');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleClear() {
+    setSubmitting(true);
+    setError('');
+    setSuccess(false);
+    try {
+      const res = await fetch(`/api/runs/${runId}/case/${item.caseId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          manualVerdict: null,
+          manualComment: null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '清除失败');
+      setVerdict(null);
+      setComment('');
+      setSuccess(true);
+      if (onUpdate && data.item) {
+        onUpdate(data.item);
+      }
+    } catch (err: any) {
+      setError(err.message || '清除失败');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <section className="rounded-xl border border-blue-200 bg-blue-50/20 p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+            <Sparkles className="h-4 w-4 text-blue-500" />
+            人工核验与纠偏
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">可以手动修正该 Case 的最终判定，修正后的结果将优先用于通过率统计。</p>
+        </div>
+        {item.matchedBy === 'manual' && (
+          <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/10">
+            已人工核验
+          </span>
+        )}
+      </div>
+
+      <div className="space-y-4">
+        <div>
+          <label className="block text-xs font-bold text-slate-500 mb-2">核验判定码</label>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(['1', '0', '-1', '/'] as VerdictCode[]).map((code) => {
+              const meta = VERDICT_META[code];
+              const isSelected = verdict === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => {
+                    setVerdict(code);
+                    setSuccess(false);
+                  }}
+                  className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-center transition-all ${
+                    isSelected
+                      ? `${meta.badge} ring-2 ring-offset-1`
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <VerdictIcon code={code} className="h-4 w-4 mb-1" />
+                  <span className="text-xs font-bold">{code} · {meta.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold text-slate-500 mb-1.5">纠偏备注</label>
+          <textarea
+            value={comment}
+            onChange={(e) => {
+              setComment(e.target.value);
+              setSuccess(false);
+            }}
+            placeholder="填写人工核验的理由或说明（可选）..."
+            rows={2}
+            className="w-full rounded-xl border border-slate-200 p-2.5 text-sm outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <div className="flex items-center gap-2">
+            {error && (
+              <span className="text-xs font-semibold text-rose-600">
+                {error}
+              </span>
+            )}
+            {success && (
+              <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                核验结果已同步并重算通过率
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {item.matchedBy === 'manual' && (
+              <button
+                type="button"
+                onClick={handleClear}
+                disabled={submitting}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                撤销核验
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={submitting || !verdict || !hasChanges}
+              className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white transition disabled:opacity-50 disabled:cursor-not-allowed ${
+                hasChanges ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-400'
+              }`}
+            >
+              {submitting ? '正在保存...' : '保存核验结果'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /**
  * 运行详情 · 单 case 完整视图（重测面板 + case 详情）。
  * run 由调用方提供（整页已加载，或按需 fetch 单 case API 后传入）。
@@ -678,6 +857,7 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
 export function RunItemDetailView({ item, run, runId, onOverwrite }: { item: RunItemDetailData; run: RunSummary; runId?: string; onOverwrite?: (item: RunItemDetailData) => void }) {
   return <div className="space-y-5">
     <RetestPanel caseId={item.caseId} run={run} runId={runId} onOverwrite={onOverwrite} />
+    <ManualVerdictPanel item={item} runId={runId} onUpdate={onOverwrite} />
     <CaseConversation item={item} useGenerator={run.useGenerator !== false} />
   </div>;
 }

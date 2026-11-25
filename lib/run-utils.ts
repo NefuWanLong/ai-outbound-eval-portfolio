@@ -888,10 +888,10 @@ async function getRunnableCases(input: RunInput) {
 }
 
 export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed' | 'cancelled') {
-  // 判定码：新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推，
+  // 判定码：优先读人工核验 manual_verdict；其次新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推，
   // 保证解析器升级后老 run 的统计口径与新数据一致。
-  // 两者都没有 = 没有评审结论 → `/` 无法评测（与读取路径 resolveItemVerdict 一致）。
-  const codeExpr = `coalesce(judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
+  // 三者都没有 = 没有评审结论 → `/` 无法评测（与读取路径 resolveItemVerdict 一致）。
+  const codeExpr = `coalesce(manual_verdict::text, judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
   const counts = await queryOne<Record<string, unknown>>(
     `select
        count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '1')::int as matched_cases,
@@ -1594,7 +1594,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
 export function resolveItemVerdict(row: Record<string, unknown>): {
   code: VerdictCode;
   matched: boolean | null;
-  matchedBy: 'judge' | null;
+  matchedBy: 'judge' | 'manual' | null;
   judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null;
   judgeOutput: string | null;
 } {
@@ -1603,6 +1603,20 @@ export function resolveItemVerdict(row: Record<string, unknown>): {
   const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
   const stored = row.matched === null || row.matched === undefined ? null : row.matched === true;
   const storedCode = isVerdictCode(row.judge_verdict) ? row.judge_verdict : null;
+
+  // ── 人工核验/纠偏结论优先 ──
+  if (row.manual_verdict !== null && row.manual_verdict !== undefined) {
+    const manualCode = coerceVerdictCode(row.manual_verdict);
+    if (manualCode !== null) {
+      return {
+        code: manualCode,
+        matched: codeToMatched(manualCode),
+        matchedBy: 'manual',
+        judgeVerdict,
+        judgeOutput,
+      };
+    }
+  }
 
   // parse_failed = 写库当时的解析器认不出评审输出。解析器会持续升级（如补词表、
   // 兼容伪 JSON），历史 judge_output 完整入库，读取时必须先用**当前解析器**重判——
@@ -1654,6 +1668,8 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
     predictedLabel: row.predicted_label ? String(row.predicted_label) : null,
     matched,
     matchedBy,
+    manualVerdictCode: row.manual_verdict !== null && row.manual_verdict !== undefined ? coerceVerdictCode(row.manual_verdict) : null,
+    manualComment: row.manual_comment ? String(row.manual_comment) : null,
     status: row.status as EvaluationRunItemRecord['status'],
     latencyMs: row.latency_ms === null ? null : Number(row.latency_ms),
     errorMessage: row.error_message ? String(row.error_message) : null,

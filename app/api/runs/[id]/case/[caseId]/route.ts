@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { queryOne } from '@/lib/db';
-import { buildGeneratorMessages, buildJudgeInput, mapRunItem, toRunRecord } from '@/lib/run-utils';
+import { queryOne, query } from '@/lib/db';
+import { buildGeneratorMessages, buildJudgeInput, mapRunItem, toRunRecord, refreshRunCounts } from '@/lib/run-utils';
 import { guardMember } from '@/lib/current-user';
 import { normalizeGeneratorFieldVisibility, type DialogueMessage } from '@/lib/prompt-eval-types';
 
@@ -137,5 +137,52 @@ export async function GET(
       caseStatus: row.case_status ? String(row.case_status) : null,
       caseTestable: row.case_testable === true,
     },
+  });
+}
+
+/**
+ * 人工核验模型评测结果，纠偏通过率
+ */
+export async function PATCH(
+  request: Request,
+  { params }: { params: Promise<{ id: string; caseId: string }> }
+) {
+  const denied = await guardMember(request);
+  if (denied) return denied;
+
+  const { id, caseId } = await params;
+  const body = await request.json().catch(() => ({}));
+  const { manualVerdict, manualComment } = body;
+
+  const item = await queryOne<{ id: string }>(
+    'select id from jotl97ayswo1_evaluation_run_items where run_id = $1 and case_id = $2 limit 1',
+    [id, caseId]
+  );
+  if (!item) return NextResponse.json({ error: '该 run 下没有这个 case 的明细' }, { status: 404 });
+
+  await query(
+    `update jotl97ayswo1_evaluation_run_items set
+       manual_verdict = $2,
+       manual_comment = $3
+     where id = $1`,
+    [
+      item.id,
+      manualVerdict !== undefined && manualVerdict !== null ? Number(manualVerdict) : null,
+      manualComment !== undefined && manualComment !== null ? String(manualComment) : null,
+    ]
+  );
+
+  // 重算判定分布（由于人工纠偏更新了统计值和通过率）
+  const run = await refreshRunCounts(id);
+
+  const updated = await queryOne<Record<string, unknown>>(
+    `select i.* from jotl97ayswo1_evaluation_run_items i where i.id = $1`,
+    [item.id]
+  );
+
+  return NextResponse.json({
+    success: true,
+    run,
+    item: updated ? { ...mapRunItem(updated) } : null,
   });
 }
