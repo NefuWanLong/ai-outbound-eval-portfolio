@@ -323,6 +323,9 @@ export interface EvaluationRunRecord {
   apiFailedCases: number;
   skippedCases: number;
   accuracy: number | null;
+  manualMatchedCases: number;
+  manualMismatchedCases: number;
+  manualAccuracy: number | null;
   skippedSummary: Record<string, number>;
   startedAt: string;
   finishedAt: string | null;

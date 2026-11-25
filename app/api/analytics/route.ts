@@ -110,6 +110,9 @@ export async function GET(request: Request) {
       apiFailed: number;
       actualCases: number;
       accuracy: number | null;
+      manualMatched: number;
+      manualMismatched: number;
+      manualAccuracy: number | null;
       startedAt: string | null;
       finishedAt: string | null;
     };
@@ -168,6 +171,9 @@ export async function GET(request: Request) {
         apiFailed: stats.apiFailedCases,
         actualCases: stats.actualCases,
         accuracy: accuracy(stats.matchedCases, stats.mismatchedCases),
+        manualMatched: stats.manualMatchedCases,
+        manualMismatched: stats.manualMismatchedCases,
+        manualAccuracy: stats.manualAccuracy,
         startedAt: row.started_at ? String(row.started_at) : null,
         finishedAt: row.finished_at ? String(row.finished_at) : null,
       });

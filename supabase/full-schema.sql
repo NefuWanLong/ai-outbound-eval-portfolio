@@ -206,6 +206,9 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   api_failed_cases integer not null default 0,
   skipped_cases integer not null default 0,
   accuracy numeric,
+  manual_matched_cases integer not null default 0,
+  manual_mismatched_cases integer not null default 0,
+  manual_accuracy numeric,
   skipped_summary jsonb not null default '{}'::jsonb,
   started_at timestamptz not null default now(),
   finished_at timestamptz
@@ -229,6 +232,8 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   predicted_label text,
   -- 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配
   matched boolean,
+  manual_verdict integer,
+  manual_comment text,
   status text not null default 'pending' check (status in ('pending', 'running', 'retrying', 'completed', 'failed', 'parse_failed', 'skipped')),
   latency_ms integer,
   error_message text,
@@ -315,3 +320,10 @@ on conflict (key) do nothing;
 
 -- 既有库升级：模型分类列（generator/eval/both）
 alter table jotl97ayswo1_model_settings add column if not exists model_categories jsonb not null default '{}'::jsonb;
+
+-- 既有库升级：人工核验与纠偏统计
+alter table jotl97ayswo1_evaluation_run_items add column if not exists manual_verdict integer;
+alter table jotl97ayswo1_evaluation_run_items add column if not exists manual_comment text;
+alter table jotl97ayswo1_evaluation_runs add column if not exists manual_matched_cases integer not null default 0;
+alter table jotl97ayswo1_evaluation_runs add column if not exists manual_mismatched_cases integer not null default 0;
+alter table jotl97ayswo1_evaluation_runs add column if not exists manual_accuracy numeric;

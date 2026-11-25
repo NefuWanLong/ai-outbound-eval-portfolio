@@ -162,6 +162,9 @@ function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
     apiFailedCases: Number(row.api_failed_cases),
     skippedCases: Number(row.skipped_cases),
     accuracy: row.accuracy === null ? null : Number(row.accuracy),
+    manualMatchedCases: Number(row.manual_matched_cases || 0),
+    manualMismatchedCases: Number(row.manual_mismatched_cases || 0),
+    manualAccuracy: row.manual_accuracy === null || row.manual_accuracy === undefined ? null : Number(row.manual_accuracy),
     skippedSummary: (row.skipped_summary as Record<string, number>) || {},
     startedAt: String(row.started_at),
     finishedAt: row.finished_at ? String(row.finished_at) : null,
@@ -888,15 +891,18 @@ async function getRunnableCases(input: RunInput) {
 }
 
 export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed' | 'cancelled') {
-  // 判定码：优先读人工核验 manual_verdict；其次新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推，
-  // 保证解析器升级后老 run 的统计口径与新数据一致。
-  // 三者都没有 = 没有评审结论 → `/` 无法评测（与读取路径 resolveItemVerdict 一致）。
-  const codeExpr = `coalesce(manual_verdict::text, judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
+  // AI 判定码：新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推
+  const aiCodeExpr = `coalesce(judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
+  // 最终/人工纠偏判定码：优先读人工核验 manual_verdict；其次读 judge_verdict/matched 反推
+  const manualCodeExpr = `coalesce(manual_verdict::text, judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
+
   const counts = await queryOne<Record<string, unknown>>(
     `select
-       count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '1')::int as matched_cases,
-       count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '0')::int as mismatched_cases,
-       count(*) filter (where status not in ('failed','parse_failed') and ${codeExpr} = '-1')::int as undecided_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and ${aiCodeExpr} = '1')::int as matched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and ${aiCodeExpr} = '0')::int as mismatched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and ${manualCodeExpr} = '1')::int as manual_matched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and ${manualCodeExpr} = '0')::int as manual_mismatched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and ${aiCodeExpr} = '-1')::int as undecided_cases,
        count(*) filter (where status = 'parse_failed' or (status not in ('failed','parse_failed','skipped') and judge_verdict is null and matched is null))::int as parse_failed_cases,
        count(*) filter (where status = 'failed')::int as api_failed_cases
      from jotl97ayswo1_evaluation_run_items where run_id = $1`,
@@ -908,9 +914,14 @@ export async function refreshRunCounts(runId: string, finalStatus?: 'completed' 
   const decisiveCases = matched + mismatched;
   const accuracy = decisiveCases > 0 ? matched / decisiveCases : null;
 
+  const manualMatched = Number(counts?.manual_matched_cases || 0);
+  const manualMismatched = Number(counts?.manual_mismatched_cases || 0);
+  const manualDecisiveCases = manualMatched + manualMismatched;
+  const manualAccuracy = manualDecisiveCases > 0 ? manualMatched / manualDecisiveCases : null;
+
   const updated = await queryOne<Record<string, unknown>>(
     `update jotl97ayswo1_evaluation_runs set
-      status = coalesce($9, status),
+      status = coalesce($12, status),
       actual_run_cases = $2,
       matched_cases = $3,
       mismatched_cases = $4,
@@ -918,9 +929,25 @@ export async function refreshRunCounts(runId: string, finalStatus?: 'completed' 
       api_failed_cases = $6,
       undecided_cases = $7,
       accuracy = $8,
-      finished_at = case when $9 is not null then now() else finished_at end
+      manual_matched_cases = $9,
+      manual_mismatched_cases = $10,
+      manual_accuracy = $11,
+      finished_at = case when $12 is not null then now() else finished_at end
      where id = $1 returning *`,
-    [runId, decisiveCases, matched, mismatched, Number(counts?.parse_failed_cases || 0), Number(counts?.api_failed_cases || 0), Number(counts?.undecided_cases || 0), accuracy, finalStatus || null]
+    [
+      runId,
+      decisiveCases,
+      matched,
+      mismatched,
+      Number(counts?.parse_failed_cases || 0),
+      Number(counts?.api_failed_cases || 0),
+      Number(counts?.undecided_cases || 0),
+      accuracy,
+      manualMatched,
+      manualMismatched,
+      manualAccuracy,
+      finalStatus || null
+    ]
   );
 
   return updated ? toRunRecord(updated) : null;
@@ -1591,6 +1618,57 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
  * 「-1 无法判断」是评审模型给出的明确结论（信息不足），与「/ 无法评测」不同：
  * 前者说明评测跑通了但没法下结论，后者说明压根没有可评的内容 / 调用失败 / 解析不出结论。
  */
+export function resolveItemAiVerdict(row: Record<string, unknown>): {
+  code: VerdictCode;
+  matched: boolean | null;
+  matchedBy: 'judge' | null;
+  judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null;
+  judgeOutput: string | null;
+} {
+  const judgeOutput = row.judge_output ? String(row.judge_output) : null;
+  const status = String(row.status || '');
+  const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
+  const stored = row.matched === null || row.matched === undefined ? null : row.matched === true;
+  const storedCode = isVerdictCode(row.judge_verdict) ? row.judge_verdict : null;
+
+  // parse_failed = 写库当时的解析器认不出评审输出。解析器会持续升级（如补词表、
+  // 兼容伪 JSON），历史 judge_output 完整入库，读取时必须先用**当前解析器**重判——
+  // 重判不出结论才落「/ 无法评测」。若在这里直接短路，解析器升级永远救不回历史数据。
+  if (status === 'failed') {
+    return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput };
+  }
+  if (judgeVerdict && judgeVerdict.code !== null) {
+    return {
+      code: judgeVerdict.code,
+      matched: codeToMatched(judgeVerdict.code),
+      matchedBy: 'judge',
+      judgeVerdict,
+      judgeOutput,
+    };
+  }
+  // 评审没给出结论：回退入库值（都是评审结论的存储形态）
+  if (storedCode !== null) {
+    return {
+      code: storedCode,
+      matched: codeToMatched(storedCode),
+      matchedBy: 'judge',
+      judgeVerdict,
+      judgeOutput,
+    };
+  }
+  if (stored !== null) {
+    const fallbackCode = stored ? '1' : '0';
+    return {
+      code: fallbackCode,
+      matched: stored,
+      matchedBy: 'judge',
+      judgeVerdict,
+      judgeOutput,
+    };
+  }
+  return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput };
+}
+
 export function resolveItemVerdict(row: Record<string, unknown>): {
   code: VerdictCode;
   matched: boolean | null;
@@ -1699,9 +1777,14 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
   /** 停止运行后未执行的 case（status='skipped'）：既不算判定，也不算无法评测 */
   skippedItems: number;
   accuracy: number | null;
+  manualMatchedCases: number;
+  manualMismatchedCases: number;
+  manualAccuracy: number | null;
 } {
   let matched = 0;
   let mismatched = 0;
+  let manualMatched = 0;
+  let manualMismatched = 0;
   let undecided = 0;
   let parseFailed = 0;
   let apiFailed = 0;
@@ -1720,13 +1803,20 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
     }
     // parse_failed 不再直接归桶：写库当时的解析器认不出 ≠ 现在认不出，
     // 统一口径走 resolveItemVerdict 让当前解析器重判（重判不出自然落 parseFailed）
-    const { code } = resolveItemVerdict(row);
-    if (code === '1') matched += 1;
-    else if (code === '0') mismatched += 1;
-    else if (code === '-1') undecided += 1; // -1 无法判断 → 不参与通过率分母
+    const aiRes = resolveItemAiVerdict(row);
+    if (aiRes.code === '1') matched += 1;
+    else if (aiRes.code === '0') mismatched += 1;
+    else if (aiRes.code === '-1') undecided += 1; // -1 无法判断 → 不参与通过率分母
     else parseFailed += 1; // '/' 无法评测（没有评审结论 / 解析不出判定码）
+
+    // 最终/纠偏判定统计
+    const manualRes = resolveItemVerdict(row);
+    if (manualRes.code === '1') manualMatched += 1;
+    else if (manualRes.code === '0') manualMismatched += 1;
   }
   const decisive = matched + mismatched;
+  const manualDecisive = manualMatched + manualMismatched;
+
   return {
     actualCases: matched + mismatched + undecided + parseFailed + apiFailed,
     matchedCases: matched,
@@ -1737,6 +1827,9 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
     apiFailedCases: apiFailed,
     skippedItems: skipped,
     accuracy: decisive > 0 ? matched / decisive : null,
+    manualMatchedCases: manualMatched,
+    manualMismatchedCases: manualMismatched,
+    manualAccuracy: manualDecisive > 0 ? manualMatched / manualDecisive : null,
   };
 }
 

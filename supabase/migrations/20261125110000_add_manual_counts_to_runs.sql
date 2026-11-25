@@ -1,0 +1,4 @@
+ALTER TABLE jotl97ayswo1_evaluation_runs
+ADD COLUMN IF NOT EXISTS manual_matched_cases INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN IF NOT EXISTS manual_mismatched_cases INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN IF NOT EXISTS manual_accuracy NUMERIC;

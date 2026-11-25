@@ -36,6 +36,9 @@ type RunRow = {
   apiFailed: number;
   actualCases: number;
   accuracy: number | null;
+  manualMatched: number;
+  manualMismatched: number;
+  manualAccuracy: number | null;
   startedAt: string | null;
   finishedAt: string | null;
 };
@@ -569,9 +572,26 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
                         <span className="text-slate-300">-</span>
                       )}
                     </td>
-                    <td className="px-5 py-3"><AccuracyBar value={r.accuracy} /></td>
-                    <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">{r.matched}</td>
-                    <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">{r.mismatched}</td>
+                    <td className="px-5 py-3">
+                      <AccuracyBar value={r.accuracy} />
+                      {r.manualAccuracy !== null && r.manualAccuracy !== r.accuracy && (
+                        <div className="mt-1 flex items-center gap-1 text-[10px] text-emerald-600 font-semibold" title="人工纠偏后最终通过率">
+                          <span className="rounded bg-emerald-50 px-1 py-0.5">纠偏：{formatAccuracy(r.manualAccuracy)}</span>
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">
+                      {r.matched}
+                      {r.manualMatched !== r.matched && (
+                        <div className="text-[10px] text-emerald-600 font-semibold">({r.manualMatched})</div>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">
+                      {r.mismatched}
+                      {r.manualMismatched !== r.mismatched && (
+                        <div className="text-[10px] text-rose-600 font-semibold">({r.manualMismatched})</div>
+                      )}
+                    </td>
                     <td className="px-5 py-3 text-right font-semibold text-amber-600 tabular-nums">{r.undecided}</td>
                     <td className="px-5 py-3 text-right text-slate-400 tabular-nums" title={`解析失败 ${r.parseFailed} / API 失败 ${r.apiFailed}`}>{r.parseFailed + r.apiFailed}</td>
                     <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
