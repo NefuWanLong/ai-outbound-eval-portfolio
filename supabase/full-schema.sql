@@ -232,7 +232,7 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   predicted_label text,
   -- 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配
   matched boolean,
-  manual_verdict integer,
+  manual_verdict text,
   manual_comment text,
   status text not null default 'pending' check (status in ('pending', 'running', 'retrying', 'completed', 'failed', 'parse_failed', 'skipped')),
   latency_ms integer,
@@ -322,7 +322,7 @@ on conflict (key) do nothing;
 alter table jotl97ayswo1_model_settings add column if not exists model_categories jsonb not null default '{}'::jsonb;
 
 -- 既有库升级：人工核验与纠偏统计
-alter table jotl97ayswo1_evaluation_run_items add column if not exists manual_verdict integer;
+alter table jotl97ayswo1_evaluation_run_items add column if not exists manual_verdict text;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists manual_comment text;
 alter table jotl97ayswo1_evaluation_runs add column if not exists manual_matched_cases integer not null default 0;
 alter table jotl97ayswo1_evaluation_runs add column if not exists manual_mismatched_cases integer not null default 0;

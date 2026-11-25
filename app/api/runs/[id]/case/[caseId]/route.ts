@@ -167,7 +167,7 @@ export async function PATCH(
      where id = $1`,
     [
       item.id,
-      manualVerdict !== undefined && manualVerdict !== null ? Number(manualVerdict) : null,
+      manualVerdict !== undefined && manualVerdict !== null ? String(manualVerdict) : null,
       manualComment !== undefined && manualComment !== null ? String(manualComment) : null,
     ]
   );

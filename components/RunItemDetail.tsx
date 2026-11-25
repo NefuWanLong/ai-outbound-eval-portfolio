@@ -706,8 +706,13 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
           manualComment: comment.trim() || null,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '保存失败');
+      let data: any = null;
+      try {
+        data = await res.json();
+      } catch {
+        // body is not valid JSON
+      }
+      if (!res.ok) throw new Error(data?.error || '保存失败');
       setSuccess(true);
       if (onUpdate && data.item) {
         onUpdate(data.item);
@@ -732,8 +737,13 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
           manualComment: null,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '清除失败');
+      let data: any = null;
+      try {
+        data = await res.json();
+      } catch {
+        // body is not valid JSON
+      }
+      if (!res.ok) throw new Error(data?.error || '清除失败');
       setVerdict(null);
       setComment('');
       setSuccess(true);
