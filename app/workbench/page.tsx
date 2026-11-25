@@ -1880,7 +1880,7 @@ export default function WorkbenchPage() {
                         </div>
                       </div>
 
-                      <div className="max-h-44 overflow-auto p-2">
+                      <div className="p-2">
                         {modelsLoading && availableModels.length === 0 ? (
                           <div className="px-3 py-4 text-center text-[11px] text-slate-400">正在从模型平台加载模型…</div>
                         ) : modelsError ? (
