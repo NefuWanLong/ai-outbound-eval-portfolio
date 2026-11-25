@@ -163,7 +163,8 @@ check('空串 Key：模型迁到「原地址 + 全局 Key」的接入点，原�
 check('模型迁走后原接入点保留（Key 不丢；清单为空 = 纯自动发现）', c7[2].apiKey === 'k-nlp' && c7[2].models.length === 0 && c7[2].name === '生成网关');
 // 再清掉地址 → 有效配置 = 默认接入点 → 回到默认接入点
 const c7c = applyEndpointParams(c7, { customModels: [{ id: 'ai-call', baseUrl: '' }] });
-check('再清除地址 → 有效配置 = 默认接入点 → 回到默认接入点清单', c7c.length === 3 && c7c[0].models.some((m) => m.id === 'ai-call') && !c7c.slice(1).some((e) => e.models.some((m) => m.id === 'ai-call')), c7c);
+check('再清除地址 → 有效配置 = 默认接入点 → 回到默认接入点清单', c7c.length === 2 && c7c[0].models.some((m) => m.id === 'ai-call') && !c7c.slice(1).some((e) => e.models.some((m) => m.id === 'ai-call')), c7c);
+check('模型迁走后，上一步自动建的「nlp + 全局 Key」接入点被清理；显式建的生成网关（Key 保留）不受影响', c7c.length === 2 && c7c[1].apiKey === 'k-nlp' && c7c[1].name === '生成网关', c7c);
 const c7d = applyEndpointParams(base, { customModels: [{ id: 'ai-call', baseUrl: 'https://moved.example/v1' }] });
 check('只改独立地址 → Key 保持、迁到新接入点、原接入点移除', c7d.length === 3 && !c7d[2].models.some((m) => m.id === 'ai-call') && c7d[1].baseUrl === 'https://moved.example/v1' && c7d[1].apiKey === 'k-nlp' && c7d[1].models[0].id === 'ai-call', c7d);
 const c7e = applyEndpointParams(base, { customModels: [{ id: 'a', baseUrl: 'https://model.zhenguanyu.com/v1', apiKey: 'sk-global' }] });

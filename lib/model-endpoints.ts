@@ -25,6 +25,11 @@ export type ModelApiEndpoint = {
   isDefault?: boolean;
   /** 限流档位：global = 保守档（已知 60 RPM 硬限流），dedicated = 宽松档 */
   rateLimitTier: RateLimitTier;
+  /**
+   * 由旧参数（customModels）找不到现成接入点时自动新建的标记。这类接入点在模型全部迁走后会被自动清理；
+   * 用户显式创建的接入点没有此标记，永远不会被自动删除。
+   */
+  autoCreated?: true;
 };
 
 export const DEFAULT_ENDPOINT_ID = 'default';
@@ -131,6 +136,7 @@ export function parseStoredEndpoints(value: unknown): ModelApiEndpoint[] {
       apiKey: str(raw?.apiKey),
       models: parseEndpointModels(raw?.models) ?? [],
       ...(raw?.isDefault === true ? { isDefault: true } : {}),
+      ...(raw?.autoCreated === true ? { autoCreated: true as const } : {}),
       rateLimitTier: isRateLimitTier(raw?.rateLimitTier) ? raw.rateLimitTier : 'dedicated',
     });
   }
@@ -283,6 +289,7 @@ export type RawEndpointPatch = {
   models?: unknown;
   isDefault?: unknown;
   rateLimitTier?: unknown;
+  autoCreated?: unknown;
 };
 
 /**
@@ -323,6 +330,7 @@ export function mergeEndpoint(
   if (raw.isDefault === true) next.isDefault = true;
   else if (raw.isDefault === false) delete next.isDefault;
   if (isRateLimitTier(raw.rateLimitTier)) next.rateLimitTier = raw.rateLimitTier;
+  if (raw.autoCreated === true) next.autoCreated = true;
 
   const copy = current.slice();
   if (index >= 0) copy[index] = next;
@@ -349,7 +357,7 @@ function upsertModelEntry(models: EndpointModel[], modelId: string, name: string
  *   - 模型现有归属：在默认接入点 → 无独立配置；在其它接入点 → 独立配置 = 该接入点的 (baseUrl, apiKey)
  *   - raw.baseUrl / raw.apiKey：不传 = 保持；null / 空串 = 清除（回退默认接入点的值）；非空 = 设置
  *   - 有效配置 (baseUrl, apiKey) 与默认接入点相同 → 默认接入点下的手动模型；
- *     否则归入配置完全相同的接入点，没有则新建独立接入点（插在默认接入点之后）
+ *     否则归入配置完全相同的接入点，没有则新建独立接入点（插在默认接入点之后，标记 autoCreated）
  *   - 一个模型只在一个接入点的清单里：落点变了就从原接入点移除（展示名跟着走）
  */
 function mergeLegacyCustomModel(current: ModelApiEndpoint[], raw: Record<string, unknown>): ModelApiEndpoint[] {
@@ -363,23 +371,39 @@ function mergeLegacyCustomModel(current: ModelApiEndpoint[], raw: Record<string,
   const ordered = fallback ? [fallback, ...current.filter((ep) => ep !== fallback)] : current;
   const owner = ordered.find((ep) => ep.models.some((item) => item.id === modelId));
   const onOwnEndpoint = owner !== undefined && owner !== fallback;
+  // 模型现有的展示名：迁接入点 / 只改地址或 Key 时要跟着走
+  const previousName = owner?.models.find((item) => item.id === modelId)?.name;
   // 不传 = 保持；null / 空串 = 清除
   const resolveOwn = (value: unknown, previous: string) => (value === undefined ? previous : value === null ? '' : str(value));
   const ownUrl = resolveOwn(raw.baseUrl, onOwnEndpoint ? owner.baseUrl : '');
   const ownKey = resolveOwn(raw.apiKey, onOwnEndpoint ? owner.apiKey : '');
   const baseUrl = ownUrl ? normalizeBaseUrl(ownUrl) : defaultUrl;
   const apiKey = ownKey || defaultKey;
-  const name = raw.name === undefined ? undefined : str(raw.name);
+  // 展示名：不传 = 沿用现有的（新模型则无展示名）；传空串 = 清除
+  const name = raw.name === undefined ? previousName : str(raw.name);
 
   const target = current.find((ep) => ep.baseUrl === baseUrl && ep.apiKey === apiKey);
   // 落点变了 → 先从所有清单里摘掉（一个模型只归属一个接入点）；留在原接入点则原位更新
   const base = target === owner ? current : current.map((ep) => ({ ...ep, models: ep.models.filter((item) => item.id !== modelId) }));
-  if (target) return mergeEndpoint(base, { id: target.id, models: upsertModelEntry(target.models, modelId, name) });
-  return mergeEndpoint(
-    base,
-    { baseUrl, apiKey, models: upsertModelEntry([], modelId, name), rateLimitTier: 'dedicated' },
-    { insertAt: fallback ? 1 : 0 }
+  if (target) {
+    return pruneAutoCreatedEndpoints(mergeEndpoint(base, { id: target.id, models: upsertModelEntry(target.models, modelId, name) }));
+  }
+  // 旧参数找不到现成接入点时自动新建（带 autoCreated：模型日后再迁走、清单清空后可一并清理，避免每改一次地址就多一个空接入点）
+  return pruneAutoCreatedEndpoints(
+    mergeEndpoint(
+      base,
+      { baseUrl, apiKey, models: upsertModelEntry([], modelId, name), rateLimitTier: 'dedicated', autoCreated: true },
+      { insertAt: fallback ? 1 : 0 }
+    )
   );
+}
+
+/**
+ * 清理由旧参数自动新建、且模型已全部迁走的接入点（见 mergeLegacyCustomModel）。
+ * 仍持有模型的、或用户显式创建的接入点不受影响。
+ */
+function pruneAutoCreatedEndpoints(endpoints: ModelApiEndpoint[]): ModelApiEndpoint[] {
+  return endpoints.filter((ep) => !(ep.autoCreated === true && ep.models.length === 0));
 }
 
 /** 写入参数：字段「不传 = 不修改」 */

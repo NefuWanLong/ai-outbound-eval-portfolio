@@ -28,9 +28,23 @@ async function stored(): Promise<StoredRow> {
   return row as StoredRow;
 }
 
+/** 调试输出用：接入点列表只保留结构信息，绝不打印 Key 明文 */
+function shape(eps: unknown): string {
+  return JSON.stringify(
+    (Array.isArray(eps) ? eps : []).map((ep) => ({
+      id: ep.id,
+      baseUrl: ep.baseUrl,
+      keyLen: typeof ep.apiKey === 'string' ? ep.apiKey.length : 0,
+      models: Array.isArray(ep.models) ? ep.models.map((m: { id: string }) => m.id) : [],
+      isDefault: ep.isDefault === true,
+      autoCreated: ep.autoCreated === true,
+    }))
+  );
+}
+
 async function main() {
   const snap = await loadModelSettingsSnapshot();
-  console.log('快照（真实配置）api_endpoints:', JSON.stringify(snap.apiEndpoints), '| custom_models 条数:', Array.isArray(snap.customModels) ? snap.customModels.length : 'n/a');
+  console.log('快照（真实配置）api_endpoints（脱敏）:', shape(snap.apiEndpoints), '| custom_models 条数:', Array.isArray(snap.customModels) ? snap.customModels.length : 'n/a');
   try {
     resetModelGatewayCache();
 
@@ -72,7 +86,7 @@ async function main() {
     s = await effective();
     const mergeA = s.customModels.find((m) => m.id === 'merge-a');
     check('同 id 更新展示名', mergeA?.name === 'A改名');
-    check('改名不丢其他模型', s.endpoints.flatMap((ep) => ep.models.map((m) => m.id)).length === 4);
+    check('改名不丢其他模型', ['merge-a', 'merge-b', 'merge-c'].every((id) => s.endpoints.flatMap((ep) => ep.models.map((m) => m.id)).includes(id)) && s.endpoints.flatMap((ep) => ep.models.map((m) => m.id)).length === 3);
     check('改名不丢独立 API 地址', mergeA?.baseUrl === 'https://merge.example/v1');
     check('改名不丢独立 API Key', mergeA?.apiKey === 'sk-m');
 
@@ -82,11 +96,12 @@ async function main() {
     check('独立 API 地址更新生效', mergeA2?.baseUrl === 'https://b.example/v1');
     check('改 URL 不丢独立 API Key', mergeA2?.apiKey === 'sk-m');
     check('改 URL 不丢展示名', mergeA2?.name === 'A改名');
+    check('改 URL 迁走后，旧参数自动建的空接入点被清理（不留孤儿）', !(await effective()).endpoints.some((ep) => ep.baseUrl === 'https://merge.example/v1'));
 
     // 2c. 空串 = 清除该字段：清掉独立 Key（回退全局），URL 仍在
     await upsertModelSettings({ customModels: [{ id: 'merge-a', apiKey: '' }] });
     const mergeA3 = (await effective()).customModels.find((m) => m.id === 'merge-a');
-    check('空串清除独立 API Key（旧列投影里不再带 apiKey）', mergeA3?.apiKey == null || mergeA3?.apiKey === '');
+    check('空串清除独立 API Key → 归入「原地址 + 全局 Key」的接入点', mergeA3?.baseUrl === 'https://b.example/v1' && mergeA3?.apiKey === 'sk-global');
     check('清 Key 不丢独立 API 地址', mergeA3?.baseUrl === 'https://b.example/v1');
     s = await effective();
     const afterClear = s.endpoints.find((ep) => ep.baseUrl === 'https://b.example/v1');
@@ -111,7 +126,10 @@ async function main() {
     await upsertModelSettings({ customModels: [{ id: 'only' }], customModelsReplace: true });
     s = await effective();
     check('整包替换生效（只剩 only）', s.endpoints.flatMap((ep) => ep.models.map((m) => m.id)).join(',') === 'only');
-    check('整包替换后接入点与 Key 保留', s.endpoints.length >= 3 && s.endpoints.some((ep) => ep.baseUrl === 'https://b.example/v1' && ep.apiKey === 'sk-global'));
+    // 接入点本身保留：显式建的 ep-a（含 Key）+ 默认接入点。「b.example + 全局 Key」那个是旧参数改地址时自动建的，
+    // 模型迁走后已按规则清理（见 2c），不应再出现。
+    check('整包替换后接入点与 Key 保留', s.endpoints.length === 2 && s.endpoints.some((ep) => ep.id === 'ep-a' && ep.baseUrl === 'https://a.example/v1' && ep.apiKey === 'sk-a'));
+    check('旧参数自动建、且已无模型的接入点已被清理', !s.endpoints.some((ep) => ep.baseUrl === 'https://b.example/v1'));
 
     // 6. 不传 customModels 时不动清单
     await upsertModelSettings({ disabledModels: ['keep-2'] });
@@ -125,7 +143,7 @@ async function main() {
     s = await effective();
     const added = s.endpoints.find((ep) => ep.baseUrl === 'https://new.example/v1');
     check('不带 id 新增接入点（地址归一化、tier=dedicated）', Boolean(added) && added?.rateLimitTier === 'dedicated' && added?.name === '新网关');
-    check('新增不影响已有接入点', s.endpoints.some((ep) => ep.baseUrl === 'https://b.example/v1'));
+    check('新增不影响已有接入点', s.endpoints.some((ep) => ep.id === 'ep-a' && ep.apiKey === 'sk-a'));
     check('新增接入点在旧列上不可见（无手动模型）', !s.customModels.some((m) => m.baseUrl === 'https://new.example/v1'));
 
     await upsertModelSettings({ apiEndpoints: [{ id: added!.id, apiKey: '' }] });
@@ -165,7 +183,7 @@ async function main() {
     await restoreModelSettingsSnapshot(snap);
     resetModelGatewayCache();
     const after = await stored();
-    console.log('已还原真实配置, api_endpoints:', JSON.stringify(after.api_endpoints), '| custom_models 条数:', Array.isArray(after.custom_models) ? after.custom_models.length : 'n/a');
+    console.log('已还原真实配置, api_endpoints（脱敏）:', shape(after.api_endpoints), '| custom_models 条数:', Array.isArray(after.custom_models) ? after.custom_models.length : 'n/a');
   }
   process.exit(failed === 0 ? 0 : 1);
 }

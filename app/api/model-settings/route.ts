@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
-import { queryOne } from '@/lib/db';
 import { guardAdmin } from '@/lib/current-user';
 import { upsertModelSettings } from '@/lib/model-settings-store';
 import { getModelApiSettings, isModelCategory, resetModelGatewayCache, type ModelCategory } from '@/lib/model-gateway';
-import type { ModelApiEndpoint } from '@/lib/model-endpoints';
+import { isRateLimitTier, type ModelApiEndpoint } from '@/lib/model-endpoints';
 
 /** API Key 脱敏：只露前缀和后 4 位，不下发明文 */
 function maskKey(key: string): string {
@@ -76,18 +75,20 @@ function toPublicCustomModels(
 
 /** 对外响应：新结构 apiEndpoints + 旧字段（既有页面 / 脚本仍可读） */
 async function publicSettings() {
-  const [row, effective] = await Promise.all([
-    queryOne<{ base_url: string | null; api_key: string | null }>(
-      `select base_url, api_key from jotl97ayswo1_model_settings where key = 'default'`
-    ),
-    // 强制绕过缓存：配置页保存后必须读到最新落库值
-    getModelApiSettings(true),
-  ]);
+  // 强制绕过缓存：配置页保存后必须读到最新落库值。
+  // 旧字段（baseUrl / keySource / customModels）全部由同一份接入点列表投影，保证一次响应内自洽
+  //（分开查旧列会在「写入恰好夹在两次查询之间」时拿到不同版本）。
+  const effective = await getModelApiSettings(true);
 
-  const dbKey = String(row?.api_key || '').trim();
   const envKey = (process.env.MODEL_API_KEY || '').trim();
+  const defaultEndpoint = effective.endpoints.find((ep) => ep.isDefault) ?? effective.endpoints[0];
+  const dbKey = effective.apiKey.trim();
   return {
     apiEndpoints: toPublicEndpoints(effective.endpoints),
+    // 默认接入点 id：兜底归属的那个（模型无法按清单 / 地址前缀归属时走它）
+    defaultEndpointId: defaultEndpoint?.id ?? '',
+    // 默认接入点的 Key 是否来自环境变量（库内没存 Key 时回退 env，配置页需提示「库内未保存」）
+    defaultKeyFromEnv: Boolean(defaultEndpoint) && !defaultEndpoint?.apiKey && Boolean(envKey),
     baseUrl: effective.baseUrl,
     keyMasked: maskKey(effective.apiKey),
     hasKey: Boolean(effective.apiKey),
@@ -182,6 +183,24 @@ export async function PUT(request: Request) {
       for (const key of ['id', 'name', 'baseUrl'] as const) {
         if (raw[key] !== undefined && raw[key] !== null && typeof raw[key] !== 'string') {
           return NextResponse.json({ error: `接入点字段 ${key} 必须是字符串` }, { status: 400 });
+        }
+      }
+      if (raw.rateLimitTier !== undefined && raw.rateLimitTier !== null && !isRateLimitTier(raw.rateLimitTier)) {
+        return NextResponse.json({ error: '限流档位仅支持 global（保守）/ dedicated（宽松）' }, { status: 400 });
+      }
+      if (raw.isDefault !== undefined && raw.isDefault !== null && typeof raw.isDefault !== 'boolean') {
+        return NextResponse.json({ error: '接入点字段 isDefault 必须是布尔值' }, { status: 400 });
+      }
+      // 手动清单传了就是整包替换：条目必须是对象且至少有模型 ID，防止 [{ "model": "x" }] 这类写错键名把清单清空
+      if (Array.isArray(raw.models)) {
+        for (const entry of raw.models as Array<Record<string, unknown> | null>) {
+          const modelId = String(entry?.id || '').trim();
+          if (!entry || typeof entry !== 'object' || !modelId) {
+            return NextResponse.json({ error: '手动模型清单的每一项必须是 { id, name? }，且 id 不能为空' }, { status: 400 });
+          }
+          if (entry.name !== undefined && entry.name !== null && typeof entry.name !== 'string') {
+            return NextResponse.json({ error: `模型 ${modelId} 的展示名必须是字符串` }, { status: 400 });
+          }
         }
       }
     }

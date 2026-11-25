@@ -311,9 +311,9 @@ create table if not exists jotl97ayswo1_model_settings (
   disabled_models jsonb not null default '[]'::jsonb,
   -- 模型分类：{ "model-xxx": "generator" | "eval" | "both" }，缺省 both（生成与测试均可用）
   model_categories jsonb not null default '{}'::jsonb,
-  -- API 接入点：[{ id, name, baseUrl, apiKey, models: [{ id, name? }], isDefault?, rateLimitTier? }]
-  -- '[]' = 尚未配置，应用层由 base_url / api_key / custom_models 投影；models=[] 表示走 GET /models 自动发现，
-  -- 非空 = 手动模型清单（跳过自动发现）
+  -- API 接入点：[{ id, name, baseUrl, apiKey, models: [{ id, name? }], isDefault?, rateLimitTier?, autoCreated? }]
+  -- '[]' = 尚未配置，应用层由 base_url / api_key / custom_models 投影。
+  -- models = 该接入点的手动模型清单；可用模型 = 手动清单 ∪ GET /models 自动发现（手动同 id 优先）
   api_endpoints jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
