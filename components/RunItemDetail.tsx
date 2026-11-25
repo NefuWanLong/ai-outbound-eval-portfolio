@@ -765,7 +765,7 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
             <Sparkles className="h-4 w-4 text-blue-500" />
             人工核验与纠偏
           </h3>
-          <p className="text-xs text-slate-500 mt-0.5">可以手动修正该 Case 的最终判定，修正后的结果将优先用于通过率统计。</p>
+          <p className="text-xs text-slate-500 mt-0.5">可以手动核验该 Case 的最终判定码（作为黄金标准），用来评估评测 Prompt 判定准确率。</p>
         </div>
         {item.matchedBy === 'manual' && (
           <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/10">
@@ -827,7 +827,7 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
             {success && (
               <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                核验结果已同步并重算通过率
+                核验结果已同步并重算评测准确率
               </span>
             )}
           </div>

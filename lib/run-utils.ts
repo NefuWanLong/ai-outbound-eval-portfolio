@@ -893,15 +893,13 @@ async function getRunnableCases(input: RunInput) {
 export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed' | 'cancelled') {
   // AI 判定码：新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推
   const aiCodeExpr = `coalesce(judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
-  // 最终/人工纠偏判定码：优先读人工核验 manual_verdict；其次读 judge_verdict/matched 反推
-  const manualCodeExpr = `coalesce(manual_verdict::text, judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
 
   const counts = await queryOne<Record<string, unknown>>(
     `select
        count(*) filter (where status not in ('failed','parse_failed') and ${aiCodeExpr} = '1')::int as matched_cases,
        count(*) filter (where status not in ('failed','parse_failed') and ${aiCodeExpr} = '0')::int as mismatched_cases,
-       count(*) filter (where status not in ('failed','parse_failed') and ${manualCodeExpr} = '1')::int as manual_matched_cases,
-       count(*) filter (where status not in ('failed','parse_failed') and ${manualCodeExpr} = '0')::int as manual_mismatched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and manual_verdict is not null and manual_verdict::text = ${aiCodeExpr})::int as manual_matched_cases,
+       count(*) filter (where status not in ('failed','parse_failed') and manual_verdict is not null and manual_verdict::text != ${aiCodeExpr})::int as manual_mismatched_cases,
        count(*) filter (where status not in ('failed','parse_failed') and ${aiCodeExpr} = '-1')::int as undecided_cases,
        count(*) filter (where status = 'parse_failed' or (status not in ('failed','parse_failed','skipped') and judge_verdict is null and matched is null))::int as parse_failed_cases,
        count(*) filter (where status = 'failed')::int as api_failed_cases
@@ -1809,10 +1807,17 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
     else if (aiRes.code === '-1') undecided += 1; // -1 无法判断 → 不参与通过率分母
     else parseFailed += 1; // '/' 无法评测（没有评审结论 / 解析不出判定码）
 
-    // 最终/纠偏判定统计
-    const manualRes = resolveItemVerdict(row);
-    if (manualRes.code === '1') manualMatched += 1;
-    else if (manualRes.code === '0') manualMismatched += 1;
+    // 评测模型的判定准确率（对比 AI 判定与人工核验判定）
+    if (row.manual_verdict !== null && row.manual_verdict !== undefined) {
+      const manualCode = coerceVerdictCode(row.manual_verdict);
+      if (manualCode !== null) {
+        if (manualCode === aiRes.code) {
+          manualMatched += 1;
+        } else {
+          manualMismatched += 1;
+        }
+      }
+    }
   }
   const decisive = matched + mismatched;
   const manualDecisive = manualMatched + manualMismatched;
