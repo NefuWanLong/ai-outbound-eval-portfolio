@@ -552,3 +552,7 @@
   - `scripts/test-retry-and-skip.ts` 增补「限流队列中被停止不重试」；`test-judge-verdict.ts` 仍全通过。
   - 真实网关压测：70 次并发调用 → 修复前 **16 × 429**，修复后 **0 × 429**（87s 内匀速完成）。
 - 验证：`npx tsc --noEmit` 0 错误；`pnpm run build` 通过；端到端小 run（2 prompt × 2 model，并发 3）跑通，无 429。
+
+## 2026-11-25 模型配置重构（API 接入点）
+- 完成调研：读取 model-gateway / model-settings-store / model-settings API / models 页面 / 测试路由 / 迁移与测试脚本；只读快照 dev 库 model_settings 现状（Key 已脱敏）。
+- 已写入 Phase 28 计划（expand-only 迁移 + 接入点解析 + 写入兼容投影 + 前端重构）。

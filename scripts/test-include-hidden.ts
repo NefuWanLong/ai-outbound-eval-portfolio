@@ -2,42 +2,14 @@
 // ⚠️ 会临时改写 model_settings，开始前先快照真实配置，结束（含失败）后严格还原快照，绝不硬编码清空。
 import { queryOne } from '../lib/db';
 import { listAvailableModels, resetModelGatewayCache } from '../lib/model-gateway';
-
-type Snapshot = { customModels: unknown; disabledModels: unknown; modelCategories: unknown };
-
-async function loadSnapshot(): Promise<Snapshot> {
-  const row = await queryOne<Record<string, unknown>>(
-    `select custom_models, disabled_models, model_categories from jotl97ayswo1_model_settings where key = 'default'`
-  );
-  return {
-    customModels: row?.custom_models ?? '[]',
-    disabledModels: row?.disabled_models ?? '[]',
-    modelCategories: row?.model_categories ?? '{}',
-  };
-}
-
-async function restoreSnapshot(snap: Snapshot) {
-  await queryOne(
-    `update jotl97ayswo1_model_settings
-     set custom_models = coalesce($1::jsonb, '[]'::jsonb),
-         disabled_models = coalesce($2::jsonb, '[]'::jsonb),
-         model_categories = coalesce($3::jsonb, '{}'::jsonb),
-         updated_at = now()
-     where key = 'default'`,
-    [
-      snap.customModels === undefined || snap.customModels === null ? null : JSON.stringify(snap.customModels),
-      snap.disabledModels === undefined || snap.disabledModels === null ? null : JSON.stringify(snap.disabledModels),
-      snap.modelCategories === undefined || snap.modelCategories === null ? null : JSON.stringify(snap.modelCategories),
-    ]
-  );
-  resetModelGatewayCache();
-}
+import { loadModelSettingsSnapshot, restoreModelSettingsSnapshot } from './_model-settings-snapshot';
 
 async function main() {
-  const snap = await loadSnapshot();
+  const snap = await loadModelSettingsSnapshot();
   try {
+    // 直接写旧列验证「旧列惰性投影」路径：api_endpoints 置空，接入点由 custom_models 投影而来
     await queryOne(
-      `update jotl97ayswo1_model_settings set custom_models = $1::jsonb, disabled_models = $2::jsonb, updated_at = now() where key = 'default'`,
+      `update jotl97ayswo1_model_settings set custom_models = $1::jsonb, api_endpoints = '[]'::jsonb, disabled_models = $2::jsonb, updated_at = now() where key = 'default'`,
       [JSON.stringify([{ id: 'model-test-a', name: '测试模型A' }, { id: 'model-test-b' }]), JSON.stringify(['model-test-b'])]
     );
     resetModelGatewayCache();
@@ -53,7 +25,7 @@ async function main() {
     console.log('visible model no flag:', withHidden.find((m) => m.id === 'model-test-a')?.disabled === undefined || withHidden.find((m) => m.id === 'model-test-a')?.disabled === false);
     console.log('PASS');
   } finally {
-    await restoreSnapshot(snap);
+    await restoreModelSettingsSnapshot(snap);
     console.log('restored original settings');
   }
 }

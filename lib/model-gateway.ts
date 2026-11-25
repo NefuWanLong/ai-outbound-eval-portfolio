@@ -1,5 +1,22 @@
 import { queryOne } from './db';
 import { acquireModelRequestSlot, resolveLimiterBucket } from './model-rate-limiter';
+import {
+  endpointsFromRow,
+  normalizeBaseUrl,
+  projectEndpointsToLegacyColumns,
+  type LegacyCustomModel,
+  type ModelApiEndpoint,
+} from './model-endpoints';
+
+// 接入点相关符号从 model-gateway 转发，既有调用方 `from '@/lib/model-gateway'` 无需改动。
+export {
+  normalizeBaseUrl,
+  endpointNameFromUrl,
+  DEFAULT_ENDPOINT_ID,
+  type EndpointModel,
+  type RateLimitTier,
+  type ModelApiEndpoint,
+} from './model-endpoints';
 
 export type CaseLabel = 'goodcase' | 'badcase' | 'unknown';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
@@ -82,17 +99,21 @@ export function parseCaseLabel(output: string): CaseLabel {
 
 // ---------------------------------------------------------------------------
 // 模型 API 配置：DB（jotl97ayswo1_model_settings）优先，环境变量兜底。
-// 可在「模型配置」页（/models）维护 API 地址、API Key、自定义/隐藏模型。
+// 可在「模型配置」页（/models）维护「API 接入点」列表（地址 + Key + 手动模型）、隐藏模型、分类。
+//
+// 接入点的两种来源（互斥，按 api_endpoints 是否为空判定）：
+//   * api_endpoints 非空 → 它是唯一真源。
+//   * api_endpoints 为空（尚未保存过 / env-only）→ 由旧列 base_url + api_key + custom_models
+//     在读取时惰性投影成接入点列表。旧列不搬数据，代码回滚后仍可读。
+//
+// 接入点的类型 / 解析 / 投影 / 合并等纯函数在 lib/model-endpoints.ts（写入层也用它）。
 // ---------------------------------------------------------------------------
 
-export type CustomModel = {
-  id: string;
-  name?: string;
-  /** 该模型独立的 API 地址；缺省回退全局配置 */
-  baseUrl?: string;
-  /** 该模型独立的 API Key；缺省回退全局配置 */
-  apiKey?: string;
-};
+/**
+ * @deprecated 旧结构的「自定义模型」。保留只为兼容既有调用方（API 响应 / 测试脚本），
+ * 新代码请使用 ModelApiEndpoint。baseUrl/apiKey 已迁移到接入点上。
+ */
+export type CustomModel = LegacyCustomModel;
 
 /**
  * 模型分类（两步评测）：
@@ -114,6 +135,12 @@ export function categoryAllows(category: ModelCategory, role: 'generator' | 'eva
 }
 
 export type ModelApiSettings = {
+  /** API 接入点列表（已解析，至少含一个默认接入点） */
+  endpoints: ModelApiEndpoint[];
+  /**
+   * 兼容视图：默认接入点的地址 / Key，以及非默认接入点手动模型扁平投影出的旧结构。
+   * 仅供既有调用方读取；写入请走 apiEndpoints / customModels 参数（写入层负责映射）。
+   */
   baseUrl: string;
   apiKey: string;
   customModels: CustomModel[];
@@ -124,44 +151,6 @@ export type ModelApiSettings = {
 
 const SETTINGS_CACHE_TTL_MS = 30_000;
 let settingsCache: { at: number; value: ModelApiSettings } | null = null;
-
-// 用户可能把完整端点（如 …/v1/chat/completions）填进 Base URL：先剥掉端点后缀得到 API 根，
-// 避免在端点后面再盲拼 /v1/models 导致 404。剥出的根原样使用（有的网关版本段不是 /v1）。
-const ENDPOINT_SUFFIXES = ['/chat/completions', '/messages', '/completions', '/responses', '/embeddings'];
-
-export function normalizeBaseUrl(configured: string) {
-  const trimmed = (configured || '').trim().replace(/\/+$/, '');
-  if (!trimmed) return 'https://model.zhenguanyu.com/v1';
-  const lower = trimmed.toLowerCase();
-  for (const suffix of ENDPOINT_SUFFIXES) {
-    if (lower.endsWith(suffix)) {
-      const root = trimmed.slice(0, trimmed.length - suffix.length).replace(/\/+$/, '');
-      return root || 'https://model.zhenguanyu.com/v1';
-    }
-  }
-  // 已带版本段（/v1、/v2…）→ 原样使用；否则按 OpenAI 惯例补 /v1
-  if (/\/v\d+$/i.test(trimmed)) return trimmed;
-  return `${trimmed}/v1`;
-}
-
-function parseCustomModels(value: unknown): CustomModel[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => {
-      const raw = item as { id?: unknown; name?: unknown; baseUrl?: unknown; apiKey?: unknown } | null;
-      const id = String(raw?.id || '').trim();
-      if (!id) return null;
-      const model: CustomModel = { id };
-      const name = String(raw?.name || '').trim();
-      if (name) model.name = name;
-      const baseUrl = String(raw?.baseUrl || '').trim();
-      if (baseUrl) model.baseUrl = baseUrl;
-      const apiKey = String(raw?.apiKey || '').trim();
-      if (apiKey) model.apiKey = apiKey;
-      return model;
-    })
-    .filter((item): item is CustomModel => item !== null);
-}
 
 function parseDisabledModels(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -178,35 +167,34 @@ function parseModelCategories(value: unknown): Record<string, ModelCategory> {
   return result;
 }
 
+/** 把 DB 行解析成生效配置：接入点列表见 endpointsFromRow（api_endpoints 非空取它，否则旧列投影） */
+export function settingsFromRow(row: Record<string, unknown> | null | undefined): ModelApiSettings {
+  const endpoints = endpointsFromRow(row);
+  const legacy = projectEndpointsToLegacyColumns(endpoints);
+  return {
+    endpoints,
+    baseUrl: legacy.baseUrl,
+    apiKey: legacy.apiKey,
+    customModels: legacy.customModels,
+    disabledModels: parseDisabledModels(row?.disabled_models),
+    modelCategories: parseModelCategories(row?.model_categories),
+  };
+}
+
 async function loadModelApiSettings(force = false): Promise<ModelApiSettings> {
   if (!force && settingsCache && Date.now() - settingsCache.at < SETTINGS_CACHE_TTL_MS) {
     return settingsCache.value;
   }
-  // env 兜底
-  let value: ModelApiSettings = {
-    baseUrl: normalizeBaseUrl(process.env.MODEL_BASE_URL || ''),
-    apiKey: (process.env.MODEL_API_KEY || '').trim(),
-    customModels: [],
-    disabledModels: [],
-    modelCategories: {},
-  };
+  let value: ModelApiSettings;
   try {
     const row = await queryOne<Record<string, unknown>>(
-      `select base_url, api_key, custom_models, disabled_models, model_categories from jotl97ayswo1_model_settings where key = 'default'`
+      `select base_url, api_key, custom_models, disabled_models, model_categories, api_endpoints
+         from jotl97ayswo1_model_settings where key = 'default'`
     );
-    if (row) {
-      const dbKey = String(row.api_key || '').trim();
-      value = {
-        // DB 为配置源；api_key 为空时回退 env（避免空 key 覆盖已有环境变量配置）
-        baseUrl: row.base_url ? normalizeBaseUrl(String(row.base_url)) : value.baseUrl,
-        apiKey: dbKey || value.apiKey,
-        customModels: parseCustomModels(row.custom_models),
-        disabledModels: parseDisabledModels(row.disabled_models),
-        modelCategories: parseModelCategories(row.model_categories),
-      };
-    }
+    value = settingsFromRow(row);
   } catch {
-    // 表不存在 / DB 不可用 → 沿用 env 兜底
+    // 表不存在 / 旧库没有 api_endpoints 列 / DB 不可用 → 沿用 env 兜底
+    value = settingsFromRow(null);
   }
   settingsCache = { at: Date.now(), value };
   return value;
@@ -223,34 +211,74 @@ export async function getModelApiSettings(force = false): Promise<ModelApiSettin
   return loadModelApiSettings(force);
 }
 
-async function requireApiConfig(): Promise<{ baseUrl: string; apiKey: string }> {
-  const settings = await loadModelApiSettings();
-  if (!settings.apiKey) {
-    throw new Error('模型 API Key 未配置：请到「模型配置」页填写 API Key（或在环境变量 MODEL_API_KEY 中配置）');
+export type ResolvedModelRoute = {
+  endpoint: ModelApiEndpoint;
+  baseUrl: string;
+  apiKey: string;
+  /** 该模型是如何归属到这个接入点的（诊断 / 提示文案用） */
+  match: 'manual' | 'prefix' | 'default';
+};
+
+/**
+ * 接入点路径前缀：https://host/api/svc/v1 → api/svc/
+ * 用于把「模型 ID 自带网关前缀」的模型归属到对应接入点（网关 /models 常这样返回模型 ID）。
+ */
+export function endpointPathPrefix(baseUrl: string): string {
+  try {
+    const { pathname } = new URL(baseUrl);
+    const segments = pathname.split('/').filter(Boolean);
+    // 末尾的版本段（v1/v2…）不参与前缀
+    if (segments.length > 0 && /^v\d+$/i.test(segments[segments.length - 1])) segments.pop();
+    return segments.length > 0 ? `${segments.join('/')}/` : '';
+  } catch {
+    return '';
   }
-  return { baseUrl: settings.baseUrl, apiKey: settings.apiKey };
 }
 
 /**
- * 按模型解析调用配置：自定义模型自带的 baseUrl / apiKey 优先，缺省回退全局配置。
- * 这样每个模型可以指向不同的网关（URL + Key），全局「API 配置」保存不会覆盖掉模型各自的配置。
+ * 按模型解析归属的接入点（纯函数，便于单测）：
+ *   1. 某接入点手动清单里显式列出了该模型 → 它（多个接入点都列出时取默认接入点优先，其次第一个）
+ *   2. 模型 ID 以某接入点的路径前缀开头 → 它（取最长前缀，最具体的优先）
+ *   3. 以上都不命中 → 默认接入点兜底
  */
-async function resolveApiConfigForModel(model: string): Promise<{ baseUrl: string; apiKey: string; dedicated: boolean }> {
+export function pickEndpointForModel(endpoints: ModelApiEndpoint[], model: string): ResolvedModelRoute {
+  const fallback = endpoints.find((ep) => ep.isDefault) ?? endpoints[0];
+  const manualHits = endpoints.filter((ep) => ep.models.some((item) => item.id === model));
+  const prefixHits = endpoints
+    .map((ep) => ({ ep, prefix: endpointPathPrefix(ep.baseUrl) }))
+    .filter((item) => item.prefix && model.startsWith(item.prefix))
+    .sort((a, b) => b.prefix.length - a.prefix.length);
+
+  const endpoint = manualHits.find((ep) => ep.isDefault) ?? manualHits[0] ?? prefixHits[0]?.ep ?? fallback;
+  const match: ResolvedModelRoute['match'] = manualHits.includes(endpoint)
+    ? 'manual'
+    : prefixHits.some((item) => item.ep === endpoint)
+      ? 'prefix'
+      : 'default';
+
+  return { endpoint, baseUrl: endpoint.baseUrl, apiKey: endpoint.apiKey, match };
+}
+
+export async function resolveEndpointForModel(model: string): Promise<ResolvedModelRoute> {
   const settings = await loadModelApiSettings();
-  const custom = settings.customModels.find((item) => item.id === model);
-  const ownBaseUrl = custom?.baseUrl?.trim();
-  const ownApiKey = custom?.apiKey?.trim();
-  const baseUrl = ownBaseUrl ? normalizeBaseUrl(ownBaseUrl) : settings.baseUrl;
-  const apiKey = ownApiKey || settings.apiKey;
-  // 自带 baseUrl 或 独立 Key 的模型 = 独立配额，限流用独立桶，别和全局网关互相挤占
-  const dedicated = Boolean(ownBaseUrl || ownApiKey);
+  return pickEndpointForModel(settings.endpoints, model);
+}
+
+/**
+ * 按模型解析调用配置。默认接入点没有 Key 时用 env 的 Key 兜底
+ * （env-only 部署 / 旧库从未保存过 Key 的场景）；非默认接入点必须显式配 Key。
+ */
+async function resolveApiConfigForModel(model: string): Promise<{ baseUrl: string; apiKey: string; dedicated: boolean; endpoint: ModelApiEndpoint }> {
+  const settings = await loadModelApiSettings();
+  const { endpoint } = pickEndpointForModel(settings.endpoints, model);
+  const apiKey = effectiveEndpointApiKey(endpoint);
   if (!apiKey) {
-    if (ownBaseUrl || ownApiKey) {
-      throw new Error(`模型 ${model} 未配置 API Key：请到「模型配置」页为该模型填写 API Key`);
-    }
-    throw new Error('模型 API Key 未配置：请到「模型配置」页填写 API Key（或在环境变量 MODEL_API_KEY 中配置）');
+    const where = endpoint.isDefault
+      ? `请到「模型配置」页为接入点「${endpoint.name}」填写 API Key（或在环境变量 MODEL_API_KEY 中配置）`
+      : `请到「模型配置」页为接入点「${endpoint.name}」填写 API Key`;
+    throw new Error(`模型 ${model} 归属的接入点未配置 API Key：${where}`);
   }
-  return { baseUrl, apiKey, dedicated };
+  return { baseUrl: endpoint.baseUrl, apiKey, dedicated: endpoint.rateLimitTier === 'dedicated', endpoint };
 }
 
 const REQUEST_TIMEOUT_MS = Number(process.env.MODEL_REQUEST_TIMEOUT_MS) || 120_000;
@@ -351,10 +379,22 @@ export type AvailableModel = {
   disabled?: boolean;
   /** 模型分类：generator（仅生成）/ eval（仅测试）/ both（缺省） */
   category: ModelCategory;
+  /** 归属的 API 接入点（调用时按它路由） */
+  endpointId: string;
+  /** manual = 接入点手动清单里列出；discovered = 该接入点 GET /models 自动发现 */
+  source: 'manual' | 'discovered';
 };
 
+/**
+ * 各接入点拉取模型列表时的错误（接入点 id → 错误信息）。
+ * 单个接入点失败不影响其它接入点；全部为空时由 listAvailableModels 抛出聚合信息。
+ */
+export type EndpointModelsError = { endpointId: string; endpointName: string; error: string };
+
 const MODELS_CACHE_TTL_MS = 60_000;
-let modelsCache: { at: number; models: AvailableModel[] } | null = null;
+/** 按接入点缓存的自动发现结果；接入点配置变化时整体清空 */
+let modelsCache: { at: number; byEndpoint: Map<string, { models: AvailableModel[]; error: EndpointModelsError | null }> } | null =
+  null;
 
 type RawModel = {
   id?: string;
@@ -390,59 +430,95 @@ export function displayModelName(id: string): string {
     .join('-');
 }
 
+/** 接入点实际调用用的 Key：默认接入点没有 Key 时回退 env（env-only 部署 / 旧库从未保存过 Key） */
+function effectiveEndpointApiKey(endpoint: ModelApiEndpoint): string {
+  return endpoint.apiKey || (endpoint.isDefault ? (process.env.MODEL_API_KEY || '').trim() : '');
+}
+
+/** 从一个接入点 GET /models 拉取模型（OpenAI 兼容返回 { data: [...] }） */
+async function fetchDiscoveredModels(endpoint: ModelApiEndpoint): Promise<AvailableModel[]> {
+  const apiKey = effectiveEndpointApiKey(endpoint);
+  if (!apiKey) {
+    throw new Error('接入点未配置 API Key');
+  }
+  const response = await fetchWithTimeout(`${endpoint.baseUrl}/models`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  if (!response.ok) {
+    const errorText = await readError(response);
+    throw new Error(`模型列表接口 ${response.status}: ${errorText.slice(0, 400)}`);
+  }
+  const payload = (await response.json()) as { data?: RawModel[] };
+  return (Array.isArray(payload.data) ? payload.data : [])
+    .filter((item): item is RawModel & { id: string } => Boolean(item?.id))
+    .map((item) => ({
+      id: String(item.id),
+      name: displayModelName(String(item.id)),
+      ownedBy: String(item.owned_by || ''),
+      contextWindow: Number(item.context_window || item.max_input_tokens || 0) || null,
+      maxOutputTokens: Number(item.max_output_tokens || 0) || null,
+      category: DEFAULT_MODEL_CATEGORY,
+      endpointId: endpoint.id,
+      source: 'discovered' as const,
+    }));
+}
+
 export async function listAvailableModels(force = false, includeDisabled = false): Promise<AvailableModel[]> {
   const settings = await loadModelApiSettings(force);
-  let gatewayModels: AvailableModel[] = [];
-  let gatewayError: Error | null = null;
+  const disabled = new Set(settings.disabledModels);
+  const categories = settings.modelCategories;
 
-  if (!force && modelsCache && Date.now() - modelsCache.at < MODELS_CACHE_TTL_MS) {
-    gatewayModels = modelsCache.models;
-  } else {
-    try {
-      const { baseUrl, apiKey } = await requireApiConfig();
-      const response = await fetchWithTimeout(`${baseUrl}/models`, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${apiKey}` },
-      });
+  const fresh = !force && modelsCache && Date.now() - modelsCache.at < MODELS_CACHE_TTL_MS;
+  const byEndpoint = new Map<string, { models: AvailableModel[]; error: EndpointModelsError | null }>();
+  const errors: EndpointModelsError[] = [];
 
-      if (!response.ok) {
-        const errorText = await readError(response);
-        throw new Error(`模型列表接口 ${response.status}: ${errorText.slice(0, 400)}`);
+  // 各接入点并行拉取；单个失败只记录，不拖垮其它接入点
+  await Promise.all(
+    settings.endpoints.map(async (endpoint) => {
+      if (fresh) {
+        byEndpoint.set(endpoint.id, modelsCache!.byEndpoint.get(endpoint.id) ?? { models: [], error: null });
+        return;
       }
+      try {
+        byEndpoint.set(endpoint.id, { models: await fetchDiscoveredModels(endpoint), error: null });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const entry = { endpointId: endpoint.id, endpointName: endpoint.name, error: message };
+        byEndpoint.set(endpoint.id, { models: [], error: entry });
+      }
+    })
+  );
 
-      const payload = (await response.json()) as { data?: RawModel[] };
-      gatewayModels = (Array.isArray(payload.data) ? payload.data : [])
-        .filter((item): item is RawModel & { id: string } => Boolean(item?.id))
-        .map((item) => ({
-          id: String(item.id),
-          name: displayModelName(String(item.id)),
-          ownedBy: String(item.owned_by || ''),
-          contextWindow: Number(item.context_window || item.max_input_tokens || 0) || null,
-          maxOutputTokens: Number(item.max_output_tokens || 0) || null,
-          category: DEFAULT_MODEL_CATEGORY,
-        }));
-      modelsCache = { at: Date.now(), models: gatewayModels };
-    } catch (error) {
-      gatewayError = error instanceof Error ? error : new Error(String(error));
+  if (!fresh) {
+    modelsCache = { at: Date.now(), byEndpoint };
+  }
+  for (const entry of Array.from(byEndpoint.values())) if (entry.error) errors.push(entry.error);
+
+  // 手动清单与自动发现取并集（手动置顶、同 id 以手动为准）：
+  // 手动加了模型不会让网关上其它模型消失；没有 /models 的网关则只剩手动清单。
+  const mergedMap = new Map<string, AvailableModel>();
+  for (const endpoint of settings.endpoints) {
+    for (const item of endpoint.models) {
+      mergedMap.set(item.id, {
+        id: item.id,
+        name: item.name?.trim() || displayModelName(item.id),
+        ownedBy: 'manual',
+        contextWindow: null,
+        maxOutputTokens: null,
+        category: categories[item.id] || DEFAULT_MODEL_CATEGORY,
+        endpointId: endpoint.id,
+        source: 'manual',
+      });
+    }
+  }
+  for (const endpoint of settings.endpoints) {
+    for (const item of byEndpoint.get(endpoint.id)?.models ?? []) {
+      if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
     }
   }
 
-  // 自定义模型置顶合并（同 id 以自定义为准）。隐藏模型默认过滤；
-  // includeDisabled=true 时保留隐藏模型并标记 disabled（供「模型配置」页恢复隐藏用）。
-  const disabled = new Set(settings.disabledModels);
-  const categories = settings.modelCategories;
-  const custom: AvailableModel[] = settings.customModels.map((item) => ({
-    id: item.id,
-    name: item.name?.trim() || displayModelName(item.id),
-    ownedBy: 'custom',
-    contextWindow: null,
-    maxOutputTokens: null,
-    category: categories[item.id] || DEFAULT_MODEL_CATEGORY,
-  }));
-  const merged = [
-    ...custom,
-    ...gatewayModels.filter((item) => !custom.some((c) => c.id === item.id)),
-  ]
+  const merged = Array.from(mergedMap.values())
     .filter((item) => includeDisabled || !disabled.has(item.id))
     .map((item) => ({
       ...item,
@@ -451,16 +527,22 @@ export async function listAvailableModels(force = false, includeDisabled = false
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  if (merged.length === 0 && gatewayError) {
-    // 非 OpenAI 网关往往没有 GET /models：引导到自定义模型，而不是只丢一句 404
-    if (/模型列表接口 (404|405|501)\b/.test(gatewayError.message)) {
-      throw new Error(
-        `${gatewayError.message}。该网关可能不支持 /models 模型列表接口，请到「模型配置」页在「自定义模型」中手动填写模型 ID 后使用。`
-      );
+  if (merged.length === 0 && errors.length > 0) {
+    // 非 OpenAI 网关往往没有 GET /models：引导到接入点手动添加模型，而不是只丢一句 404
+    const detail = errors.map((item) => `「${item.endpointName}」${item.error}`).join('；');
+    if (errors.some((item) => /模型列表接口 (404|405|501)\b/.test(item.error))) {
+      throw new Error(`${detail}。该网关可能不支持 /models 模型列表接口，请到「模型配置」页在该接入点下手动添加模型后使用。`);
     }
-    throw gatewayError;
+    throw new Error(detail);
   }
   return merged;
+}
+
+/** 最近一次模型列表拉取中各接入点的错误（供配置页展示，不含 Key） */
+export async function listEndpointModelErrors(): Promise<EndpointModelsError[]> {
+  await loadModelApiSettings();
+  if (!modelsCache) return [];
+  return Array.from(modelsCache.byEndpoint.values()).flatMap((item) => (item.error ? [item.error] : []));
 }
 
 // ---------------------------------------------------------------------------
@@ -473,23 +555,37 @@ export type ModelConnectionTestResult =
 
 const TEST_TIMEOUT_MS = 15_000;
 
-export async function testModelConnection(override?: { baseUrl?: string; apiKey?: string }): Promise<ModelConnectionTestResult> {
+/**
+ * 测试某个接入点的连通性（优先 GET /models；非 OpenAI 网关无 /models 时改测 /chat/completions）。
+ *
+ * override：
+ *   - endpointId：以该接入点**已保存**的配置为底，未传的 baseUrl / apiKey 沿用已保存值；
+ *   - baseUrl / apiKey：待保存的编辑值，传入即覆盖（不落库）。
+ *   - 都不传 = 测默认接入点的已保存配置。
+ */
+export async function testModelConnection(override?: {
+  endpointId?: string;
+  baseUrl?: string;
+  apiKey?: string;
+}): Promise<ModelConnectionTestResult> {
   try {
     let baseUrl: string;
     let apiKey: string;
 
-    if (override?.baseUrl !== undefined || override?.apiKey !== undefined) {
-      // 有待测的临时配置：与已保存配置合并，不落库
-      const current = await getModelApiSettings(true);
-      baseUrl = normalizeBaseUrl(override?.baseUrl !== undefined ? override.baseUrl : current.baseUrl);
-      apiKey = override?.apiKey !== undefined ? override.apiKey : current.apiKey;
-    } else {
-      // 测当前生效配置：强制刷新缓存
-      resetModelGatewayCache();
-      const settings = await getModelApiSettings(true);
-      baseUrl = settings.baseUrl;
-      apiKey = settings.apiKey;
+    // 强制刷新缓存：配置页「保存后再测」必须读到最新落库值
+    resetModelGatewayCache();
+    const settings = await getModelApiSettings(true);
+    const saved = override?.endpointId
+      ? settings.endpoints.find((ep) => ep.id === override.endpointId)
+      : settings.endpoints.find((ep) => ep.isDefault) ?? settings.endpoints[0];
+
+    if (!saved) {
+      return { ok: false, error: `接入点不存在：${override?.endpointId}（可能已被删除，请刷新页面）` };
     }
+
+    const savedKey = effectiveEndpointApiKey(saved);
+    baseUrl = normalizeBaseUrl(override?.baseUrl !== undefined ? override.baseUrl : saved.baseUrl);
+    apiKey = override?.apiKey !== undefined ? override.apiKey.trim() : savedKey;
 
     if (!apiKey) {
       return { ok: false, error: 'API Key 为空，无法测试连接' };
@@ -547,7 +643,7 @@ export async function testModelConnection(override?: { baseUrl?: string; apiKey?
           ok: true,
           count: 0,
           baseUrl,
-          warning: 'chat/completions 可用，但该接口不支持 /models 模型列表。请在「自定义模型」中手动填写模型 ID 后使用。',
+          warning: 'chat/completions 可用，但该接入点不支持 /models 模型列表。请在该接入点下手动添加模型后使用。',
         };
       }
 

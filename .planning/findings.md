@@ -43,3 +43,14 @@
 - 版本按 `unique(prompt_id, content_hash)` 去重复用：重复保存同内容不产生新版本；run_snapshot 与 manual 同内容也会复用同一行——`prompt_version_id` 指向「该内容」的版本即达到追溯目的。
 - 版本选择状态（promptId → 'latest' | versionId）持久化后需容错：版本被删/换设备不同步时，UI 高亮与提交都按「查无此版本 → 回退最新」处理，不阻塞运行。
 - 分组=维度的全维度评测布局：维度行竖排 + 每行版本 chips 把「选哪个维度」和「用哪个版本」两个决策合并到一处；空维度灰显保留（提示该维度缺 Prompt），避免全维度评测时漏维度而不自知。
+
+## 2026-11-25 模型配置重构（API 接入点）
+
+- 现状实证（dev 库只读快照）：全局 = model.zhenguanyu.com/v1 + Key；custom_models 仅 1 个 `ai-call`（baseUrl 为完整端点 nlp.zhenguanyu.com/api/nlp-llm-pro-vision-server/v1/chat/completions，独立 Key）；model_categories 有 11 个模型有分类（含 tutor-ai-call / YunVLM / gemini / doubao 等）→ 线上 main 库的 custom_models 很可能与 dev 不同，迁移逻辑必须通用，不能硬编码。
+- 旧设计的本质问题：独立地址/Key 挂在「模型」上而非「网关」上 → 多模型共用一个 API 时重复配置；全局只能一份地址 → 第二个 API 无法自动发现模型。
+- 平台部署会把未应用的 migrations 自动应用到目标环境库 → 迁移必须 expand-only（不 DROP 旧列，保证代码回滚后旧列仍可读）、幂等、可独立执行；数据迁移用 schema_flags 幂等标记防止重跑覆盖用户后续调整。
+- 归一化地址作为分组键：`normalizeBaseUrl` 会把完整端点剥成 API 根，同一个网关的不同写法（带/不带 /v1、完整端点）应归为同一接入点。
+- 前缀匹配归属：接入点 baseUrl 的路径片段（如 nlp.zhenguanyu.com/api/nlp-llm-pro-vision-server/v1）→ 归一化为模型前缀 `nlp-llm-pro-vision-server/`；模型 ID 以该前缀开头即归属该接入点（无需在清单里重复）。仅在显式手动模型清单未命中时使用；默认接入点兜底。
+- 限流：桶 id 改用接入点 id（同一接入点的模型共享配额），tier 由接入点 `rateLimitTier` 决定；默认接入点 tier=global(50/min)，非默认 tier=dedicated(240/min) 与现有行为一致。
+- 测试连接：`/api/model-settings/test` 新增 `endpointId` 分支（用该接入点已保存配置，未传的 baseUrl/apiKey 字段用编辑中的值覆盖）；保留旧 `baseUrl/apiKey/model` 参数兼容。
+- Key 脱敏规则不变：GET/PUT 只下发 `apiKeyMasked`/`hasKey`，绝不下发明文。

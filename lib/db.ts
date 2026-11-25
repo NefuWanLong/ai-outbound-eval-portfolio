@@ -39,7 +39,12 @@ function getConnectionString() {
   return connectionString;
 }
 
-function getPool() {
+/**
+ * 需要事务（多条语句在同一连接上、持锁到 commit）时用它拿一个独占连接：
+ *   const client = await getPool().connect(); try { begin … commit } finally { client.release() }
+ * 注意 query / queryOne 走的是池，和独占连接不是同一条连接——事务里不要混用。
+ */
+export function getPool() {
   if (!pool) {
     pool = new Pool({
       connectionString: getConnectionString(),
