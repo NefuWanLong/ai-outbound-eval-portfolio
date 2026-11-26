@@ -569,3 +569,11 @@
 - 验证：`test-judge-verdict.ts` 88 → 118 例全绿；**反向验证**：禁用修复后 8 个新用例变红（全部 `code=null`，与线上现象一致），只禁「嵌套抽取」挂 1 例（外层通过内层不通过读错），只禁「不提前返回」挂 2 例（JSON 无判定字段）。`test-verdict-readpath.ts` 全绿；tsc 0 错误；eslint 干净；`pnpm run build` 通过；dev server 200，日志无新错误。
 - 历史数据：`resolveItemVerdict` 读时会用新解析器重新判定 `judge_output`，部署后刷新页面即修正，无需重跑。
 - 过程事故（已恢复）：一次 Edit 把 `parseJudgeVerdict` 函数头连同 62 行写坏；用 Python 按唯一锚点删除垃圾块 + 补回函数头，tsc 与 88 个原用例确认回到改前状态后再重做。
+- 线上验证：首次部署后页面仍显示「无法评测」，本地用截图原文复现 → 解析正确，问题定位到「线上运行的代码未更新」而非解析器；用户重新部署后确认恢复。**注意：部署记录 `succeeded` 且耗时（约 38 秒）正常并不能证明服务端已跑新代码**（修复前后两次部署时长几乎一样），以页面实际表现为准。
+
+## 2026-11-26 Phase 28 收尾：API 接入点端到端验证
+- 端到端（逻辑层，临时脚本已删除）：原样重放 `/models` 页面的请求 payload，直接 import 真实的 `GET/PUT /api/model-settings`、`GET /api/models`、`POST /api/model-settings/test` 处理函数，走完整 `guardAdmin → 参数校验 → 事务写入层 → 回读`；只对公司用户信息接口做 fetch 替身（返回 dev 库已有 admin），其余外呼真实。覆盖：鉴权（未登录 / 非成员被拒且不写库）、页面加载、接入点增 / 改名 / 改档位 / 改地址归一化 / 换 Key / 只改名不清 Key / 清 Key / 设默认与旧列投影 / 删接入点、手动模型增 / 改名 / 清名 / 追加 / 跨接入点移动 / 移除、分类设 / 改 / 取消、隐藏 / 启用 / 全部启用、9 类非法参数均 400 且不写库、测试连接（不可达 / 真实网关 / 缺 Key）。**全部通过**，结束时整行（含旧列与 `api_endpoints`）与开始时逐字节一致，并由独立只读快照二次确认。
+- 唯一调整的是脚本期望：`requireAdmin` 对「已登录但非成员」返回 **401**（`getCurrentMember` 为 null → `UnauthorizedError`），`requireMember` 才区分 401 / 403。应用行为合理（不向非成员泄露管理接口存在性），未改代码。
+- 全量回归：`test-judge-verdict`(118) / `test-verdict-readpath` / `test-model-endpoints` / `test-rate-limiter` / `test-url-normalize` / `test-connection-probe` / `test-generator-visibility`(23) 全绿；DB 集成 `test-model-merge` / `test-model-settings` / `test-include-hidden` 串行全绿且每套后库状态与快照一致；`tsc` 0 错误；eslint 0 错误（仅 `app/analytics` 既有的 2 条 `allBatches` exhaustive-deps warning）；`pnpm run build` exit 0；build 后 dev server 仍 200、未登录 PUT → 401。
+- 临时脚本 `scripts/zz-e2e-models-page.ts`、`scripts/zz-state.ts` 已删除。
+- dev 库当前真实状态（用户 11/25 18:35 在页面上手动操作的结果，未替用户改动）：默认接入点 = `ep-legacy-1`（nlp），`default`（model 网关）为非默认；两个接入点的手动清单均为空——**`ai-call` 已不在任何清单里**（nlp 网关不支持 `/models`、不会自动发现它，dev 环境生成步目前没有可用模型；线上 main 库不受影响）。

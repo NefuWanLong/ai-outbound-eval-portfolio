@@ -239,7 +239,7 @@
 - Case 结果列表行内「查看详情」按钮加 whitespace-nowrap
 - 验证：tsc 0 错误（应用代码）、修复了一次中间态 JSX 结构错误（models 卡多出一个 </div>，已用 python div 平衡校验确认 101/101 平衡）、/runs /analytics /runs/x 全 200、page-health 通过（HMR open、无全局改写）、无 RUM 错误
 
-### Phase 28: 模型配置重构为「API 接入点」列表 - in_progress
+### Phase 28: 模型配置重构为「API 接入点」列表 - complete
 - 背景：用户问「API 配置」与「自定义模型」有什么区别、为什么分两块、两个 API 各带多个模型怎么配。现状：全局只有一份 API 配置（地址+Key，/models 自动拉取），独立地址/Key 挂在**单个自定义模型**上——第二个 API 有 N 个模型就要重复填 N 次地址和 Key，换 Key 要改 N 处，看不出模型归属。用户确认改为「API 接入点」方案。
 - 数据模型（expand-only 迁移 `20261125130000_model_api_endpoints.sql`，平台部署时自动应用到 dev/main）：`model_settings.api_endpoints jsonb`，元素 `{ id, name, baseUrl, apiKey, models?: [{id,name?}], createdAt? }`；`models` 非空 = 手动清单（该接入点不调 /models），空 = 自动发现。旧列 `base_url/api_key/custom_models` **保留不删**（回滚安全 + 旧代码兼容），由写入层做「新结构 → 旧结构投影」兼容映射。
 - 通用数据迁移（不假设 dev 库现状，线上 custom_models 可能不同；schema_flags key=`model_api_endpoints` 幂等保护）：① 全局配置 → 接入点「默认接入点」；② 自定义模型按 `(baseUrl, apiKey)` 归一化后分组，有独立地址或 Key 的组 → 独立接入点（手动清单），仅继承全局的 → 并入「默认接入点」手动清单（保留展示名）；分类 `model_categories` 不动。
@@ -247,3 +247,5 @@
 - 写入层 `lib/model-settings-store.ts` + `/api/model-settings`：`apiEndpoints` 合并语义（按 id 字段级合并，`models` 传了整包替换该接入点的清单）、`apiEndpointsRemove`、`apiEndpointsReplace`；同步把默认接入点投影回旧列 `base_url/api_key`，`custom_models` = 所有接入点手动模型的扁平投影（旧字段 `customModels/customModelsRemove` 仍兼容写入并映射到接入点）。
 - 前端 `/models`：卡片 1「API 接入点」列表（名称 / 地址 / Key 脱敏 / 自动发现 N 个模型 / 测试 / 编辑 / 删除 + 添加）；卡片 2「模型列表」统一表：模型 ID / 展示名 / **所属 API** / 分类 / 状态 / 操作，行内可改展示名与所属接入点、可在指定接入点下手动添加模型；保留行内编辑 + 增量保存交互。
 - 验证：新增 `scripts/test-model-endpoints.ts`（解析路由、合并语义、旧字段兼容、迁移幂等）；现有 test-model-merge / test-model-settings / test-include-hidden / test-rate-limiter / test-url-normalize / test-connection-probe 不回归；tsc + build + 真实网关端到端（/models 合并、ai-call 走 nlp、评测模型走 model 网关）。
+- 实际落地与上述设计的差异：`models` 语义改为「手动清单与 /models 自动发现取**并集**」（非空清单不再关掉自动发现）；`rateLimitTier`（global 50/min · dedicated 240/min）成为接入点字段；写入层单事务 + 行锁合并（`lib/model-settings-store.ts`），纯合并在 `lib/model-endpoints.ts`；旧参数自动新建的接入点带 `autoCreated` 标记，迁空后自动清理；前端只发用户明确操作产生的增量 PUT，**没有任何 effect 自动保存**。
+- 收尾（11/26）：逻辑层端到端 90+ 项全通过（鉴权 / 增改删 / 设默认 / 清单整包替换 / 跨接入点移动 / 分类 / 隐藏 / 9 类非法参数 / 测试连接），结束后配置逐字节还原；全量回归 + tsc + eslint + build 全绿。
