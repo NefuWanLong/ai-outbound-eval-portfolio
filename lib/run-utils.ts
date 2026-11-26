@@ -1839,6 +1839,7 @@ export function resolveItemVerdict(row: Record<string, unknown>, ctx?: RunItemCo
 
 export function mapRunItem(row: Record<string, unknown>, ctx?: RunItemContext): EvaluationRunItemRecord {
   const { code, matched, matchedBy, judgeVerdict, judgeOutput, unscorableReason, runFailedReason } = resolveItemVerdict(row, ctx);
+  const aiRes = resolveItemAiVerdict(row, ctx);
   return {
     id: String(row.id),
     runId: String(row.run_id),
@@ -1856,6 +1857,7 @@ export function mapRunItem(row: Record<string, unknown>, ctx?: RunItemContext): 
         ? (judgeVerdict?.score ?? null)
         : Number(row.judge_score),
     judgeVerdictCode: code,
+    aiVerdictCode: aiRes.code || '!',
     judgeReason: judgeVerdict ? judgeVerdict.reason : null,
     /** 判定为 `/` 时的原因（评审判定无法评测 / 无可评对象） */
     unscorableReason,

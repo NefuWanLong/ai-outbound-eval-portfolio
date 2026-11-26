@@ -73,6 +73,8 @@ export type RunItemDetailData = {
   judgeScore?: number | null;
   /** 五态判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 / ! 运行失败 */
   judgeVerdictCode?: VerdictCode | null;
+  /** AI 模型的原始判定码（100% 原始，不受人工核验覆盖） */
+  aiVerdictCode?: VerdictCode | null;
   /** 判定为 `/` 时的原因：judge 评审判定无法评测 / no_eval_target 无可评对象 */
   unscorableReason?: UnscorableReason | null;
   /** 判定为 `!` 时的原因：generator_api_failed / judge_api_failed 调用失败 / judge_empty_output 评审无输出 / parse_failed 解析失败 */
@@ -146,8 +148,9 @@ export function SkippedBadge() {
   );
 }
 
-/** 从 run item 取判定码（新数据直接有 judgeVerdictCode，老数据按 matched 反推） */
-export function itemVerdictCode(item: Pick<RunItemDetailData, 'judgeVerdictCode' | 'matched'>): VerdictCode {
+/** 从 run item 取判定码（新数据优先取 aiVerdictCode 保证模型原始，老数据 fallback） */
+export function itemVerdictCode(item: { judgeVerdictCode?: VerdictCode | null; matched?: boolean | null; aiVerdictCode?: VerdictCode | null }): VerdictCode {
+  if (item.aiVerdictCode) return item.aiVerdictCode;
   if (item.judgeVerdictCode) return item.judgeVerdictCode;
   return matchedToCode(item.matched);
 }
@@ -391,8 +394,24 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">目标轮次（target_turn）</h3>
           <div className="flex items-center gap-2">
-            {item.status === 'skipped' ? <SkippedBadge /> : <VerdictBadge code={itemVerdictCode(item)} />}
-            {item.matchedBy === 'judge' && <Badge tone="blue">评审判定</Badge>}
+            {item.status === 'skipped' ? (
+              <SkippedBadge />
+            ) : (
+              <>
+                <VerdictBadge code={itemVerdictCode(item)} />
+                {item.manualVerdictCode !== null && item.manualVerdictCode !== undefined ? (
+                  item.manualVerdictCode === itemVerdictCode(item) ? (
+                    <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">人工核验：一致</span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-0.5 text-xs font-bold text-rose-700 ring-1 ring-rose-200">
+                      人工纠偏：<VerdictBadge code={item.manualVerdictCode} withCode={true} />
+                    </span>
+                  )
+                ) : (
+                  <Badge tone="blue">仅评审判定</Badge>
+                )}
+              </>
+            )}
           </div>
         </div>
         <div className="grid gap-3 text-sm md:grid-cols-2">
@@ -738,7 +757,7 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
 
   if (!runId) return null;
 
-  const aiCode = itemVerdictCode(item);
+  const aiCode = item.aiVerdictCode || itemVerdictCode(item);
   const isCorrectSelected = verdict !== null && verdict === aiCode;
   const isIncorrectSelected = verdict !== null && verdict !== aiCode;
 

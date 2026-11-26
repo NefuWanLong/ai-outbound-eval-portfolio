@@ -348,6 +348,8 @@ export interface EvaluationRunItemRecord {
   judgeScore: number | null;
   /** 五态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 / ! 运行失败（系统态） */
   judgeVerdictCode?: VerdictCode;
+  /** AI 模型本身的原始五态判定码（100% 原始，不被人工核验覆盖） */
+  aiVerdictCode?: VerdictCode;
   /** 判定为 `/` 时的原因：judge 评审判定无法评测 / no_eval_target 无可评对象 */
   unscorableReason?: UnscorableReason | null;
   /** 判定为 `!` 时的原因：generator_api_failed / judge_api_failed 调用失败 / judge_empty_output 评审无输出 / parse_failed 解析失败 */
