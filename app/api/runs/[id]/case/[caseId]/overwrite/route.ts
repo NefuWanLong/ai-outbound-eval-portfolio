@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryOne, query } from '@/lib/db';
 import { mapRunItem, refreshRunCounts } from '@/lib/run-utils';
 import { guardAdmin } from '@/lib/current-user';
-import { coerceVerdictCode, matchedToCode, type VerdictCode } from '@/lib/verdict';
+import { coerceVerdictCode, matchedToCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
 
 /**
  * 用重测结果覆盖 run 里该 case 的既有明细。
@@ -34,13 +34,15 @@ export async function POST(
   const generatorOutput = result.generatorOutput != null ? String(result.generatorOutput) : null;
   const judgeOutput = result.judgeOutput != null ? String(result.judgeOutput) : null;
   const status = ['completed', 'failed', 'parse_failed'].includes(String(result.status)) ? String(result.status) : 'completed';
-  // 判定码是权威存储值：优先取重测返回的 verdictCode，缺省时按 matched 反推。
-  // 失败 / 解析不出评审结论一律落成「/ 无法评测」，与写入路径口径一致
-  // （没有评审结论时按 matched 反推也是 -1 无法判断，不会回退第一步文本比对）
+  // 判定码是权威存储值：优先取重测返回的 verdictCode（单 case 评测已按五态口径给出），
+  // 缺省时按 matched 反推。失败（调用失败 / 评审无输出 / 解析失败）= `!` 运行失败；
+  // 评判对象为空 = `/` 无法评测——与写入路径 processEvaluationRun 的口径一致。
+  // 注意：status 只看 parse_failed 不够区分「无可评对象」与「运行失败」，所以以 verdictCode 为准。
+  const resultCode: VerdictCode | null = result.verdictCode === '!' ? '!' : coerceVerdictCode(result.verdictCode);
   const verdictCode: VerdictCode =
-    status === 'failed' || status === 'parse_failed'
-      ? '/'
-      : (coerceVerdictCode(result.verdictCode) ?? matchedToCode(result.matched === true ? true : result.matched === false ? false : null));
+    status === 'failed'
+      ? '!'
+      : (resultCode ?? (status === 'parse_failed' ? '!' : matchedToCode(result.matched === true ? true : result.matched === false ? false : null)));
   const matched =
     verdictCode === '1' ? true : verdictCode === '0' ? false : null;
 

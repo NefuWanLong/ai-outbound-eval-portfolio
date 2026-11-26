@@ -227,8 +227,8 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   -- 第二步评测模型的评审输出
   judge_output text,
   judge_score numeric,
-  -- 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测
-  judge_verdict text check (judge_verdict is null or judge_verdict in ('1', '0', '-1', '/')),
+  -- 五态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 / ! 运行失败（系统态，评审模型不输出 !）
+  judge_verdict text check (judge_verdict is null or judge_verdict in ('1', '0', '-1', '/', '!')),
   predicted_label text,
   -- 最终判定：优先第二步评审结论，未判定时回退第一步文本匹配
   matched boolean,
@@ -250,6 +250,9 @@ alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_out
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_score numeric;
 -- 幂等升级：四态判定码 + 无法判断计数（与 supabase/migrations/20261118190000_judge_prompt_verdict_code.sql 一致）
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_verdict text;
+-- 幂等升级：判定码新增系统态「!」运行失败（与 supabase/migrations/20261126090000_judge_verdict_run_failed.sql 一致）
+alter table jotl97ayswo1_evaluation_run_items drop constraint if exists jotl97ayswo1_run_items_judge_verdict_check;
+alter table jotl97ayswo1_evaluation_run_items add constraint jotl97ayswo1_run_items_judge_verdict_check check (judge_verdict is null or judge_verdict in ('1', '0', '-1', '/', '!'));
 alter table jotl97ayswo1_evaluation_runs add column if not exists undecided_cases integer not null default 0;
 -- 幂等升级：生成模型可见字段开关（与 supabase/migrations/20261116210000_generator_field_visibility.sql 一致）
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_field_visibility jsonb;

@@ -577,3 +577,17 @@
 - 全量回归：`test-judge-verdict`(118) / `test-verdict-readpath` / `test-model-endpoints` / `test-rate-limiter` / `test-url-normalize` / `test-connection-probe` / `test-generator-visibility`(23) 全绿；DB 集成 `test-model-merge` / `test-model-settings` / `test-include-hidden` 串行全绿且每套后库状态与快照一致；`tsc` 0 错误；eslint 0 错误（仅 `app/analytics` 既有的 2 条 `allBatches` exhaustive-deps warning）；`pnpm run build` exit 0；build 后 dev server 仍 200、未登录 PUT → 401。
 - 临时脚本 `scripts/zz-e2e-models-page.ts`、`scripts/zz-state.ts` 已删除。
 - dev 库当前真实状态（用户 11/25 18:35 在页面上手动操作的结果，未替用户改动）：默认接入点 = `ep-legacy-1`（nlp），`default`（model 网关）为非默认；两个接入点的手动清单均为空——**`ai-call` 已不在任何清单里**（nlp 网关不支持 `/models`、不会自动发现它，dev 环境生成步目前没有可用模型；线上 main 库不受影响）。
+
+## Phase 29：「运行失败」独立成第 5 个判定码 `!`（11/26）
+- 需求：把「评测模型按标准无法评测」与「API 调用失败 / 运行失败」拆成两类。用户确认：符号 `! · 运行失败`；解析失败归 `!`；评判对象为空归 `/`（无法评测）。
+- 代码走读完成（lib/verdict.ts、lib/run-utils.ts 写路径 + 读路径、5 个 API 路由、5 个页面/组件、prompt-eval-types、overwrite 路由、现有读路径测试）。
+- dev 库分布（只读诊断，1266 条非 skipped 明细）：195 条 status=failed（167 评审 429、16 生成输入为空、12 其余 400/超时）→ 改造后归 `!`；34 条 parse_failed 且评审输出为空（评审模型返回空内容）→ 改造后归 `!`；真正解析失败 0 条；评审判定不可评测 0 条。即现状下 `/` 桶 229 条将全部迁到 `!`。
+- 实现：
+  - `lib/verdict.ts`：`VerdictCode` 加 `'!'`；`VERDICT_META['!']`（violet，运行失败）；`JUDGE_VERDICT_CODES` 四态常量（评审 / 人工核验用）；`isRunFailedCode`；`UnscorableReason` 收窄为 `judge | no_eval_target`；新增 `RunFailedReason = generator_api_failed | judge_api_failed | judge_empty_output | parse_failed` + `RUN_FAILED_REASON_META`。`coerceVerdictCode` 不变（永不返回 `!`）。
+  - `lib/run-utils.ts`：写路径生成 / 评测调用失败写 `judge_verdict='!'`，收尾按「评判对象为空 → /，评审无输出或解析不出 → !」落码；读路径 `resolveItemAiVerdict` / `resolveItemVerdict` / `mapRunItem(row, ctx)` / `summarizeRunItems(rows, ctx)` 返回 `unscorableReason` / `runFailedReason` 与五态计数（`judgeUnscorableCases / noEvalTargetCases / runFailedCases / generatorApiFailedCases / judgeApiFailedCases / judgeEmptyOutputCases / parseFailedCases`，`apiFailedCases` = 生成 + 评测调用失败）；单 case 评测同步。
+  - API：`/api/runs`、`/api/analytics`、`/api/analytics/case-matrix` 明细查询补 `generator_output / raw_model_output / use_generator / original_text`；`/api/runs/[id]`、`/api/runs/[id]/case/[caseId]`（GET + PATCH 响应）传 `itemCtx`；`progress` 新增 `runFailed / unscorable`；`overwrite` 同步；**PATCH 人工核验新增校验：只接受 1 / 0 / -1 / /**（此前任意字符串都会入库）。
+  - UI：`RunItemDetail`（`!` 图标 `ServerCrash`、`RunFailedReasonBadge`、评审输出占位文案、重测映射）；运行详情页（`! · 运行失败` 卡片 + 两条提示：调用失败 violet / 无输出·解析失败 amber）；结果汇总（构成条 `/` 两段 + `!` 四段，新增 `! · 运行失败` 列，评测次数 colSpan 10→11）；Case 矩阵（维度表加 `!` 列、单元格 tooltip 按 `RUN_FAILED_REASON_META`、总体结论标签三选一、图例文案）；工作台（进度卡 8→9 格，`/` 与 `!` 分开，各 Prompt 行 / 完成摘要 / 三处说明文案改为「! 运行失败 · 解析失败」，本地会话恢复时兼容旧结构）。
+- 验证：`scripts/test-verdict-readpath.ts` 71 项 ✅；`scripts/test-judge-verdict.ts` 118 项 ✅；tsc 0 错误；eslint 0 错误（7 条既有 react-hooks 警告）；`pnpm run build` ✅；dev 库走读路径复核 71 个 run：1=530 / 0=507 / -1=0 / /=0 / !=229（gen_api 28 + judge_api 167 + empty 34 + parse 0），不变式 0 违反，70 个无人工核验 run 的通过率与库里一致，1/0 计数无漂移；CHECK 约束已含 `'!'`；dev-server.log 无新错误。
+- 收尾：`scripts/diag-unscorable.ts` 改为直接走 `summarizeRunItems` 输出五态构成（按 run）；删除被取代的 `scripts/diag-unscorable-split.ts`。
+- 待用户：线上需重新部署（迁移随部署自动执行，但新代码要部署后才生效）。
+

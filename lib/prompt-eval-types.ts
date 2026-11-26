@@ -1,4 +1,5 @@
 import type { ReasoningEffort } from './model-gateway';
+import type { RunFailedReason, UnscorableReason, VerdictCode } from './verdict';
 
 export type PromptVersionType = 'manual' | 'run_snapshot';
 export type CaseStatus = 'ready' | 'missing_json' | 'missing_label' | 'invalid_json' | 'invalid_label' | 'duplicate_pending';
@@ -345,10 +346,12 @@ export interface EvaluationRunItemRecord {
   /** 第二步评测模型的评审输出 */
   judgeOutput: string | null;
   judgeScore: number | null;
-  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
-  judgeVerdictCode?: '1' | '0' | '-1' | '/';
-  /** 判定为 `/` 时的原因：judge 评审判定无法评测 / empty_output 无评审输出 / parse_failed 解析失败 / api_failed API 失败 */
-  unscorableReason?: 'judge' | 'empty_output' | 'parse_failed' | 'api_failed' | null;
+  /** 五态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 / ! 运行失败（系统态） */
+  judgeVerdictCode?: VerdictCode;
+  /** 判定为 `/` 时的原因：judge 评审判定无法评测 / no_eval_target 无可评对象 */
+  unscorableReason?: UnscorableReason | null;
+  /** 判定为 `!` 时的原因：generator_api_failed / judge_api_failed 调用失败 / judge_empty_output 评审无输出 / parse_failed 解析失败 */
+  runFailedReason?: RunFailedReason | null;
   /** 评审输出里解析出的原因/理由/说明 */
   judgeReason?: string | null;
   /** 第二步评测模型收到的用户消息输入（读取时按 case 数据重建展示） */
@@ -358,8 +361,8 @@ export interface EvaluationRunItemRecord {
   matched: boolean | null;
   /** 判定来源：judge = 第二步评审结论；manual = 人工核验结论；null = 无评审结论（第一步文本比对仅作参考，不参与判定） */
   matchedBy: 'judge' | 'manual' | null;
-  /** 人工判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 */
-  manualVerdictCode?: '1' | '0' | '-1' | '/' | null;
+  /** 人工判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测（`!` 是系统态，不作为人工选项） */
+  manualVerdictCode?: VerdictCode | null;
   /** 人工纠偏备注 */
   manualComment?: string | null;
   status: RunItemStatus;

@@ -248,4 +248,18 @@
 - 前端 `/models`：卡片 1「API 接入点」列表（名称 / 地址 / Key 脱敏 / 自动发现 N 个模型 / 测试 / 编辑 / 删除 + 添加）；卡片 2「模型列表」统一表：模型 ID / 展示名 / **所属 API** / 分类 / 状态 / 操作，行内可改展示名与所属接入点、可在指定接入点下手动添加模型；保留行内编辑 + 增量保存交互。
 - 验证：新增 `scripts/test-model-endpoints.ts`（解析路由、合并语义、旧字段兼容、迁移幂等）；现有 test-model-merge / test-model-settings / test-include-hidden / test-rate-limiter / test-url-normalize / test-connection-probe 不回归；tsc + build + 真实网关端到端（/models 合并、ai-call 走 nlp、评测模型走 model 网关）。
 - 实际落地与上述设计的差异：`models` 语义改为「手动清单与 /models 自动发现取**并集**」（非空清单不再关掉自动发现）；`rateLimitTier`（global 50/min · dedicated 240/min）成为接入点字段；写入层单事务 + 行锁合并（`lib/model-settings-store.ts`），纯合并在 `lib/model-endpoints.ts`；旧参数自动新建的接入点带 `autoCreated` 标记，迁空后自动清理；前端只发用户明确操作产生的增量 PUT，**没有任何 effect 自动保存**。
-- 收尾（11/26）：逻辑层端到端 90+ 项全通过（鉴权 / 增改删 / 设默认 / 清单整包替换 / 跨接入点移动 / 分类 / 隐藏 / 9 类非法参数 / 测试连接），结束后配置逐字节还原；全量回归 + tsc + eslint + build 全绿。
+- 收尾（11/26）：逻辑层端到端 90+ 项全通过
+
+### Phase 29: 「运行失败」独立成第 5 个判定码 `!` - done（11/26）
+- 背景：`/ 无法评测` 现在混装两类性质完全不同的事：① 评测模型按评测标准判定「无法评测」（模型没有足够信息做判断，是评审的正式结论）；② 生成/评审 API 调用失败、评审无输出、解析失败等外部原因。用户要求拆开，已确认表示方式。
+- 已确认的口径（用户「可以的」）：
+  - 新增第 5 个顶层判定码 **`! · 运行失败`**，由系统产生，评审模型永不输出 `!`。
+  - **解析失败归 `!`**：评审有输出但解析不出判定码。
+  - **评判对象为空归 `/`**：生成模型无输出 / case 无原始回复 → 没有可评的内容，属于「无法评测」，不是运行失败。
+  - 完整分类：`!` = 生成模型调用失败、评测模型调用失败、评审返回空内容、解析失败；`/` = 评审判定不可评测、无可评对象；`1 / 0 / -1` 不变；`-1`、`/`、`!` 均不计入通过率。
+- 存储：`judge_verdict` CHECK 约束扩展 `'!'`（expand-only 迁移 `20261126090000_judge_verdict_run_failed.sql`）；新失败行写 `judge_verdict='!'`；读路径按 `status` / `judge_output` / 评判对象读时推导。迁移额外幂等回填：`status=failed`（judge_verdict NULL 或 /）与 `parse_failed 且评审无输出` 的历史行写 `!`；`parse_failed 且评审有输出` 的不动（读时用当前解析器重判，避免把能救回的数据写死）。dev 库已执行（195 + 34 = 229 行回填）。
+- 读路径（`lib/run-utils.ts`）：新增统一的原因解析 `resolveItemAiVerdict`（`resolveItemVerdict` 在其上叠加人工核验优先），带 `RunItemContext { useGenerator }` 让「评判对象为空」按 run 的 use_generator 判断；`resolveItemVerdict` / `resolveItemAiVerdict` / `mapRunItem` / `summarizeRunItems` 共用；返回 `{ code, unscorableReason | runFailedReason }`。`summarizeRunItems` 新增 `runFailedCases` 及构成计数，不变式 `actualCases = 1 + 0 + -1 + / + !`。
+- API：`/api/runs`、`/api/analytics` 的明细查询补 `generator_output` / `raw_model_output`、`use_generator`（判定「评判对象为空」）；`/api/runs/[id]`、`/api/analytics` 响应新增 `runFailedCases` 与构成；`case-matrix` 单元格新增 `runFailedReason`；`progress` 新增 `runFailed`；`overwrite` 路由与单 case 评测同步新口径。
+- UI：运行详情（顶部卡片 / 筛选 / 提示条）、结果汇总（构成行 + 列）、Case 弹窗原因徽章、矩阵单元格与图例、工作台进度与说明文案。
+- 注意：`coerceVerdictCode` **不得**把任何评审文本解析成 `!`；`JUDGE_PROMPT_TEMPLATE` 仍是四态；人工核验可选值仍为四态（`!` 是系统态，不作为人工选项）。
+- 涉及文件：lib/verdict.ts、lib/run-utils.ts、lib/prompt-eval-types.ts、app/api/runs/route.ts、app/api/runs/[id]/route.ts、app/api/runs/[id]/progress/route.ts、app/api/runs/[id]/case/[caseId]/overwrite/route.ts、app/api/analytics/route.ts、app/api/analytics/case-matrix/route.ts、app/runs/[id]/page.tsx、app/analytics/page.tsx、app/workbench/page.tsx、components/RunItemDetail.tsx、components/CaseDimensionMatrix.tsx、supabase/migrations + full-schema.sql、scripts/test-verdict-readpath.ts（鉴权 / 增改删 / 设默认 / 清单整包替换 / 跨接入点移动 / 分类 / 隐藏 / 9 类非法参数 / 测试连接），结束后配置逐字节还原；全量回归 + tsc + eslint + build 全绿。

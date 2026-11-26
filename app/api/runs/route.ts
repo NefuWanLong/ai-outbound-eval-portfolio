@@ -51,9 +51,14 @@ export async function GET(request: Request) {
   const runIds = rows.map((row) => String(row.id));
   const items = runIds.length
     ? await queryRows<Record<string, unknown>>(
-        `select run_id, status, matched, judge_verdict, judge_output
-         from jotl97ayswo1_evaluation_run_items
-         where run_id = any($1::uuid[])`,
+        `select i.run_id, i.status, i.matched, i.judge_verdict, i.judge_output,
+                i.generator_output, i.raw_model_output, i.error_message,
+                r.use_generator,
+                c.target_turn ->> 'original_text' as original_text
+         from jotl97ayswo1_evaluation_run_items i
+         join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
+         left join jotl97ayswo1_cases c on c.id = i.case_db_id
+         where i.run_id = any($1::uuid[])`,
         [runIds]
       )
     : [];
@@ -67,15 +72,17 @@ export async function GET(request: Request) {
   const statsByRun = new Map(runIds.map((id) => [id, summarizeRunItems(itemsByRun.get(id) || [])]));
 
   // 批次汇总（同一 batchKey 各 run 重算后相加）
-  const batchStats = new Map<string, { matched: number; mismatched: number; actual: number }>();
+  const batchStats = new Map<string, { matched: number; mismatched: number; actual: number; unscorable: number; runFailed: number }>();
   for (const row of rows) {
     const key = String(row.batch_key);
     const stats = statsByRun.get(String(row.id));
     if (!stats) continue;
-    const agg = batchStats.get(key) || { matched: 0, mismatched: 0, actual: 0 };
+    const agg = batchStats.get(key) || { matched: 0, mismatched: 0, actual: 0, unscorable: 0, runFailed: 0 };
     agg.matched += stats.matchedCases;
     agg.mismatched += stats.mismatchedCases;
     agg.actual += stats.actualCases;
+    agg.unscorable += stats.unscorableCases;
+    agg.runFailed += stats.runFailedCases;
     batchStats.set(key, agg);
   }
 
@@ -91,9 +98,16 @@ export async function GET(request: Request) {
               matchedCases: stats.matchedCases,
               mismatchedCases: stats.mismatchedCases,
               undecidedCases: stats.undecidedCases,
-              parseFailedCases: stats.parseFailedCases,
-              apiFailedCases: stats.apiFailedCases,
               unscorableCases: stats.unscorableCases,
+              judgeUnscorableCases: stats.judgeUnscorableCases,
+              noEvalTargetCases: stats.noEvalTargetCases,
+              runFailedCases: stats.runFailedCases,
+              generatorApiFailedCases: stats.generatorApiFailedCases,
+              judgeApiFailedCases: stats.judgeApiFailedCases,
+              judgeEmptyOutputCases: stats.judgeEmptyOutputCases,
+              parseFailedCases: stats.parseFailedCases,
+              // 兼容字段：语义 = 生成 / 评测模型调用失败之和（`!` 的子集）
+              apiFailedCases: stats.apiFailedCases,
               actualRunCases: stats.actualCases,
               accuracy: stats.accuracy,
             }
@@ -109,6 +123,8 @@ export async function GET(request: Request) {
         batchModelCount: row.batch_model_count,
         batchActualCases: batch ? batch.actual : row.batch_actual_cases,
         batchMatchedCases: batch ? batch.matched : row.batch_matched_cases,
+        batchUnscorableCases: batch ? batch.unscorable : 0,
+        batchRunFailedCases: batch ? batch.runFailed : 0,
         batchStartedAt: row.batch_started_at,
         batchFinishedAt: row.batch_finished_at,
       };

@@ -1,78 +1,59 @@
 import { config } from 'dotenv';
 config({ path: '/workspace/jotl97ayswo1/.env.local' });
 import { queryRows } from '../lib/db';
-import { parseJudgeVerdict, resolveItemAiVerdict } from '../lib/run-utils';
+import { summarizeRunItems } from '../lib/run-utils';
+import type { VerdictCode } from '../lib/verdict';
 
-// 诊断：`/`（无法评测）这一桶到底由哪些原因构成？
-//   judge_said_unscorable : 评审模型明确输出「不可评测 / 无法评测 / /」等判定（judge_verdict = '/'）
-//   empty_judge_output    : 评审输出为空
-//   unparsed              : 评审有输出，但当前解析器解析不出判定码
+// 诊断：一次（或多次）运行里，`/`（无法评测）与 `!`（运行失败）各由哪些原因构成？
+// 直接走读路径（summarizeRunItems），与 /api/runs、运行详情页同一口径：
+//   / judge            评审明确判定「不可评测」（正式结论）
+//   / no_eval_target   无可评对象（生成模型无输出 / case 无原始回复）
+//   ! generator_api_failed / judge_api_failed / judge_empty_output / parse_failed
+// 用法：pnpm exec tsx --env-file=.env.local scripts/diag-unscorable.ts [runId ...]   （不传 = 全部已结束的 run）
 async function main() {
   const runIds = process.argv.slice(2);
-  const where = runIds.length ? `and i.run_id = any($1::uuid[])` : '';
+  const where = runIds.length ? `where r.id = any($1::uuid[])` : `where r.status in ('completed','failed','cancelled')`;
   const params: unknown[] = runIds.length ? [runIds] : [];
-  const rows = await queryRows<Record<string, unknown>>(
-    `select i.run_id, i.case_id, i.status, i.matched, i.judge_verdict, i.judge_output, i.generator_output, i.error_message, r.use_generator
-     from jotl97ayswo1_evaluation_run_items i
-     join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
-     where i.status <> 'skipped' ${where}
-     order by i.run_id, i.case_id`,
+  const runs = await queryRows<{ id: string; status: string; use_generator: boolean }>(
+    `select r.id, r.status, r.use_generator from jotl97ayswo1_evaluation_runs r ${where} order by r.started_at desc`,
     params
   );
-  const buckets = new Map<string, { count: number; sample: string[] }>();
-  const bump = (runId: string, key: string, caseId: string) => {
-    const k = `${runId}\t${key}`;
-    let b = buckets.get(k);
-    if (!b) { b = { count: 0, sample: [] }; buckets.set(k, b); }
-    b.count += 1;
-    if (b.sample.length < 2) b.sample.push(caseId);
-  };
-  for (const row of rows) {
-    const res = resolveItemAiVerdict(row);
-    const runId = String(row.run_id).slice(0, 8);
-    let key = `verdict=${res.code}`;
-    if (res.code === '/') {
-      if (row.status === 'failed') key += ' [api_failed]';
-      else if (!row.judge_output) key += ' [empty_judge_output]';
-      else if (res.judgeVerdict && res.judgeVerdict.code === '/') key += ' [judge_said_unscorable]';
-      else if (res.judgeVerdict && res.judgeVerdict.code === null) key += ' [unparsed]';
-      else key += ' [other]';
-    }
-    bump(runId, key, String(row.case_id));
+  const items = await queryRows<Record<string, unknown>>(
+    `select i.run_id, i.status, i.matched, i.judge_verdict, i.judge_output, i.generator_output, i.raw_model_output, i.error_message, i.manual_verdict,
+            c.target_turn ->> 'original_text' as original_text
+       from jotl97ayswo1_evaluation_run_items i
+       left join jotl97ayswo1_cases c on c.id = i.case_db_id
+      ${runIds.length ? 'where i.run_id = any($1::uuid[])' : ''}`,
+    params
+  );
+  const byRun = new Map<string, Record<string, unknown>[]>();
+  for (const it of items) {
+    const arr = byRun.get(String(it.run_id)) || [];
+    arr.push(it);
+    byRun.set(String(it.run_id), arr);
   }
-  const keys = Array.from(buckets.keys()).sort();
-  for (const k of keys) {
-    const b = buckets.get(k)!;
-    console.log(`${k}\tcount=${b.count}\tsample=${b.sample.join(',')}`);
-  }
-  console.log(`\ntotal rows (non-skipped) = ${rows.length}`);
 
-  // 全库：判定为 / 的明细里，评审明确判定 vs 解析不出 的占比
-  const overall = await queryRows<Record<string, unknown>>(
-    `select
-       count(*) filter (where status = 'failed')::int as api_failed,
-       count(*) filter (where status <> 'failed' and coalesce(judge_output, '') = '')::int as empty_judge_output,
-       count(*) filter (where status <> 'failed' and judge_verdict = '/')::int as judge_verdict_slash,
-       count(*) filter (where status = 'parse_failed')::int as status_parse_failed,
-       count(*) filter (where status <> 'failed' and judge_verdict is null and matched is null)::int as null_verdict
-     from jotl97ayswo1_evaluation_run_items where status <> 'skipped'`
-  );
-  console.log('\n=== 全库 / 桶构成 ===');
-  console.log(overall[0]);
-  // 把 judge_verdict='/' 的历史明细喂给当前解析器，看它现在是否还认得
-  const slash = await queryRows<Record<string, unknown>>(
-    `select judge_output from jotl97ayswo1_evaluation_run_items
-     where status <> 'failed' and judge_verdict = '/' and coalesce(judge_output, '') <> '' limit 2000`
-  );
-  const nowParsed = { same: 0, changed: 0, lost: 0 };
-  const changedSamples: string[] = [];
-  for (const r of slash) {
-    const v = parseJudgeVerdict(String(r.judge_output));
-    if (v.code === '/') nowParsed.same += 1;
-    else if (v.code === null) { nowParsed.lost += 1; if (changedSamples.length < 3) changedSamples.push(`LOST: ${String(r.judge_output).slice(0, 160)}`); }
-    else { nowParsed.changed += 1; if (changedSamples.length < 3) changedSamples.push(`CHANGED→${v.code}: ${String(r.judge_output).slice(0, 160)}`); }
+  const total = { matched: 0, mismatched: 0, undecided: 0, judge: 0, noEvalTarget: 0, gen: 0, judgeApi: 0, empty: 0, parse: 0, skipped: 0 };
+  console.log('run\tstatus\t1\t0\t-1\t/ judge\t/ no_eval_target\t! gen_api\t! judge_api\t! empty\t! parse\tskipped');
+  for (const run of runs) {
+    const s = summarizeRunItems(byRun.get(run.id) || [], { useGenerator: run.use_generator });
+    total.matched += s.matchedCases; total.mismatched += s.mismatchedCases; total.undecided += s.undecidedCases;
+    total.judge += s.judgeUnscorableCases; total.noEvalTarget += s.noEvalTargetCases;
+    total.gen += s.generatorApiFailedCases; total.judgeApi += s.judgeApiFailedCases;
+    total.empty += s.judgeEmptyOutputCases; total.parse += s.parseFailedCases; total.skipped += s.skippedItems;
+    console.log([run.id.slice(0, 8), run.status, s.matchedCases, s.mismatchedCases, s.undecidedCases, s.judgeUnscorableCases, s.noEvalTargetCases, s.generatorApiFailedCases, s.judgeApiFailedCases, s.judgeEmptyOutputCases, s.parseFailedCases, s.skippedItems].join('\t'));
   }
-  console.log(`\njudge_verdict='/' 历史明细 ${slash.length} 条，用当前解析器重判：仍为 / ${nowParsed.same}，变成有结论 ${nowParsed.changed}，解析不出 ${nowParsed.lost}`);
-  for (const s of changedSamples) console.log('  ' + s.replace(/\n/g, ' ⏎ '));
+  console.log(`\nruns=${runs.length}\t1=${total.matched}\t0=${total.mismatched}\t-1=${total.undecided}\t/=${total.judge + total.noEvalTarget} (judge ${total.judge} + no_eval_target ${total.noEvalTarget})\t!=${total.gen + total.judgeApi + total.empty + total.parse} (gen_api ${total.gen} + judge_api ${total.judgeApi} + empty ${total.empty} + parse ${total.parse})\tskipped=${total.skipped}`);
+
+  // 全库：入库 judge_verdict 的原始分布（核对迁移回填是否到位）
+  const dist = await queryRows<{ v: string; status: string; n: number }>(
+    `select coalesce(judge_verdict, '<NULL>') as v, status, count(*)::int as n
+       from jotl97ayswo1_evaluation_run_items group by 1, 2 order by 1, 2`
+  );
+  console.log('\n=== 全库 judge_verdict × status ===');
+  for (const d of dist) console.log(`${d.v.padEnd(6)} ${d.status.padEnd(13)} ${d.n}`);
+  const codes = (['1', '0', '-1', '/', '!'] as VerdictCode[]);
+  const bad = dist.filter((d) => !codes.includes(d.v as VerdictCode) && d.v !== '<NULL>');
+  if (bad.length) console.log(`\n⚠️ 库里存在非法 judge_verdict：${bad.map((d) => `${d.v}(${d.n})`).join(', ')}`);
 }
 main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { queryOne, queryRows, query } from './db';
 import { runEvaluation, isRetryableModelError, ModelApiError, RunCancelledDuringQueueError, type ChatMessage, type ReasoningEffort, type EvaluateResponse } from './model-gateway';
-import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type UnscorableReason, type VerdictCode } from './verdict';
+import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from './verdict';
 import { isRunCancelRequested, requestRunCancel, clearRunCancel } from './run-cancel';
 import {
   normalizeGeneratorFieldVisibility,
@@ -957,7 +957,9 @@ async function getRunnableCases(input: RunInput) {
 }
 
 export async function refreshRunCounts(runId: string, finalStatus?: 'completed' | 'failed' | 'cancelled') {
-  // AI 判定码：新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推
+  // AI 判定码：新数据直接读 judge_verdict；历史数据（列为 NULL）按入库的 matched 反推。
+  // 读接口（运行详情 / 结果汇总 / 矩阵）会用当前解析器对明细重算覆盖这些数字；
+  // 这里的 SQL 口径只服务运行中的进度轮询和 runs 列表的存量字段。
   const aiCodeExpr = `coalesce(judge_verdict, case when matched is true then '1' when matched is false then '0' else '/' end)`;
 
   const counts = await queryOne<Record<string, unknown>>(
@@ -968,7 +970,10 @@ export async function refreshRunCounts(runId: string, finalStatus?: 'completed' 
        count(*) filter (where status not in ('failed','parse_failed') and manual_verdict is not null and manual_verdict::text != ${aiCodeExpr})::int as manual_mismatched_cases,
        count(*) filter (where status not in ('failed','parse_failed') and ${aiCodeExpr} = '-1')::int as undecided_cases,
        count(*) filter (where status = 'parse_failed' or (status not in ('failed','parse_failed','skipped') and judge_verdict is null and matched is null))::int as parse_failed_cases,
-       count(*) filter (where status = 'failed')::int as api_failed_cases
+       count(*) filter (where status = 'failed')::int as api_failed_cases,
+       -- 运行失败（!）= 调用失败（failed）+ 评审无输出 / 解析失败（parse_failed 状态）。
+       -- 这是 SQL 侧的粗口径，只用于运行中的进度轮询；读接口会用当前解析器重判明细并覆盖。
+       count(*) filter (where status in ('failed','parse_failed'))::int as run_failed_cases
      from jotl97ayswo1_evaluation_run_items where run_id = $1`,
     [runId]
   );
@@ -1290,7 +1295,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           const message = genRetry.error instanceof Error ? genRetry.error.message : 'Generator model API failed';
           await query(
             `update jotl97ayswo1_evaluation_run_items
-             set status = 'failed', error_message = $3, retry_attempts = $4
+             set status = 'failed', error_message = $3, retry_attempts = $4, judge_verdict = '!'
              where run_id = $1 and case_db_id = $2`,
             [runId, item.id, `第一步生成失败: ${message}`, genRetry.attempts]
           );
@@ -1363,7 +1368,8 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         await query(
           `update jotl97ayswo1_evaluation_run_items
            set status = 'failed', error_message = $3, retry_attempts = $4,
-               generator_output = $5, raw_model_output = $5, predicted_label = $5, generator_matched = $6
+               generator_output = $5, raw_model_output = $5, predicted_label = $5, generator_matched = $6,
+               judge_verdict = '!'
            where run_id = $1 and case_db_id = $2`,
           [runId, item.id, `第二步评测失败: ${message}`, genAttempts + judgeRetry.attempts, generatorOutput, generatorMatched]
         );
@@ -1373,14 +1379,19 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
 
       const judgeOutput = judgeRetry.value.rawModelOutput || '';
       const verdict = parseJudgeVerdict(judgeOutput);
-      // 没有可评判的输出（评判对象为空）= 无法评测（/）
-      const isUnscorable = !evaluatedOutput.trim();
-      // 判定只认第二步评审：评审输出为空 / 解析不出判定码，一律「/ 无法评测」。
+      // 评判对象为空（生成模型没有输出 / case 没有原始回复）：没有可评的内容 = 无法评测（/），
+      // 是「按评测标准无法评测」，不是运行失败。
+      const noEvalTarget = !evaluatedOutput.trim();
+      // 判定只认第二步评审，评审输出为空 / 解析不出判定码一律「! 运行失败」：
+      // 评测没有跑通，是外部原因，不是评审对输出的结论。
       // 不再回退第一步文本比对——文本比对只是复读一致度，把它当判定会在没有评审
       // 结论时凭空造出 1 / 0（就是「没有评测输出却匹配第一轮输出」的问题）。
       // 第一步比对结果仍存进 generator_matched，仅作参考展示。
-      const judged = !isUnscorable && verdict.code !== null;
-      const code: VerdictCode = judged ? (verdict.code as VerdictCode) : '/';
+      const judged = !noEvalTarget && verdict.code !== null;
+      let code: VerdictCode;
+      if (judged) code = verdict.code as VerdictCode;
+      else if (noEvalTarget) code = '/';
+      else code = '!';
       const matched = codeToMatched(code);
 
       await query(
@@ -1511,18 +1522,20 @@ export interface SingleCaseEvaluationResult {
   generatorMatched: boolean | null;
   judgeOutput: string | null;
   judgeScore: number | null;
-  /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
+  /** 五态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 / ! 运行失败 */
   verdictCode: VerdictCode;
   /** 评审输出里解析出的原因/理由/说明 */
   judgeReason: string | null;
   /** 第二步评测模型收到的用户消息（输入） */
   judgeInput: string | null;
   matched: boolean | null;
-  /** 判定来源：judge = 第二步评审结论；null = 没有评审结论（判定为「/ 无法评测」）。
+  /** 判定来源：judge = 第二步评审结论；null = 没有评审结论（判定为「/ 无法评测」或「! 运行失败」）。
    *  第一步文本比对（generatorMatched）只作参考展示，从不作为判定来源。 */
   matchedBy: 'judge' | null;
-  /** 判定为 `/` 时的原因（judge 评审判定 / empty_output 无输出 / parse_failed 解析不出 / api_failed） */
+  /** 判定为 `/` 时的原因（judge 评审判定 / no_eval_target 无可评对象） */
   unscorableReason: UnscorableReason | null;
+  /** 判定为 `!` 时的原因（生成 / 评测模型调用失败 / 评审无输出 / 解析失败） */
+  runFailedReason: RunFailedReason | null;
   rawModelOutput: string | null;
   errorMessage: string | null;
   latencyMs: number | null;
@@ -1564,8 +1577,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     if (generatorMessages.length === 0) {
       return {
         status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
-        judgeOutput: null, judgeScore: null, verdictCode: '/', judgeReason: null, judgeInput: null,
-        matched: null, matchedBy: null, unscorableReason: 'api_failed', rawModelOutput: null,
+        judgeOutput: null, judgeScore: null, verdictCode: '!', judgeReason: null, judgeInput: null,
+        matched: null, matchedBy: null, unscorableReason: null, runFailedReason: 'generator_api_failed', rawModelOutput: null,
         errorMessage: EMPTY_GENERATOR_INPUT_ERROR, latencyMs: null, retryAttempts: 0,
       };
     }
@@ -1583,8 +1596,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
       const message = genRetry.error instanceof Error ? genRetry.error.message : 'Model API failed';
       return {
         status: 'failed', generatedText: null, generatorOutput: null, generatorMatched: null,
-        judgeOutput: null, judgeScore: null, verdictCode: '/', judgeReason: null, judgeInput: null,
-        matched: null, matchedBy: null, unscorableReason: 'api_failed', rawModelOutput: null,
+        judgeOutput: null, judgeScore: null, verdictCode: '!', judgeReason: null, judgeInput: null,
+        matched: null, matchedBy: null, unscorableReason: null, runFailedReason: 'generator_api_failed', rawModelOutput: null,
         errorMessage: `第一步生成失败: ${message}`, latencyMs: null, retryAttempts: genRetry.attempts,
       };
     }
@@ -1630,8 +1643,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     const message = judgeRetry.error instanceof Error ? judgeRetry.error.message : 'Model API failed';
     return {
       status: 'failed', generatedText: generatorOutput, generatorOutput, generatorMatched,
-      judgeOutput: null, judgeScore: null, verdictCode: '/', judgeReason: null, judgeInput,
-      matched: null, matchedBy: null, unscorableReason: 'api_failed',
+      judgeOutput: null, judgeScore: null, verdictCode: '!', judgeReason: null, judgeInput,
+      matched: null, matchedBy: null, unscorableReason: null, runFailedReason: 'judge_api_failed',
       rawModelOutput: generatorOutput,
       errorMessage: `第二步评测失败: ${message}`, latencyMs: genLatency, retryAttempts: genAttempts + judgeRetry.attempts,
     };
@@ -1639,16 +1652,23 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
 
   const judgeOutput = judgeRetry.value.rawModelOutput || '';
   const verdict = parseJudgeVerdict(judgeOutput);
-  const isUnscorable = !evaluatedOutput.trim();
-  // 与批量运行同一口径：判定只认第二步评审结论，没有结论一律「/ 无法评测」，
+  // 评判对象为空 = 没有可评的内容 = 无法评测（/），不是运行失败
+  const noEvalTarget = !evaluatedOutput.trim();
+  // 与批量运行同一口径：判定只认第二步评审结论；评审无输出 / 解析不出判定码 = 运行失败（!），
   // 不回退第一步文本比对（generatorMatched 仅作参考展示）。
-  const judged = !isUnscorable && verdict.code !== null;
-  const verdictCode: VerdictCode = judged ? (verdict.code as VerdictCode) : '/';
+  const judged = !noEvalTarget && verdict.code !== null;
+  let verdictCode: VerdictCode;
+  if (judged) verdictCode = verdict.code as VerdictCode;
+  else if (noEvalTarget) verdictCode = '/';
+  else verdictCode = '!';
   const matched = codeToMatched(verdictCode);
   const matchedBy: 'judge' | null = judged ? 'judge' : null;
-  // `/` 的原因与读侧 resolveUnscorableReason 同一口径：评审判「不可评测」/ 无输出 / 解析不出
+  // `/` / `!` 的原因与读侧 resolveItemAiVerdict 同一口径
   const unscorableReason: UnscorableReason | null = verdictCode === '/'
-    ? (!judgeOutput.trim() ? 'empty_output' : verdict.code === '/' ? 'judge' : 'parse_failed')
+    ? (verdict.code === '/' ? 'judge' : 'no_eval_target')
+    : null;
+  const runFailedReason: RunFailedReason | null = verdictCode === '!'
+    ? (!judgeOutput.trim() ? 'judge_empty_output' : 'parse_failed')
     : null;
 
   return {
@@ -1664,6 +1684,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     matched,
     matchedBy,
     unscorableReason,
+    runFailedReason,
     rawModelOutput: generatorOutput,
     errorMessage: null,
     latencyMs: genLatency + (judgeRetry.value.latencyMs || 0),
@@ -1672,137 +1693,86 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
 }
 
 /**
- * `/` 无法评测的原因归类（与判定码一起由 resolveItem* 推导，读接口 / 统计 / 展示共用一份口径）。
- *
- * 优先级：
- * 1. status = failed → api_failed（调用本身失败，不是评审的结论）
- * 2. 当前解析器从 judge_output 认出 `/` → judge（评审明确说「不可评测」，是正式结论）
- * 3. 评审没有任何输出（judge_output 为空）：评判对象为空时入库值即如此；评审模型返回空内容也落这里
- *    → empty_output
- * 4. 评审有输出但解析不出判定码 → parse_failed
+ * 明细的评测上下文：判定「评判对象为空」需要知道本次运行是否经过生成模型。
+ * `use_generator` 可以直接来自 SQL（列表 / 汇总接口 join runs 表带出），也可以由调用方显式传入。
  */
-function resolveUnscorableReason(row: Record<string, unknown>, judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null): UnscorableReason {
-  const status = String(row.status || '');
-  const judgeOutput = row.judge_output ? String(row.judge_output) : null;
-  if (status === 'failed') return 'api_failed';
-  if (judgeVerdict && judgeVerdict.code === '/') return 'judge';
-  if (!judgeOutput || !judgeOutput.trim()) return 'empty_output';
-  return 'parse_failed';
+export type RunItemContext = { useGenerator?: boolean | null };
+
+function rowUseGenerator(row: Record<string, unknown>, ctx?: RunItemContext): boolean {
+  if (ctx && ctx.useGenerator !== undefined && ctx.useGenerator !== null) return ctx.useGenerator;
+  if (row.use_generator === true || row.use_generator === false) return row.use_generator;
+  if (row.generator_output !== null && row.generator_output !== undefined) return true;
+  return normalizeUseGenerator(undefined);
+}
+
+/** 评判对象（被第二步评审的内容）是否为空：经过生成模型 = 生成输出；否则 = case 原始回复 */
+function hasNoEvalTarget(row: Record<string, unknown>, ctx?: RunItemContext): boolean {
+  const useGenerator = rowUseGenerator(row, ctx);
+  if (useGenerator) {
+    const gen = row.generator_output != null ? String(row.generator_output) : row.raw_model_output != null ? String(row.raw_model_output) : null;
+    return gen === null ? false : !gen.trim();
+  }
+  const target = (row.target_turn || {}) as TargetTurn;
+  const original = target.original_text != null ? String(target.original_text) : row.original_text != null ? String(row.original_text) : null;
+  return original !== null && !original.trim();
 }
 
 /**
- * 库里判定码的读取口径（读取时同样适用）。
+ * 一条明细的最终判定（`/` 与 `!` 的唯一口径，读接口 / 统计 / 展示共用）。
  *
  * 判定优先级：
- * 1. API 失败（status = failed）→ `/` 无法评测（原因 api_failed）
- * 2. 用**当前**解析器重新解析 `judge_output`：解析出判定码就用它（这样解析器升级后，
- *    历史数据也能按新口径显示，不必重跑）；解析出 `/` 即「评审判定无法评测」（原因 judge）
- * 3. 解析不出 → 用入库的 `judge_verdict`（新数据）/ `matched`（旧数据）
- * 4. 什么都没有 → `/` 无法评测
+ * 1. status = failed → `!` 运行失败，按 error_message 前缀区分生成 / 评测模型调用失败
+ * 2. 当前解析器从 judge_output 解析出判定码 → 用它；`/` 即「评审判定无法评测」（原因 judge）
+ * 3. 评判对象为空 → `/` 无法评测（原因 no_eval_target）：没有可评的内容，不是运行失败
+ * 4. 评审没有任何输出 → `!` 运行失败（原因 judge_empty_output）：调用成功但模型没返回内容
+ *    （历史 run 没保存 judge_output 但入库了 1 / 0 / -1 的，信任入库值）
+ * 5. 评审有输出但当前解析器认不出 → 回退入库值；只有入库 1 / 0 / -1 才算评审的有效结论
+ * 6. 仍然没有结论 → `!` 运行失败（原因 parse_failed）
  *
  * 判定只来自第二步评审：`judge_verdict` 和 `matched` 都是评审结论的存储形态。
- * 第一步的文本比对（generator_matched）只是复读一致度，从不参与判定——
- * 没有评审结论就是「/ 无法评测」，不会回退去匹配第一轮输出。
+ * 第一步的文本比对（generator_matched）只是复读一致度，从不参与判定。
  *
- * 「-1 无法判断」是评审模型给出的明确结论（信息不足），与「/ 无法评测」不同：
- * 前者说明评测跑通了但没法下结论，后者说明评审明确表示无法评测 / 压根没有可评的内容 / 调用失败 / 解析不出结论。
+ * 「-1 无法判断」是评审模型给出的明确结论（信息不足）；「/ 无法评测」是按评测标准无法评测；
+ * 「! 运行失败」是评测没有跑通（调用失败 / 无输出 / 解析失败）——三者性质不同，必须分开。
  */
-export function resolveItemAiVerdict(row: Record<string, unknown>): {
-  code: VerdictCode;
-  matched: boolean | null;
-  matchedBy: 'judge' | null;
-  judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null;
-  judgeOutput: string | null;
-  /** 判定为 `/` 时的原因；其他判定码为 null */
-  unscorableReason: UnscorableReason | null;
-} {
-  const judgeOutput = row.judge_output ? String(row.judge_output) : null;
-  const status = String(row.status || '');
-  const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
-  const stored = row.matched === null || row.matched === undefined ? null : row.matched === true;
-  const storedCode = isVerdictCode(row.judge_verdict) ? row.judge_verdict : null;
-  const unscorable = (): UnscorableReason => resolveUnscorableReason(row, judgeVerdict);
-
-  // parse_failed = 写库当时的解析器认不出评审输出。解析器会持续升级（如补词表、
-  // 兼容伪 JSON），历史 judge_output 完整入库，读取时必须先用**当前解析器**重判——
-  // 重判不出结论才落「/ 无法评测」。若在这里直接短路，解析器升级永远救不回历史数据。
-  if (status === 'failed') {
-    return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput, unscorableReason: unscorable() };
-  }
-  if (judgeVerdict && judgeVerdict.code !== null) {
-    return {
-      code: judgeVerdict.code,
-      matched: codeToMatched(judgeVerdict.code),
-      matchedBy: 'judge',
-      judgeVerdict,
-      judgeOutput,
-      // 评审明确判「不可评测」：判定码是 /，原因固定为 judge（不是解析失败）
-      unscorableReason: judgeVerdict.code === '/' ? 'judge' : null,
-    };
-  }
-  // 评审没给出结论：回退入库值（都是评审结论的存储形态）
-  if (storedCode !== null) {
-    return {
-      code: storedCode,
-      matched: codeToMatched(storedCode),
-      matchedBy: 'judge',
-      judgeVerdict,
-      judgeOutput,
-      // 入库值为 / 但当前解析器认不出（历史数据）：按输出有无区分「无输出 / 解析失败」
-      unscorableReason: storedCode === '/' ? unscorable() : null,
-    };
-  }
-  if (stored !== null) {
-    const fallbackCode = stored ? '1' : '0';
-    return {
-      code: fallbackCode,
-      matched: stored,
-      matchedBy: 'judge',
-      judgeVerdict,
-      judgeOutput,
-      unscorableReason: null,
-    };
-  }
-  return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput, unscorableReason: unscorable() };
-}
-
-export function resolveItemVerdict(row: Record<string, unknown>): {
+export type ResolvedItemOutcome = {
   code: VerdictCode;
   matched: boolean | null;
   matchedBy: 'judge' | 'manual' | null;
   judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null;
   judgeOutput: string | null;
-  /** 判定为 `/` 时的原因；其他判定码为 null */
+  /** 判定为 `/` 时的原因（评审判定 / 无可评对象）；其他判定码为 null */
   unscorableReason: UnscorableReason | null;
-} {
-  const judgeOutput = row.judge_output ? String(row.judge_output) : null;
+  /** 判定为 `!` 时的原因；其他判定码为 null */
+  runFailedReason: RunFailedReason | null;
+};
+
+function failureOutcome(
+  row: Record<string, unknown>,
+  reason: RunFailedReason,
+  judgeVerdict: ReturnType<typeof parseJudgeVerdict> | null,
+  judgeOutput: string | null
+): ResolvedItemOutcome {
+  return { code: '!', matched: null, matchedBy: null, judgeVerdict, judgeOutput, unscorableReason: null, runFailedReason: reason };
+}
+
+/** status = failed 的明细：按 error_message 前缀区分是生成模型还是评测模型调用失败 */
+function failureReasonFromError(row: Record<string, unknown>): RunFailedReason {
+  const message = row.error_message ? String(row.error_message) : '';
+  return message.startsWith('第一步') ? 'generator_api_failed' : 'judge_api_failed';
+}
+
+export function resolveItemAiVerdict(row: Record<string, unknown>, ctx?: RunItemContext): ResolvedItemOutcome {
+  const judgeOutput = row.judge_output != null ? String(row.judge_output) : null;
   const status = String(row.status || '');
   const judgeVerdict = judgeOutput ? parseJudgeVerdict(judgeOutput) : null;
   const stored = row.matched === null || row.matched === undefined ? null : row.matched === true;
   const storedCode = isVerdictCode(row.judge_verdict) ? row.judge_verdict : null;
-  const unscorable = (): UnscorableReason => resolveUnscorableReason(row, judgeVerdict);
 
-  // ── 人工核验/纠偏结论优先 ──
-  if (row.manual_verdict !== null && row.manual_verdict !== undefined) {
-    const manualCode = coerceVerdictCode(row.manual_verdict);
-    if (manualCode !== null) {
-      return {
-        code: manualCode,
-        matched: codeToMatched(manualCode),
-        matchedBy: 'manual',
-        judgeVerdict,
-        judgeOutput,
-        unscorableReason: null,
-      };
-    }
-  }
+  // 1) 调用失败：评测没有跑通 → `!`
+  if (status === 'failed') return failureOutcome(row, failureReasonFromError(row), judgeVerdict, judgeOutput);
 
-  // parse_failed = 写库当时的解析器认不出评审输出。解析器会持续升级（如补词表、
-  // 兼容伪 JSON），历史 judge_output 完整入库，读取时必须先用**当前解析器**重判——
-  // 重判不出结论才落「/ 无法评测」。若在这里直接短路，解析器升级永远救不回历史数据。
-  if (status === 'failed') {
-    return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput, unscorableReason: unscorable() };
-  }
+  // 2) 当前解析器能从评审输出里认出判定码（解析器升级后历史数据也按新口径显示）
   if (judgeVerdict && judgeVerdict.code !== null) {
     return {
       code: judgeVerdict.code,
@@ -1810,32 +1780,65 @@ export function resolveItemVerdict(row: Record<string, unknown>): {
       matchedBy: 'judge',
       judgeVerdict,
       judgeOutput,
-      // 评审明确判「不可评测」：判定码是 /，原因固定为 judge（不是解析失败）
       unscorableReason: judgeVerdict.code === '/' ? 'judge' : null,
+      runFailedReason: null,
     };
   }
-  // 评审没给出结论：回退入库值（都是评审结论的存储形态）
-  if (storedCode !== null) {
-    return {
-      code: storedCode,
-      matched: codeToMatched(storedCode),
-      matchedBy: 'judge',
-      judgeVerdict,
-      judgeOutput,
-      // 入库值为 / 但当前解析器认不出（历史数据）：按输出有无区分「无输出 / 解析失败」
-      unscorableReason: storedCode === '/' ? unscorable() : null,
-    };
+
+  // 3) 评判对象为空：没有可评的内容 → `/`（不是运行失败）
+  if (hasNoEvalTarget(row, ctx)) {
+    return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput, unscorableReason: 'no_eval_target', runFailedReason: null };
+  }
+
+  // 4) 评审没有任何输出：调用成功但模型没返回内容 → `!`
+  //    例外：历史 run 可能没有保存 judge_output 但入库了有效判定码（1 / 0 / -1），信任入库值
+  if (!judgeOutput || !judgeOutput.trim()) {
+    if (storedCode === '1' || storedCode === '0' || storedCode === '-1') {
+      return { code: storedCode, matched: codeToMatched(storedCode), matchedBy: 'judge', judgeVerdict, judgeOutput, unscorableReason: null, runFailedReason: null };
+    }
+    if (stored !== null) {
+      const fallbackCode = stored ? '1' : '0';
+      return { code: fallbackCode, matched: stored, matchedBy: 'judge', judgeVerdict, judgeOutput, unscorableReason: null, runFailedReason: null };
+    }
+    return failureOutcome(row, 'judge_empty_output', judgeVerdict, judgeOutput);
+  }
+
+  // 5) 评审有输出但当前解析器认不出：只有入库值能说明是评审的**有效结论**时才回退它。
+  //    入库 `/` 代表「当时也没解析出结论」——不算有效结论，继续往下按解析失败处理
+  //    （解析器认不出 + 评判对象非空 = 评测没有跑通 → `!`）。
+  if (storedCode === '1' || storedCode === '0' || storedCode === '-1') {
+    return { code: storedCode, matched: codeToMatched(storedCode), matchedBy: 'judge', judgeVerdict, judgeOutput, unscorableReason: null, runFailedReason: null };
   }
   if (stored !== null) {
-    const code = matchedToCode(stored);
-    return { code, matched: stored, matchedBy: 'judge', judgeVerdict, judgeOutput, unscorableReason: null };
+    const fallbackCode = stored ? '1' : '0';
+    return { code: fallbackCode, matched: stored, matchedBy: 'judge', judgeVerdict, judgeOutput, unscorableReason: null, runFailedReason: null };
   }
-  // 既无评审结论也无入库结论 → 没有可用判定，视为无法评测（不做文本比对兜底）
-  return { code: '/', matched: null, matchedBy: null, judgeVerdict, judgeOutput, unscorableReason: unscorable() };
+  // 6) 评审有输出但解析不出判定码 → `!` 解析失败
+  return failureOutcome(row, 'parse_failed', judgeVerdict, judgeOutput);
 }
 
-export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecord {
-  const { code, matched, matchedBy, judgeVerdict, judgeOutput, unscorableReason } = resolveItemVerdict(row);
+export function resolveItemVerdict(row: Record<string, unknown>, ctx?: RunItemContext): ResolvedItemOutcome {
+  // ── 人工核验/纠偏结论优先 ──
+  if (row.manual_verdict !== null && row.manual_verdict !== undefined) {
+    const manualCode = coerceVerdictCode(row.manual_verdict);
+    if (manualCode !== null) {
+      const judgeOutput = row.judge_output != null ? String(row.judge_output) : null;
+      return {
+        code: manualCode,
+        matched: codeToMatched(manualCode),
+        matchedBy: 'manual',
+        judgeVerdict: judgeOutput ? parseJudgeVerdict(judgeOutput) : null,
+        judgeOutput,
+        unscorableReason: null,
+        runFailedReason: null,
+      };
+    }
+  }
+  return resolveItemAiVerdict(row, ctx);
+}
+
+export function mapRunItem(row: Record<string, unknown>, ctx?: RunItemContext): EvaluationRunItemRecord {
+  const { code, matched, matchedBy, judgeVerdict, judgeOutput, unscorableReason, runFailedReason } = resolveItemVerdict(row, ctx);
   return {
     id: String(row.id),
     runId: String(row.run_id),
@@ -1854,8 +1857,10 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
         : Number(row.judge_score),
     judgeVerdictCode: code,
     judgeReason: judgeVerdict ? judgeVerdict.reason : null,
-    /** 判定为 `/` 时的原因（评审判定 / 无评审输出 / 解析失败 / API 失败） */
+    /** 判定为 `/` 时的原因（评审判定无法评测 / 无可评对象） */
     unscorableReason,
+    /** 判定为 `!` 时的原因（生成 / 评测模型调用失败 / 评审无输出 / 解析失败） */
+    runFailedReason,
     predictedLabel: row.predicted_label ? String(row.predicted_label) : null,
     matched,
     matchedBy,
@@ -1876,23 +1881,35 @@ export function mapRunItem(row: Record<string, unknown>): EvaluationRunItemRecor
  * 那些数字是运行当时用旧版 parseJudgeVerdict 写死的。解析器补了词表之后，
  * 历史记录的评审输出能被正确解析，但存量计数不会自己更新——重算才能让
  * 「结果汇总」和「运行详情」的历史数据与新的判定口径一致。
+ *
+ * 不变式：actualCases = matched + mismatched + undecided + unscorable + runFailed
+ * （skipped 既不算判定，也不计入任何一个桶）。
  */
-export function summarizeRunItems(rows: Record<string, unknown>[]): {
+export function summarizeRunItems(rows: Record<string, unknown>[], ctx?: RunItemContext): {
   actualCases: number;
   matchedCases: number;
   mismatchedCases: number;
   /** 无法判断（-1）：评审跑通但信息不足，没有结论 */
   undecidedCases: number;
-  /** 无法评测（/）：评审判定无法评测 + 无评审输出 + 解析失败 + API 失败 */
+  /** 无法评测（/）：评审判定无法评测 + 无可评对象（按评测标准无法评测，不是失败） */
   unscorableCases: number;
-  /** `/` 中评审模型明确判定「不可评测」的 case 数（正式结论，不是失败） */
+  /** `/` 中评审模型明确判定「不可评测」的 case 数（正式结论） */
   judgeUnscorableCases: number;
-  /** `/` 中评审没有任何输出（通常因评判对象为空）的 case 数 */
-  emptyOutputCases: number;
-  /** `/` 中评审有输出但解析不出判定码的 case 数（真正的「解析失败」） */
+  /** `/` 中评判对象为空（生成模型无输出 / case 无原始回复）的 case 数 */
+  noEvalTargetCases: number;
+  /** 运行失败（!）：模型调用失败 + 评审无输出 + 解析失败（评测没有跑通） */
+  runFailedCases: number;
+  /** `!` 中生成模型调用失败的 case 数 */
+  generatorApiFailedCases: number;
+  /** `!` 中评测模型调用失败的 case 数 */
+  judgeApiFailedCases: number;
+  /** `!` 中评审没有任何输出（调用成功但返回空内容）的 case 数 */
+  judgeEmptyOutputCases: number;
+  /** `!` 中评审有输出但解析不出判定码的 case 数（真正的「解析失败」） */
   parseFailedCases: number;
+  /** `!` 的别名，兼容旧字段名：语义 = 生成 / 评测模型调用失败之和 */
   apiFailedCases: number;
-  /** 停止运行后未执行的 case（status='skipped'）：既不算判定，也不算无法评测 */
+  /** 停止运行后未执行的 case（status='skipped'）：既不算判定，也不算无法评测 / 运行失败 */
   skippedItems: number;
   accuracy: number | null;
   manualMatchedCases: number;
@@ -1905,33 +1922,33 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
   let manualMismatched = 0;
   let undecided = 0;
   let judgeUnscorable = 0;
-  let emptyOutput = 0;
+  let noEvalTarget = 0;
+  let generatorApiFailed = 0;
+  let judgeApiFailed = 0;
+  let judgeEmptyOutput = 0;
   let parseFailed = 0;
-  let apiFailed = 0;
   let skipped = 0;
   for (const row of rows) {
     const status = String(row.status || '');
-    // 用户点了「停止运行」：该 case 从未发起调用，不能计入「/ 无法评测」，
-    // 否则停止后的运行详情会被一堆假的解析失败污染，还会误报「没有评审结论」。
+    // 用户点了「停止运行」：该 case 从未发起调用，不能计入任何判定桶，
+    // 否则停止后的运行详情会被一堆假的运行失败污染，还会误报「没有评审结论」。
     if (status === 'skipped') {
       skipped += 1;
       continue;
     }
-    if (status === 'failed') {
-      apiFailed += 1;
-      continue;
-    }
-    // parse_failed 不再直接归桶：写库当时的解析器认不出 ≠ 现在认不出，
-    // 统一口径走 resolveItemVerdict 让当前解析器重判（重判不出自然落 parseFailed）
-    const aiRes = resolveItemAiVerdict(row);
+    const aiRes = resolveItemAiVerdict(row, ctx);
     if (aiRes.code === '1') matched += 1;
     else if (aiRes.code === '0') mismatched += 1;
     else if (aiRes.code === '-1') undecided += 1; // -1 无法判断 → 不参与通过率分母
-    else {
-      // '/' 无法评测：按原因拆桶。评审明确说「不可评测」是正式结论，
-      // 不能和「解析不出判定码」混成同一个「解析失败」数字。
+    else if (aiRes.code === '/') {
+      // '/' 无法评测：按原因拆桶（评审判定 / 无可评对象）
       if (aiRes.unscorableReason === 'judge') judgeUnscorable += 1;
-      else if (aiRes.unscorableReason === 'empty_output') emptyOutput += 1;
+      else noEvalTarget += 1;
+    } else {
+      // '!' 运行失败：按原因拆桶（生成失败 / 评测失败 / 评审无输出 / 解析失败）
+      if (aiRes.runFailedReason === 'generator_api_failed') generatorApiFailed += 1;
+      else if (aiRes.runFailedReason === 'judge_api_failed') judgeApiFailed += 1;
+      else if (aiRes.runFailedReason === 'judge_empty_output') judgeEmptyOutput += 1;
       else parseFailed += 1;
     }
 
@@ -1949,17 +1966,25 @@ export function summarizeRunItems(rows: Record<string, unknown>[]): {
   }
   const decisive = matched + mismatched;
   const manualDecisive = manualMatched + manualMismatched;
+  const unscorable = judgeUnscorable + noEvalTarget;
+  const generatorApiFailedFinal = generatorApiFailed;
+  const judgeApiFailedFinal = judgeApiFailed;
+  const runFailed = generatorApiFailedFinal + judgeApiFailedFinal + judgeEmptyOutput + parseFailed;
 
   return {
-    actualCases: matched + mismatched + undecided + judgeUnscorable + emptyOutput + parseFailed + apiFailed,
+    actualCases: matched + mismatched + undecided + unscorable + runFailed,
     matchedCases: matched,
     mismatchedCases: mismatched,
     undecidedCases: undecided,
-    unscorableCases: judgeUnscorable + emptyOutput + parseFailed + apiFailed,
+    unscorableCases: unscorable,
     judgeUnscorableCases: judgeUnscorable,
-    emptyOutputCases: emptyOutput,
+    noEvalTargetCases: noEvalTarget,
+    runFailedCases: runFailed,
+    generatorApiFailedCases: generatorApiFailedFinal,
+    judgeApiFailedCases: judgeApiFailedFinal,
+    judgeEmptyOutputCases: judgeEmptyOutput,
     parseFailedCases: parseFailed,
-    apiFailedCases: apiFailed,
+    apiFailedCases: generatorApiFailedFinal + judgeApiFailedFinal,
     skippedItems: skipped,
     accuracy: decisive > 0 ? matched / decisive : null,
     manualMatchedCases: manualMatched,

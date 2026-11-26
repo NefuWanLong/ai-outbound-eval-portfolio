@@ -76,9 +76,14 @@ export async function GET(request: Request) {
     const runIds = rows.map((row) => String(row.id));
     const items = runIds.length
       ? await queryRows<Record<string, unknown>>(
-          `select run_id, status, matched, judge_verdict, judge_output
-           from jotl97ayswo1_evaluation_run_items
-           where run_id = any($1::uuid[])`,
+          `select i.run_id, i.status, i.matched, i.judge_verdict, i.judge_output,
+                  i.generator_output, i.raw_model_output, i.error_message,
+                  r.use_generator,
+                  c.target_turn ->> 'original_text' as original_text
+           from jotl97ayswo1_evaluation_run_items i
+           join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
+           left join jotl97ayswo1_cases c on c.id = i.case_db_id
+           where i.run_id = any($1::uuid[])`,
           [runIds]
         )
       : [];
@@ -104,15 +109,22 @@ export async function GET(request: Request) {
       mismatched: number;
       /** 无法判断（-1） */
       undecided: number;
-      /** 无法评测（/）：评审判定无法评测 + 无评审输出 + 解析失败 + API 失败 */
+      /** 无法评测（/）：评审判定无法评测 + 无可评对象（按评测标准无法评测，不是失败） */
       unscorable: number;
       /** `/` 中评审明确判定「不可评测」的数（正式结论，不是失败） */
       judgeUnscorable: number;
-      /** `/` 中评审没有任何输出的数 */
-      emptyOutput: number;
-      /** `/` 中真正的解析失败（评审有输出但解析不出判定码） */
+      /** `/` 中评判对象为空（生成模型无输出 / case 无原始回复）的数 */
+      noEvalTarget: number;
+      /** 运行失败（!）：模型调用失败 + 评审无输出 + 解析失败 */
+      runFailed: number;
+      /** `!` 中生成模型调用失败的数 */
+      generatorApiFailed: number;
+      /** `!` 中评测模型调用失败的数 */
+      judgeApiFailed: number;
+      /** `!` 中评审没有任何输出的数 */
+      judgeEmptyOutput: number;
+      /** `!` 中真正的解析失败（评审有输出但解析不出判定码） */
       parseFailed: number;
-      apiFailed: number;
       actualCases: number;
       accuracy: number | null;
       manualMatched: number;
@@ -173,9 +185,12 @@ export async function GET(request: Request) {
         undecided: stats.undecidedCases,
         unscorable: stats.unscorableCases,
         judgeUnscorable: stats.judgeUnscorableCases,
-        emptyOutput: stats.emptyOutputCases,
+        noEvalTarget: stats.noEvalTargetCases,
+        runFailed: stats.runFailedCases,
+        generatorApiFailed: stats.generatorApiFailedCases,
+        judgeApiFailed: stats.judgeApiFailedCases,
+        judgeEmptyOutput: stats.judgeEmptyOutputCases,
         parseFailed: stats.parseFailedCases,
-        apiFailed: stats.apiFailedCases,
         actualCases: stats.actualCases,
         accuracy: accuracy(stats.matchedCases, stats.mismatchedCases),
         manualMatched: stats.manualMatchedCases,

@@ -62,8 +62,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   );
 
   const runRecord = toRunRecord(run);
+  // 本 run 是否经过生成模型：判定「评判对象为空」（无可评对象）需要它
+  const itemCtx = { useGenerator: runRecord.useGenerator };
   // 用当前解析口径重算判定分布：解析器补词后，历史 run 里存量的 matched/accuracy 可能已过时
-  const recalculated = summarizeRunItems(items);
+  const recalculated = summarizeRunItems(items, itemCtx);
 
   return NextResponse.json({
     run: {
@@ -124,7 +126,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
           )
         : null;
       return {
-        ...mapRunItem(row),
+        ...mapRunItem(row, itemCtx),
         judgeInput,
         messages: row.messages ?? null,
         targetTurn: row.target_turn ?? null,

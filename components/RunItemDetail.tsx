@@ -9,9 +9,9 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Ban, Check, CheckCircle2, CircleHelp, Copy, Play, RefreshCcw, Sparkles, Upload, XCircle } from 'lucide-react';
+import { Ban, Check, CheckCircle2, CircleHelp, Copy, Play, RefreshCcw, ServerCrash, Sparkles, Upload, XCircle } from 'lucide-react';
 import { serializeYamlSample } from '@/lib/case-utils';
-import { UNSCORABLE_REASON_META, VERDICT_META, matchedToCode, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
+import { JUDGE_VERDICT_CODES, RUN_FAILED_REASON_META, UNSCORABLE_REASON_META, VERDICT_META, matchedToCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
 import { Select } from '@/components/Select';
 import {
   describeGeneratorFieldVisibility,
@@ -71,10 +71,12 @@ export type RunItemDetailData = {
   generatorMatched?: boolean | null;
   judgeOutput?: string | null;
   judgeScore?: number | null;
-  /** 四态判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 */
+  /** 五态判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 / ! 运行失败 */
   judgeVerdictCode?: VerdictCode | null;
-  /** 判定为 `/` 时的原因：judge 评审判定无法评测 / empty_output 无评审输出 / parse_failed 解析失败 / api_failed API 失败 */
+  /** 判定为 `/` 时的原因：judge 评审判定无法评测 / no_eval_target 无可评对象 */
   unscorableReason?: UnscorableReason | null;
+  /** 判定为 `!` 时的原因：generator_api_failed / judge_api_failed 调用失败 / judge_empty_output 评审无输出 / parse_failed 解析失败 */
+  runFailedReason?: RunFailedReason | null;
   judgeReason?: string | null;
   judgeInput?: string | null;
   matched: boolean | null;
@@ -105,16 +107,17 @@ function Badge({ children, tone = 'slate' }: { children: React.ReactNode; tone?:
   return <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${cls}`}>{children}</span>;
 }
 
-/** 判定码对应的图标（1 通过 / 0 不通过 / -1 无法判断 / / 无法评测） */
+/** 判定码对应的图标（1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 / ! 运行失败） */
 export function VerdictIcon({ code, className = 'h-3 w-3' }: { code: VerdictCode; className?: string }) {
   if (code === '1') return <CheckCircle2 className={className} />;
   if (code === '0') return <XCircle className={className} />;
   if (code === '-1') return <CircleHelp className={className} />;
+  if (code === '!') return <ServerCrash className={className} />;
   return <Ban className={className} />;
 }
 
 /**
- * 四态判定徽标：`1 · 通过` / `0 · 不通过` / `-1 · 无法判断` / `/ · 无法评测`
+ * 五态判定徽标：`1 · 通过` / `0 · 不通过` / `-1 · 无法判断` / `/ · 无法评测` / `! · 运行失败`
  * 统一从 lib/verdict.ts 取文案与配色，避免各处各写一套标签。
  */
 export function VerdictBadge({ code, withCode = true }: { code: VerdictCode | null | undefined; withCode?: boolean }) {
@@ -150,11 +153,11 @@ export function itemVerdictCode(item: Pick<RunItemDetailData, 'judgeVerdictCode'
 }
 
 /**
- * `/` 无法评测的原因徽标。评审明确判「不可评测」是正式结论，与「解析失败」「无评审输出」
- * 是完全不同的事情，徽标必须分开，不能再统一叫「解析失败」。
+ * `/` 无法评测的原因徽标：评审明确判「不可评测」是正式结论；无可评对象是按标准没法评。
+ * 「运行失败」（调用失败 / 评审无输出 / 解析失败）不是 `/`，用 RunFailedReasonBadge 单独展示。
  */
 export function UnscorableReasonBadge({ reason }: { reason: RunItemDetailData['unscorableReason'] }) {
-  if (!reason || reason === 'api_failed') return null;
+  if (!reason) return null;
   const meta = UNSCORABLE_REASON_META[reason];
   return (
     <span
@@ -162,6 +165,23 @@ export function UnscorableReasonBadge({ reason }: { reason: RunItemDetailData['u
       className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${reason === 'judge' ? 'bg-blue-50 text-blue-700 ring-blue-200' : 'bg-amber-50 text-amber-700 ring-amber-200'}`}
     >
       {reason === 'judge' ? '评审判定 · 无法评测' : meta.label}
+    </span>
+  );
+}
+
+/**
+ * `!` 运行失败的原因徽标：生成 / 评测模型调用失败、评审无输出、解析失败。
+ * 这些是评测没有跑通的外部原因，不是评审对输出的结论。
+ */
+export function RunFailedReasonBadge({ reason }: { reason: RunItemDetailData['runFailedReason'] }) {
+  if (!reason) return null;
+  const meta = RUN_FAILED_REASON_META[reason];
+  return (
+    <span
+      title={meta.hint}
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700 ring-1 ring-violet-200"
+    >
+      {meta.label} · ! 运行失败
     </span>
   );
 }
@@ -325,7 +345,8 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
           <div className="text-xs font-bold uppercase tracking-wide text-violet-700">第二步 · Prompt + 评测模型评审（只评输出，输入仅参考）</div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {item.status === 'skipped' ? <SkippedBadge /> : <VerdictBadge code={itemVerdictCode(item)} />}
-            {item.status !== 'skipped' && itemVerdictCode(item) === '/' && item.matchedBy !== 'manual' && <UnscorableReasonBadge reason={item.unscorableReason} />}
+            {item.status !== 'skipped' && item.matchedBy !== 'manual' && itemVerdictCode(item) === '/' && <UnscorableReasonBadge reason={item.unscorableReason} />}
+            {item.status !== 'skipped' && itemVerdictCode(item) === '!' && <RunFailedReasonBadge reason={item.runFailedReason} />}
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
             {item.matchedBy === 'judge' && <Badge tone="blue">评审结论判定</Badge>}
             {item.matchedBy === 'manual' && <Badge tone="green">人工核验纠偏</Badge>}
@@ -346,11 +367,11 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
             <pre className="whitespace-pre-wrap break-words font-sans">{
               item.judgeOutput ||
               (item.status === 'skipped'
-                ? '（停止运行：该 case 未执行，不属于「无法评测」）'
-                : item.status === 'failed'
-                  ? `（第二步评测未执行：${item.errorMessage || '评测调用失败，详见错误信息'}）`
-                  : !item.matchedBy
-                    ? '（评审模型没有返回任何内容，没有第二步评审结论，判定为「/ 无法评测」）'
+                ? '（停止运行：该 case 未执行，没有判定）'
+                : itemVerdictCode(item) === '!'
+                  ? `（评测没有跑通 · ! 运行失败：${RUN_FAILED_REASON_META[item.runFailedReason ?? 'parse_failed'].label}${item.errorMessage ? `｜${item.errorMessage}` : ''}）`
+                  : itemVerdictCode(item) === '/'
+                    ? '（评审模型没有返回任何内容；评判对象为空，没有可评的内容，判定为「/ 无法评测 · 无可评对象」）'
                     : '（本次无第二步评审输出）')
             }</pre>
           </div>
@@ -548,6 +569,7 @@ function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run:
         matchedBy: r.matchedBy ?? null,
         judgeVerdictCode: r.verdictCode ?? null,
         unscorableReason: r.unscorableReason ?? null,
+        runFailedReason: r.runFailedReason ?? null,
         status: r.status,
         latencyMs: r.latencyMs ?? null,
         errorMessage: r.errorMessage ?? null,
@@ -655,9 +677,11 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
       <VerdictBadge code={itemVerdictCode(item)} />
-      {item.status === 'skipped' ? null : (item.matchedBy === 'judge'
-        ? <>{itemVerdictCode(item) === '/' && <UnscorableReasonBadge reason={item.unscorableReason} />}<Badge tone="blue">评审结论判定</Badge></>
-        : <Badge tone="amber">无评审结论 · / 无法评测</Badge>)}
+      {item.status === 'skipped' ? null : (itemVerdictCode(item) === '!'
+        ? <RunFailedReasonBadge reason={item.runFailedReason} />
+        : item.matchedBy === 'judge'
+          ? <>{itemVerdictCode(item) === '/' && <UnscorableReasonBadge reason={item.unscorableReason} />}<Badge tone="blue">评审结论判定</Badge></>
+          : <Badge tone="amber">无评审结论 · / 无法评测</Badge>)}
       <span className="ml-auto flex items-center gap-2">
         {canOverwrite && !overwritten && (
           <button
@@ -801,7 +825,7 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
         <div>
           <label className="block text-xs font-bold text-slate-500 mb-2">核验判定码</label>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(['1', '0', '-1', '/'] as VerdictCode[]).map((code) => {
+            {JUDGE_VERDICT_CODES.map((code) => {
               const meta = VERDICT_META[code];
               const isSelected = verdict === code;
               return (

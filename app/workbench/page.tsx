@@ -48,11 +48,11 @@ type ProblemTypeDict = {
   sortOrder: number;
   enabled: boolean;
 };
-type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; judgeVerdictCode?: '1' | '0' | '-1' | '/' | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; originalText?: string | null };
+type RunItem = { id: string; caseId: string; expectedLabel: string | null; predictedLabel: string | null; matched: boolean | null; judgeVerdictCode?: '1' | '0' | '-1' | '/' | '!' | null; status: string; latencyMs: number | null; errorMessage: string | null; rawModelOutput?: string | null; originalText?: string | null };
 type Run = { id: string; matrixBatchId?: string | null; batchKey?: string; accuracy: number | null; actualRunCases: number; matchedCases: number; mismatchedCases?: number; undecidedCases?: number; parseFailedCases: number; apiFailedCases: number; skippedCases: number; status: string };
 type RunMeta = { id: string; promptId?: string; promptName?: string; model?: string };
 type RunningMeta = { scope: 'single' | 'selected' | 'filtered' | 'all'; total: number; startedAt: number; model: string; totalRuns?: number; runIds?: string[]; runs?: RunMeta[]; completedCases?: number; runningCases?: number; pendingCases?: number; matchedCases?: number; failedCases?: number; undecidedCases?: number; parseFailedCases?: number; completedRuns?: number };
-type PromptProgress = { key: string; promptName: string; model?: string; matched: number; mismatched: number; undecided: number; parseFailed: number; failed: number; completed: number; total: number };
+type PromptProgress = { key: string; promptName: string; model?: string; matched: number; mismatched: number; undecided: number; unscorable: number; runFailed: number; parseFailed: number; failed: number; completed: number; total: number };
 type FinishedResult = {
   finishedAt: number;
   datasetId: string;
@@ -62,6 +62,10 @@ type FinishedResult = {
   matched: number;
   mismatched: number;
   undecided: number;
+  /** 无法评测（/）：评审按标准无法评测 / 无可评对象 */
+  unscorable: number;
+  /** 运行失败（!）：调用失败 / 评审无输出 / 解析失败 */
+  runFailed: number;
   parseFailed: number;
   failed: number;
   firstRunId?: string;
@@ -190,6 +194,10 @@ type RunProgressState = {
   matched: number;
   mismatched: number;
   undecided: number;
+  /** 无法评测（/） */
+  unscorable: number;
+  /** 运行失败（!） */
+  runFailed: number;
   parseFailed: number;
   failed: number;
 };
@@ -221,6 +229,14 @@ function readWorkbenchRun(): WorkbenchRunState | null {
       window.localStorage.removeItem(WORKBENCH_RUN_KEY);
       return null;
     }
+    // 兼容五态判定码之前的本地会话：没有 unscorable / runFailed 字段时，parseFailed + failed 都归 ! 运行失败
+    const legacyRunFailed = (p: { parseFailed?: number; failed?: number; runFailed?: number; unscorable?: number }) => ({
+      unscorable: Number(p.unscorable || 0),
+      runFailed: Number(p.runFailed ?? ((Number(p.parseFailed || 0)) + Number(p.failed || 0))),
+    });
+    if (state.runProgress) state.runProgress = { ...state.runProgress, ...legacyRunFailed(state.runProgress) };
+    if (state.finishedResult) state.finishedResult = { ...state.finishedResult, ...legacyRunFailed(state.finishedResult) };
+    if (state.promptProgress) state.promptProgress = state.promptProgress.map((item) => ({ ...item, ...legacyRunFailed(item) }));
     return state;
   } catch {
     return null;
@@ -393,17 +409,7 @@ export default function WorkbenchPage() {
   const [runningMeta, setRunningMeta] = useState<RunningMeta | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [prefsReady, setPrefsReady] = useState(false);
-  const [runProgress, setRunProgress] = useState<{
-    total: number;
-    running: number;
-    pending: number;
-    completed: number;
-    matched: number;
-    mismatched: number;
-    undecided: number;
-    parseFailed: number;
-    failed: number;
-  } | null>(null);
+  const [runProgress, setRunProgress] = useState<RunProgressState | null>(null);
   const [promptProgress, setPromptProgress] = useState<PromptProgress[]>([]);
   const [finishedResult, setFinishedResult] = useState<FinishedResult | null>(null);
   const [finishedCollapsed, setFinishedCollapsed] = useState(false);
@@ -745,6 +751,9 @@ export default function WorkbenchPage() {
           const undecided = Number(item.undecided || 0);
           const parseFailed = Number(item.parseFailed || 0);
           const failed = Number(item.failed || 0);
+          // 五态口径：/ 无法评测 与 ! 运行失败分开（老版本接口没有这两个字段时退回 parseFailed + failed 都算 !）
+          const unscorable = Number(item.unscorable || 0);
+          const runFailed = Number(item.runFailed ?? (parseFailed + failed));
           return {
             key: run?.id || meta?.id || String(index),
             promptName: meta?.promptName || '未命名 Prompt',
@@ -752,6 +761,8 @@ export default function WorkbenchPage() {
             matched,
             mismatched,
             undecided,
+            unscorable,
+            runFailed,
             parseFailed,
             failed,
             completed: Number(item.completed || 0) + parseFailed + failed,
@@ -771,18 +782,20 @@ export default function WorkbenchPage() {
             matched: acc.matched + Number(item.matched || 0),
             mismatched: acc.mismatched + Number(item.mismatched || 0),
             undecided: acc.undecided + Number(item.undecided || 0),
+            unscorable: acc.unscorable + Number(item.unscorable || 0),
+            runFailed: acc.runFailed + Number(item.runFailed ?? (Number(item.parseFailed || 0) + Number(item.failed || 0))),
             parseFailed: acc.parseFailed + Number(item.parseFailed || 0),
             failed: acc.failed + Number(item.failed || 0),
           }),
-          { total: 0, running: 0, pending: 0, completed: 0, matched: 0, mismatched: 0, undecided: 0, parseFailed: 0, failed: 0 }
+          { total: 0, running: 0, pending: 0, completed: 0, matched: 0, mismatched: 0, undecided: 0, unscorable: 0, runFailed: 0, parseFailed: 0, failed: 0 }
         );
         const completedCases = aggregateProgress.completed;
         const runningCases = aggregateProgress.running;
         const pendingCases = aggregateProgress.pending;
         const matchedCases = aggregateProgress.matched;
         const undecidedCases = aggregateProgress.undecided;
-        // 失败 = 0 不通过 + 无法评测（解析/API 失败）；-1 无法判断单列，不计入失败
-        const failedCases = aggregateProgress.mismatched + aggregateProgress.parseFailed + aggregateProgress.failed;
+        // 失败 = 0 不通过 + 运行失败（调用失败 / 评审无输出 / 解析失败）；-1 无法判断、/ 无法评测单列，不计入失败
+        const failedCases = aggregateProgress.mismatched + aggregateProgress.runFailed;
         const parseFailedCases = aggregateProgress.parseFailed;
         // 「已收尾」的 run：
         // - completed / failed 即结束；
@@ -818,6 +831,8 @@ export default function WorkbenchPage() {
             matched: aggregateProgress.matched,
             mismatched: aggregateProgress.mismatched,
             undecided: aggregateProgress.undecided,
+            unscorable: aggregateProgress.unscorable,
+            runFailed: aggregateProgress.runFailed,
             parseFailed: aggregateProgress.parseFailed,
             failed: aggregateProgress.failed,
             firstRunId: firstRun?.id || runningMeta?.runIds?.[0],
@@ -861,6 +876,8 @@ export default function WorkbenchPage() {
             matched: aggregateProgress.matched,
             mismatched: aggregateProgress.mismatched,
             undecided: aggregateProgress.undecided,
+            unscorable: aggregateProgress.unscorable,
+            runFailed: aggregateProgress.runFailed,
             parseFailed: aggregateProgress.parseFailed,
             failed: aggregateProgress.failed,
             firstRunId: firstRun?.id || metaSnapshot?.runIds?.[0],
@@ -1024,7 +1041,7 @@ export default function WorkbenchPage() {
     setRunning(true);
     setStopping(false);
     setFinishedResult(null);
-    setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, undecided: 0, parseFailed: 0, failed: 0 });
+    setRunProgress({ total: estimatedTotal * totalRuns, running: 0, pending: estimatedTotal * totalRuns, completed: 0, matched: 0, mismatched: 0, undecided: 0, unscorable: 0, runFailed: 0, parseFailed: 0, failed: 0 });
     setPromptProgress([]);
     setRunningMeta({ scope, total: estimatedTotal * totalRuns, totalRuns, startedAt: Date.now(), model: matrixModels.join(', ') });
     setMessage(
@@ -1463,6 +1480,8 @@ export default function WorkbenchPage() {
               matched: runningMeta.matchedCases || 0,
               mismatched: 0,
               undecided: runningMeta.undecidedCases || 0,
+              unscorable: 0,
+              runFailed: runningMeta.parseFailedCases || 0,
               parseFailed: runningMeta.parseFailedCases || 0,
               failed: 0,
             };
@@ -1489,7 +1508,7 @@ export default function WorkbenchPage() {
                       {stopping ? '停止中…' : '停止运行'}
                     </button>
                   </div>
-                  <div className="grid grid-cols-4 gap-2 text-center text-xs font-bold text-slate-600 md:grid-cols-8">
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold text-slate-600 md:grid-cols-9">
                     <div className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-lg text-slate-950">{progress.total}</div><div>总数</div></div>
                     <div className="rounded-xl bg-blue-50 px-3 py-2 text-blue-700"><div className="text-lg">{done}</div><div>完成</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700"><div className="text-lg">{progress.running}</div><div>运行中</div></div>
@@ -1497,7 +1516,8 @@ export default function WorkbenchPage() {
                     <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700" title="1 = 通过"><div className="text-lg">{progress.matched}</div><div>1 · 通过</div></div>
                     <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700" title="0 = 不通过"><div className="text-lg">{progress.mismatched}</div><div>0 · 不通过</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700" title="-1 = 无法判断（信息不足，不计入通过率）"><div className="text-lg">{progress.undecided}</div><div>-1 · 无法判断</div></div>
-                    <div className="rounded-xl bg-slate-100 px-3 py-2 text-slate-600" title="/ = 无法评测（评审判定无法评测 / 无评审输出 / 解析失败 / API 失败，不计入通过率）"><div className="text-lg">{progress.failed + progress.parseFailed}</div><div>/ · 无法评测</div></div>
+                    <div className="rounded-xl bg-slate-100 px-3 py-2 text-slate-600" title="/ = 无法评测（评审按标准判定不可评测 / 无可评对象，不计入通过率）"><div className="text-lg">{progress.unscorable}</div><div>/ · 无法评测</div></div>
+                    <div className="rounded-xl bg-violet-50 px-3 py-2 text-violet-700" title="! = 运行失败（模型调用失败 / 评审无输出 / 解析失败，评测没有跑通，不计入通过率）"><div className="text-lg">{progress.runFailed}</div><div>! · 运行失败</div></div>
                   </div>
                 </div>
                 {promptProgress.length > 1 && (
@@ -1524,7 +1544,8 @@ export default function WorkbenchPage() {
                               <span className="text-emerald-600">1 · 通过 {item.matched}</span>
                               <span className="text-rose-600">0 · 不通过 {item.mismatched}</span>
                               {item.undecided > 0 && <span className="text-amber-600">-1 · 无法判断 {item.undecided}</span>}
-                              {(item.parseFailed + item.failed) > 0 && <span className="text-slate-500">/ · 无法评测 {item.parseFailed + item.failed}</span>}
+                              {item.unscorable > 0 && <span className="text-slate-500">/ · 无法评测 {item.unscorable}</span>}
+                              {item.runFailed > 0 && <span className="text-violet-600">! · 运行失败 {item.runFailed}</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
                             </div>
                           </div>
@@ -1550,7 +1571,8 @@ export default function WorkbenchPage() {
           {!running && finishedResult && (() => {
             const judgedTotal = finishedResult.matched + finishedResult.mismatched;
             const overallAcc = judgedTotal > 0 ? Math.round((finishedResult.matched / judgedTotal) * 100) : null;
-            const unscorable = finishedResult.parseFailed + finishedResult.failed;
+            const unscorable = finishedResult.unscorable ?? 0;
+            const runFailed = finishedResult.runFailed ?? (finishedResult.parseFailed + finishedResult.failed);
             const wasStopped = finishedResult.cancelled === true;
             if (finishedCollapsed) {
               return (
@@ -1581,11 +1603,11 @@ export default function WorkbenchPage() {
                       {finishedResult.totalRuns} 组 Run · {finishedResult.total} 个 case 调用 · 整体通过率 {overallAcc === null ? '—' : `${overallAcc}%`}
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
-                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}1 通过 {finishedResult.matched} · 0 不通过 {finishedResult.mismatched}{finishedResult.undecided > 0 ? ` · -1 无法判断 ${finishedResult.undecided}` : ''}{unscorable > 0 ? ` · / 无法评测 ${unscorable}` : ''}（-1 与 / 不计入通过率）
+                      {finishedResult.datasetName ? `${finishedResult.datasetName} · ` : ''}1 通过 {finishedResult.matched} · 0 不通过 {finishedResult.mismatched}{finishedResult.undecided > 0 ? ` · -1 无法判断 ${finishedResult.undecided}` : ''}{unscorable > 0 ? ` · / 无法评测 ${unscorable}` : ''}{runFailed > 0 ? ` · ! 运行失败 ${runFailed}` : ''}（-1、/ 与 ! 不计入通过率）
                     </div>
                     {overallAcc === 0 && judgedTotal > 0 && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        通过率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定码（<code className="rounded bg-slate-100 px-1">1 / 0 / -1 / /</code>），这些 case 会被判为 <code className="rounded bg-slate-100 px-1">/ 无法评测</code> 且不计入通过率。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」，要求只输出 <code className="rounded bg-slate-100 px-1">{'{"verdict": 1}'}</code>），再到运行详情页确认判定来源。
+                        通过率为 0% 时，最常见原因是「评测模型的 Prompt」是生成指令、输出里没有可解析的判定码（<code className="rounded bg-slate-100 px-1">1 / 0 / -1 / /</code>），这些 case 会被判为 <code className="rounded bg-slate-100 px-1">! 运行失败 · 解析失败</code> 且不计入通过率。请改用评审类 Prompt（如「通用｜评审模板」的版本「评审模板（输出结论）」，要求只输出 <code className="rounded bg-slate-100 px-1">{'{"verdict": 1}'}</code>），再到运行详情页确认判定来源。
                       </div>
                     )}
                   </div>
@@ -1625,7 +1647,8 @@ export default function WorkbenchPage() {
                               <span className="text-emerald-600">1 · 通过 {item.matched}</span>
                               <span className="text-rose-600">0 · 不通过 {item.mismatched}</span>
                               {item.undecided > 0 && <span className="text-amber-600">-1 · 无法判断 {item.undecided}</span>}
-                              {(item.parseFailed + item.failed) > 0 && <span className="text-slate-500">/ · 无法评测 {item.parseFailed + item.failed}</span>}
+                              {item.unscorable > 0 && <span className="text-slate-500">/ · 无法评测 {item.unscorable}</span>}
+                              {item.runFailed > 0 && <span className="text-violet-600">! · 运行失败 {item.runFailed}</span>}
                               <span>已判定 {judged}{item.total ? ` / ${item.total}` : ''}</span>
                             </div>
                           </div>
@@ -1794,11 +1817,11 @@ export default function WorkbenchPage() {
                       </div>
                     )}
                     <RuleHint>
-                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出四态判定码</b>：<code className="rounded bg-slate-100 px-1">1</code> 通过 / <code className="rounded bg-slate-100 px-1">0</code> 不通过 / <code className="rounded bg-slate-100 px-1">-1</code> 无法判断 / <code className="rounded bg-slate-100 px-1">/</code> 无法评测（如 JSON <code className="rounded bg-slate-100 px-1">{'{"verdict":1,"reason":"原因"}'}</code>）。系统按判定码归类，<code className="rounded bg-slate-100 px-1">-1</code> 与 <code className="rounded bg-slate-100 px-1">/</code> 不计入通过率；也兼容整段只输出一个判定码、<code className="rounded bg-slate-100 px-1">结论：1</code> 标签行，以及历史的分数 / 通过不通过写法。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。判定只取第二步评审结论：评审输出为空或解析不到判定码时一律记为 <code className="rounded bg-slate-100 px-1">/ 无法评测</code>，不会用第一步文本比对兜底。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
+                      评测 Prompt 推荐让模型<b className="text-slate-500">只输出四态判定码</b>：<code className="rounded bg-slate-100 px-1">1</code> 通过 / <code className="rounded bg-slate-100 px-1">0</code> 不通过 / <code className="rounded bg-slate-100 px-1">-1</code> 无法判断 / <code className="rounded bg-slate-100 px-1">/</code> 无法评测（如 JSON <code className="rounded bg-slate-100 px-1">{'{"verdict":1,"reason":"原因"}'}</code>）。系统按判定码归类，<code className="rounded bg-slate-100 px-1">-1</code> 与 <code className="rounded bg-slate-100 px-1">/</code> 不计入通过率；也兼容整段只输出一个判定码、<code className="rounded bg-slate-100 px-1">结论：1</code> 标签行，以及历史的分数 / 通过不通过写法。输出里的原因/理由（如 <code className="rounded bg-slate-100 px-1">reason</code>、<code className="rounded bg-slate-100 px-1">原因：</code>）会在评测结果里解析展示。判定只取第二步评审结论：评审输出为空或解析不到判定码时一律记为 <code className="rounded bg-slate-100 px-1">! 运行失败</code>（不是评审结论），不会用第一步文本比对兜底。可在 Prompt「通用｜评审模板」选用版本「评审模板（输出结论）」。
                     </RuleHint>
                     {generatorPromptId && (selectedPromptIds.includes(generatorPromptId) || selectedPromptId === generatorPromptId) && (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">
-                        生成 Prompt 与评测 Prompt 选了同一个：第二步会按生成指令继续作答，评不出判定码，这些 case 会被判为「/ 无法评测」。请把评测 Prompt 换成评审类指令。
+                        生成 Prompt 与评测 Prompt 选了同一个：第二步会按生成指令继续作答，评不出判定码，这些 case 会被判为「! 运行失败 · 解析失败」。请把评测 Prompt 换成评审类指令。
                       </div>
                     )}
                   </div>

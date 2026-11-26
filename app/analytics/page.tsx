@@ -30,15 +30,22 @@ type RunRow = {
   mismatched: number;
   /** 无法判断（-1）：评审跑通但信息不足 */
   undecided: number;
-  /** 无法评测（/）：评审判定无法评测 + 无评审输出 + 解析失败 + API 失败 */
+  /** 无法评测（/）：评审按标准明确判定「不可评测」 + 无可评对象（正式结论，不是失败） */
   unscorable: number;
-  /** `/` 中评审明确判定「不可评测」的数（正式结论，不是失败） */
+  /** `/` 中评审明确判定「不可评测」的数 */
   judgeUnscorable: number;
-  /** `/` 中评审没有任何输出的数 */
-  emptyOutput: number;
-  /** `/` 中真正的解析失败（评审有输出但解析不出判定码） */
+  /** `/` 中评判对象为空（生成模型无输出 / case 无原始回复）的数 */
+  noEvalTarget: number;
+  /** 运行失败（!）：模型调用失败 + 评审无输出 + 解析失败（评测没有跑通，不是评审结论） */
+  runFailed: number;
+  /** `!` 中生成模型调用失败的数 */
+  generatorApiFailed: number;
+  /** `!` 中评测模型调用失败的数 */
+  judgeApiFailed: number;
+  /** `!` 中评审没有任何输出的数 */
+  judgeEmptyOutput: number;
+  /** `!` 中解析失败（评审有输出但解析不出判定码）的数 */
   parseFailed: number;
-  apiFailed: number;
   actualCases: number;
   accuracy: number | null;
   manualMatched: number;
@@ -370,14 +377,24 @@ export default function AnalyticsPage() {
   );
 }
 
-// 结果构成：两步评测（生成 → 评审）下按四态判定码 1 / 0 / -1 / / 展示明细构成。
-// `/` 无法评测内部按原因拆开：评审明确判「不可评测」是正式结论，不能和「解析失败」混成一个数字。
-function unscorableBreakdown(run: RunRow): { label: string; value: number; cls: string; text: string }[] {
+// 结果构成：两步评测（生成 → 评审）下按五态判定码 1 / 0 / -1 / / / ! 展示明细构成。
+// `/` 无法评测 = 评审按标准无法评测（评审判定 / 无可评对象），是正式结论；
+// `!` 运行失败 = 调用失败 / 评审无输出 / 解析失败，评测没有跑通。两者分开，各自再按原因拆开。
+type Segment = { label: string; value: number; cls: string; text: string };
+
+function unscorableBreakdown(run: RunRow): Segment[] {
   return [
-    { label: '/ · 评审判定无法评测', value: run.judgeUnscorable || 0, cls: 'bg-slate-300', text: 'text-slate-600' },
-    { label: '/ · 无评审输出', value: run.emptyOutput || 0, cls: 'bg-slate-300', text: 'text-slate-600' },
-    { label: '/ · 解析失败', value: run.parseFailed, cls: 'bg-slate-300', text: 'text-slate-500' },
-    { label: '/ · API 失败', value: run.apiFailed, cls: 'bg-slate-500', text: 'text-slate-600' },
+    { label: '/ · 评审判定无法评测', value: run.judgeUnscorable || 0, cls: 'bg-slate-400', text: 'text-slate-600' },
+    { label: '/ · 无可评对象', value: run.noEvalTarget || 0, cls: 'bg-slate-300', text: 'text-slate-600' },
+  ].filter((s) => s.value > 0);
+}
+
+function runFailedBreakdown(run: RunRow): Segment[] {
+  return [
+    { label: '! · 生成模型调用失败', value: run.generatorApiFailed || 0, cls: 'bg-violet-500', text: 'text-violet-700' },
+    { label: '! · 评测模型调用失败', value: run.judgeApiFailed || 0, cls: 'bg-violet-400', text: 'text-violet-700' },
+    { label: '! · 评审无输出', value: run.judgeEmptyOutput || 0, cls: 'bg-violet-300', text: 'text-violet-700' },
+    { label: '! · 解析失败', value: run.parseFailed, cls: 'bg-violet-200', text: 'text-violet-700' },
   ].filter((s) => s.value > 0);
 }
 
@@ -386,8 +403,13 @@ function unscorableTitle(run: RunRow): string {
   return unscorableBreakdown(run).map((s) => `${s.label.slice(4)} ${s.value}`).join(' / ');
 }
 
+/** `!` 桶的悬浮说明：按原因逐项列出（全为 0 时返回空） */
+function runFailedTitle(run: RunRow): string {
+  return runFailedBreakdown(run).map((s) => `${s.label.slice(4)} ${s.value}`).join(' / ');
+}
+
 function ResultBreakdown({ run }: { run: RunRow }) {
-  const total = run.matched + run.mismatched + run.undecided + run.unscorable;
+  const total = run.matched + run.mismatched + run.undecided + run.unscorable + run.runFailed;
   if (total === 0) {
     return <div className="text-xs text-slate-400">该次运行没有可统计的评测明细。</div>;
   }
@@ -396,6 +418,7 @@ function ResultBreakdown({ run }: { run: RunRow }) {
     { label: '0 · 不通过', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
     { label: '-1 · 无法判断', value: run.undecided, cls: 'bg-amber-400', text: 'text-amber-600' },
     ...unscorableBreakdown(run),
+    ...runFailedBreakdown(run),
   ].filter((s) => s.value > 0);
   return (
     <div className="flex flex-wrap items-start gap-5">
@@ -551,6 +574,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
               <th className="px-5 py-3 text-right">0 · 不通过</th>
               <th className="px-5 py-3 text-right">-1 · 无法判断</th>
               <th className="px-5 py-3 text-right">/ · 无法评测</th>
+              <th className="px-5 py-3 text-right">! · 运行失败</th>
               <th className="px-5 py-3 text-right">评测次数</th>
               <th className="px-5 py-3 text-right">操作</th>
             </tr>
@@ -607,6 +631,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
                     </td>
                     <td className="px-5 py-3 text-right font-semibold text-amber-600 tabular-nums">{r.undecided}</td>
                     <td className="px-5 py-3 text-right text-slate-400 tabular-nums" title={unscorableTitle(r)}>{r.unscorable}</td>
+                    <td className="px-5 py-3 text-right text-violet-600 tabular-nums" title={runFailedTitle(r)}>{r.runFailed}</td>
                     <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
                     <td className="px-5 py-3 text-right">
                       <Link
@@ -622,8 +647,8 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
                   {isOpen ? (
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
-                      <td colSpan={10} className="px-5 py-4">
-                        <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（生成 → 评审两步评测的明细分布）</div>
+                      <td colSpan={11} className="px-5 py-4">
+                        <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（生成 → 评审两步评测的明细分布：1 / 0 / -1 / / / !）</div>
                         <ResultBreakdown run={r} />
                       </td>
                     </tr>

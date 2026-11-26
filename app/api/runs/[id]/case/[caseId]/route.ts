@@ -3,6 +3,7 @@ import { queryOne, query } from '@/lib/db';
 import { buildGeneratorMessages, buildJudgeInput, mapRunItem, toRunRecord, refreshRunCounts } from '@/lib/run-utils';
 import { guardMember } from '@/lib/current-user';
 import { normalizeGeneratorFieldVisibility, type DialogueMessage } from '@/lib/prompt-eval-types';
+import { coerceVerdictCode, JUDGE_VERDICT_CODES } from '@/lib/verdict';
 
 /**
  * 运行详情 · 单 case 视图
@@ -123,7 +124,7 @@ export async function GET(
       versionCreatedAt: run.version_created_at,
     },
     item: {
-      ...mapRunItem(row),
+      ...mapRunItem(row, { useGenerator: runRecord.useGenerator }),
       judgeInput,
       messages: row.messages ?? null,
       targetTurn: row.target_turn ?? null,
@@ -154,6 +155,15 @@ export async function PATCH(
   const body = await request.json().catch(() => ({}));
   const { manualVerdict, manualComment } = body;
 
+  // 人工核验只能选评审四态（1 / 0 / -1 / /）；`!` 运行失败是系统态，人工不能选
+  const manualCode = manualVerdict === undefined || manualVerdict === null ? null : coerceVerdictCode(manualVerdict);
+  if (manualCode !== null && !JUDGE_VERDICT_CODES.includes(manualCode)) {
+    return NextResponse.json({ error: '人工核验判定码只能是 1 / 0 / -1 / /' }, { status: 400 });
+  }
+  if (manualVerdict !== undefined && manualVerdict !== null && manualCode === null) {
+    return NextResponse.json({ error: '人工核验判定码无法识别，只能是 1 / 0 / -1 / /' }, { status: 400 });
+  }
+
   const item = await queryOne<{ id: string }>(
     'select id from jotl97ayswo1_evaluation_run_items where run_id = $1 and case_id = $2 limit 1',
     [id, caseId]
@@ -167,7 +177,7 @@ export async function PATCH(
      where id = $1`,
     [
       item.id,
-      manualVerdict !== undefined && manualVerdict !== null ? String(manualVerdict) : null,
+      manualCode,
       manualComment !== undefined && manualComment !== null ? String(manualComment) : null,
     ]
   );
@@ -176,13 +186,17 @@ export async function PATCH(
   const run = await refreshRunCounts(id);
 
   const updated = await queryOne<Record<string, unknown>>(
-    `select i.* from jotl97ayswo1_evaluation_run_items i where i.id = $1`,
+    `select i.*, r.use_generator, c.target_turn ->> 'original_text' as original_text
+       from jotl97ayswo1_evaluation_run_items i
+       join jotl97ayswo1_evaluation_runs r on r.id = i.run_id
+       left join jotl97ayswo1_cases c on c.id = i.case_db_id
+     where i.id = $1`,
     [item.id]
   );
 
   return NextResponse.json({
     success: true,
     run,
-    item: updated ? { ...mapRunItem(updated) } : null,
+    item: updated ? { ...mapRunItem(updated, { useGenerator: updated.use_generator === true || updated.use_generator === false ? Boolean(updated.use_generator) : null }) } : null,
   });
 }
