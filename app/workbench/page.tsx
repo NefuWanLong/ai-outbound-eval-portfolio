@@ -1497,7 +1497,7 @@ export default function WorkbenchPage() {
                     <div className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-700" title="1 = 通过"><div className="text-lg">{progress.matched}</div><div>1 · 通过</div></div>
                     <div className="rounded-xl bg-rose-50 px-3 py-2 text-rose-700" title="0 = 不通过"><div className="text-lg">{progress.mismatched}</div><div>0 · 不通过</div></div>
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-700" title="-1 = 无法判断（信息不足，不计入通过率）"><div className="text-lg">{progress.undecided}</div><div>-1 · 无法判断</div></div>
-                    <div className="rounded-xl bg-slate-100 px-3 py-2 text-slate-600" title="/ = 无法评测（解析失败 + API 失败，不计入通过率）"><div className="text-lg">{progress.failed + progress.parseFailed}</div><div>/ · 无法评测</div></div>
+                    <div className="rounded-xl bg-slate-100 px-3 py-2 text-slate-600" title="/ = 无法评测（评审判定无法评测 / 无评审输出 / 解析失败 / API 失败，不计入通过率）"><div className="text-lg">{progress.failed + progress.parseFailed}</div><div>/ · 无法评测</div></div>
                   </div>
                 </div>
                 {promptProgress.length > 1 && (

@@ -51,6 +51,32 @@ function check(label: string, got: unknown, expect: unknown) {
   check('completed + 伪JSON -1 → -1', resolveItemVerdict({ status: 'completed', judge_output: PSEUDO_JSON_MINUS_1, judge_verdict: '/', matched: null }).code, '-1');
   check('completed + 无输出 + 入库 -1 → -1', resolveItemVerdict({ status: 'completed', judge_output: null, judge_verdict: '-1', matched: null }).code, '-1');
   check('completed + 无任何结论 → /', resolveItemVerdict({ status: 'completed', judge_output: null, judge_verdict: null, matched: null }).code, '/');
+
+  // 6) `/` 的原因拆分：评审明确判「不可评测」≠ 解析失败
+  //    线上真实样本：评审输出 {"verdict": "不可评测", "reason": "...", "evidence": {...}}
+  const JUDGE_SAID_UNSCORABLE = JSON.stringify({
+    verdict: '不可评测',
+    reason: '用户本轮文本为「支付是萝卜」，标注备注指出「家长问的是直播还是录播」，这依赖于听录音纠正 ASR 错误。待评测模型只处理文本，无法确切推断出真实问题，故无法评测。',
+    evidence: { anchor: '标注依赖录音纠正文本错误', extra: '' },
+  });
+  const judgeSlash = resolveItemVerdict({ status: 'completed', judge_output: JUDGE_SAID_UNSCORABLE, judge_verdict: '/', matched: null });
+  check('评审明确判「不可评测」→ /', judgeSlash.code, '/');
+  check('  原因 = judge（评审判定，不是解析失败）', judgeSlash.unscorableReason, 'judge');
+  check('  matchedBy = judge（是评审结论）', judgeSlash.matchedBy, 'judge');
+
+  const emptyOut = resolveItemVerdict({ status: 'parse_failed', judge_output: '', judge_verdict: '/', matched: null });
+  check('评审输出为空 → /', emptyOut.code, '/');
+  check('  原因 = empty_output', emptyOut.unscorableReason, 'empty_output');
+
+  const realParseFail = resolveItemVerdict({ status: 'completed', judge_output: '模型输出了一些无法解析的内容', judge_verdict: null, matched: null });
+  check('评审有输出但解析不出 → /', realParseFail.code, '/');
+  check('  原因 = parse_failed', realParseFail.unscorableReason, 'parse_failed');
+
+  const apiFail = resolveItemVerdict({ status: 'failed', judge_output: null, judge_verdict: null, matched: null });
+  check('API 失败 → /', apiFail.code, '/');
+  check('  原因 = api_failed', apiFail.unscorableReason, 'api_failed');
+
+  check('1 通过的 unscorableReason = null', resolveItemVerdict({ status: 'completed', judge_output: '{"verdict": 1}', judge_verdict: '1', matched: true }).unscorableReason, null);
 }
 
 // ---- summarizeRunItems：parse_failed 项重判后正确归桶 ----
@@ -59,7 +85,7 @@ function check(label: string, got: unknown, expect: unknown) {
     { status: 'parse_failed', judge_output: PSEUDO_JSON_MINUS_1, judge_verdict: '/', matched: null }, // → -1
     { status: 'parse_failed', judge_output: PSEUDO_JSON_PASS, judge_verdict: '/', matched: null }, // → 1
     { status: 'parse_failed', judge_output: PSEUDO_JSON_FAIL, judge_verdict: '/', matched: null }, // → 0
-    { status: 'parse_failed', judge_output: '无法解析的内容', judge_verdict: '/', matched: null }, // → /（重判不出）
+    { status: 'parse_failed', judge_output: '无法解析的内容', judge_verdict: '/', matched: null }, // → /（重判不出 = parse_failed）
     { status: 'failed', judge_output: null, judge_verdict: null, matched: null }, // → apiFailed
     { status: 'skipped', judge_output: null, judge_verdict: null, matched: null }, // → skipped
     { status: 'completed', judge_output: '{"verdict": 1}', judge_verdict: '1', matched: true }, // → 1
@@ -71,6 +97,30 @@ function check(label: string, got: unknown, expect: unknown) {
   check('summary parseFailed(/)', s.parseFailedCases, 1);
   check('summary apiFailed', s.apiFailedCases, 1);
   check('summary skipped', s.skippedItems, 1);
+}
+
+// ---- summarizeRunItems：`/` 按原因拆桶（截图场景：评审明确判「不可评测」却显示成「解析失败」）----
+{
+  const rows = [
+    { status: 'completed', judge_output: '{"verdict": "不可评测", "reason": "x"}', judge_verdict: '/', matched: null }, // → judge
+    { status: 'completed', judge_output: '{"verdict": "/"}', judge_verdict: '/', matched: null }, // → judge
+    { status: 'completed', judge_output: '无法评测', judge_verdict: '/', matched: null }, // → judge
+    { status: 'parse_failed', judge_output: '', judge_verdict: '/', matched: null }, // → empty_output
+    { status: 'parse_failed', judge_output: null, judge_verdict: '/', matched: null }, // → empty_output
+    { status: 'completed', judge_output: '这段话完全没有任何判定信息', judge_verdict: null, matched: null }, // → parse_failed
+    { status: 'failed', judge_output: null, judge_verdict: null, matched: null }, // → api_failed
+    { status: 'completed', judge_output: '{"verdict": 1}', judge_verdict: '1', matched: true }, // → 1
+    { status: 'completed', judge_output: '{"verdict": -1}', judge_verdict: '-1', matched: null }, // → -1
+  ];
+  const s = summarizeRunItems(rows);
+  check('split judgeUnscorable', s.judgeUnscorableCases, 3);
+  check('split emptyOutput', s.emptyOutputCases, 2);
+  check('split parseFailed（真正的解析失败只有 1 个）', s.parseFailedCases, 1);
+  check('split apiFailed', s.apiFailedCases, 1);
+  check('split unscorable = 四项之和', s.unscorableCases, s.judgeUnscorableCases + s.emptyOutputCases + s.parseFailedCases + s.apiFailedCases);
+  check('split unscorable 总量', s.unscorableCases, 7);
+  check('split actualCases', s.actualCases, 9);
+  check('split accuracy 不受 / 影响', s.accuracy, 1);
 }
 
 if (failed > 0) {

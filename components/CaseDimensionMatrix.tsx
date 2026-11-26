@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, Grid3x3, Loader2, X } from 'lucide-react';
 import { RunConfigChips, RunItemDetailView, VerdictIcon, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
-import { VERDICT_CODES, VERDICT_META, type VerdictCode } from '@/lib/verdict';
+import { UNSCORABLE_REASON_META, VERDICT_CODES, VERDICT_META, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
 
 /**
  * 结果汇总 · 按 Case 视图
@@ -16,6 +16,8 @@ export type MatrixCell = {
   runId: string;
   /** 四态判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 */
   verdict: VerdictCode;
+  /** 判定为 `/` 时的原因：judge 评审判定无法评测 / empty_output 无评审输出 / parse_failed 解析失败 / api_failed */
+  unscorableReason?: UnscorableReason | null;
   status: string;
   judgeScore: number | null;
   judgeReason: string | null;
@@ -568,6 +570,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                       const tip = [
                         `${dimensionLabel(dim, multiModel)}（${dim.model}）`,
                         `判定：${cell.verdict} · ${meta.label}${cell.judgeScore !== null ? ` · score ${cell.judgeScore}` : ''}`,
+                        cell.verdict === '/' && cell.unscorableReason ? `原因：${UNSCORABLE_REASON_META[cell.unscorableReason].label}` : '',
                         cell.judgeReason ? `原因：${cell.judgeReason}` : '',
                         cell.errorMessage ? `错误：${cell.errorMessage}` : '',
                       ].filter(Boolean).join('\n');
@@ -628,7 +631,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
       </div>
 
       <p className="text-[11px] leading-4 text-slate-400">
-        行 = 单个 case；列 #N = 一个维度（见上方图例）。判定码：<b>1</b> 通过 / <b>0</b> 不通过 / <b>-1</b> 无法判断（信息不足）/ <b>/</b> 无法评测（解析或 API 失败），-1 与 / 不计入通过率。点击行展开该 case 在各维度的判定与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度为 1 =「通过」，任一维度为 0 =「不通过」，其余情况按 -1 / 无法评测 展示。
+        行 = 单个 case；列 #N = 一个维度（见上方图例）。判定码：<b>1</b> 通过 / <b>0</b> 不通过 / <b>-1</b> 无法判断（信息不足）/ <b>/</b> 无法评测（评审判定不可评测 / 无评审输出 / 解析失败 / API 失败），-1 与 / 不计入通过率。点击行展开该 case 在各维度的判定与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度为 1 =「通过」，任一维度为 0 =「不通过」，其余情况按 -1 / 无法评测 展示。
       </p>
 
       {activeCase ? (

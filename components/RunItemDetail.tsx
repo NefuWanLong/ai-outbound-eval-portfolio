@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import { Ban, Check, CheckCircle2, CircleHelp, Copy, Play, RefreshCcw, Sparkles, Upload, XCircle } from 'lucide-react';
 import { serializeYamlSample } from '@/lib/case-utils';
-import { VERDICT_META, matchedToCode, type VerdictCode } from '@/lib/verdict';
+import { UNSCORABLE_REASON_META, VERDICT_META, matchedToCode, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
 import { Select } from '@/components/Select';
 import {
   describeGeneratorFieldVisibility,
@@ -73,6 +73,8 @@ export type RunItemDetailData = {
   judgeScore?: number | null;
   /** 四态判定码：1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 */
   judgeVerdictCode?: VerdictCode | null;
+  /** 判定为 `/` 时的原因：judge 评审判定无法评测 / empty_output 无评审输出 / parse_failed 解析失败 / api_failed API 失败 */
+  unscorableReason?: UnscorableReason | null;
   judgeReason?: string | null;
   judgeInput?: string | null;
   matched: boolean | null;
@@ -145,6 +147,23 @@ export function SkippedBadge() {
 export function itemVerdictCode(item: Pick<RunItemDetailData, 'judgeVerdictCode' | 'matched'>): VerdictCode {
   if (item.judgeVerdictCode) return item.judgeVerdictCode;
   return matchedToCode(item.matched);
+}
+
+/**
+ * `/` 无法评测的原因徽标。评审明确判「不可评测」是正式结论，与「解析失败」「无评审输出」
+ * 是完全不同的事情，徽标必须分开，不能再统一叫「解析失败」。
+ */
+export function UnscorableReasonBadge({ reason }: { reason: RunItemDetailData['unscorableReason'] }) {
+  if (!reason || reason === 'api_failed') return null;
+  const meta = UNSCORABLE_REASON_META[reason];
+  return (
+    <span
+      title={meta.hint}
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${reason === 'judge' ? 'bg-blue-50 text-blue-700 ring-blue-200' : 'bg-amber-50 text-amber-700 ring-amber-200'}`}
+    >
+      {reason === 'judge' ? '评审判定 · 无法评测' : meta.label}
+    </span>
+  );
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -304,8 +323,9 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
       <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50/40 p-4 text-sm shadow-sm">
         <div className="mb-3 flex items-center justify-between gap-3">
           <div className="text-xs font-bold uppercase tracking-wide text-violet-700">第二步 · Prompt + 评测模型评审（只评输出，输入仅参考）</div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {item.status === 'skipped' ? <SkippedBadge /> : <VerdictBadge code={itemVerdictCode(item)} />}
+            {item.status !== 'skipped' && itemVerdictCode(item) === '/' && item.matchedBy !== 'manual' && <UnscorableReasonBadge reason={item.unscorableReason} />}
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
             {item.matchedBy === 'judge' && <Badge tone="blue">评审结论判定</Badge>}
             {item.matchedBy === 'manual' && <Badge tone="green">人工核验纠偏</Badge>}
@@ -329,8 +349,8 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
                 ? '（停止运行：该 case 未执行，不属于「无法评测」）'
                 : item.status === 'failed'
                   ? `（第二步评测未执行：${item.errorMessage || '评测调用失败，详见错误信息'}）`
-                  : item.status === 'parse_failed' || !item.matchedBy
-                    ? '（没有第二步评审结论：评测模型未返回内容或返回内容里解析不出 1 / 0 / -1 / / 判定码，判定为「/ 无法评测」）'
+                  : !item.matchedBy
+                    ? '（评审模型没有返回任何内容，没有第二步评审结论，判定为「/ 无法评测」）'
                     : '（本次无第二步评审输出）')
             }</pre>
           </div>
@@ -527,6 +547,7 @@ function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run:
         matched: r.matched ?? null,
         matchedBy: r.matchedBy ?? null,
         judgeVerdictCode: r.verdictCode ?? null,
+        unscorableReason: r.unscorableReason ?? null,
         status: r.status,
         latencyMs: r.latencyMs ?? null,
         errorMessage: r.errorMessage ?? null,
@@ -634,7 +655,9 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
       <VerdictBadge code={itemVerdictCode(item)} />
-      {item.status === 'skipped' ? null : (item.matchedBy === 'judge' ? <Badge tone="blue">评审结论判定</Badge> : <Badge tone="amber">无评审结论 · / 无法评测</Badge>)}
+      {item.status === 'skipped' ? null : (item.matchedBy === 'judge'
+        ? <>{itemVerdictCode(item) === '/' && <UnscorableReasonBadge reason={item.unscorableReason} />}<Badge tone="blue">评审结论判定</Badge></>
+        : <Badge tone="amber">无评审结论 · / 无法评测</Badge>)}
       <span className="ml-auto flex items-center gap-2">
         {canOverwrite && !overwritten && (
           <button

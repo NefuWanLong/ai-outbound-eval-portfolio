@@ -347,6 +347,8 @@ export interface EvaluationRunItemRecord {
   judgeScore: number | null;
   /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
   judgeVerdictCode?: '1' | '0' | '-1' | '/';
+  /** 判定为 `/` 时的原因：judge 评审判定无法评测 / empty_output 无评审输出 / parse_failed 解析失败 / api_failed API 失败 */
+  unscorableReason?: 'judge' | 'empty_output' | 'parse_failed' | 'api_failed' | null;
   /** 评审输出里解析出的原因/理由/说明 */
   judgeReason?: string | null;
   /** 第二步评测模型收到的用户消息输入（读取时按 case 数据重建展示） */

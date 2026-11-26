@@ -6,7 +6,7 @@
  *   1   通过     输出正确、合理，符合要求
  *   0   不通过   输出存在知识错误 / 幻觉 / 答非所问 / 重复啰嗦等问题
  *  -1   无法判断  输入信息不足，评审模型无法判断对错
- *   /   无法评测  没有可评判的输出（评判对象为空），或 API 失败 / 解析失败
+ *   /   无法评测  评审模型明确判定「不可评测」，或没有可评判的输出，或 API 失败 / 解析失败
  *
  * 这 4 个码同时是「存储值 + 展示标签」的唯一来源：解析器、统计、所有 UI 标签都从这里取，
  * 避免各处各写一套文案导致口径漂移。
@@ -72,7 +72,7 @@ export const VERDICT_META: Record<VerdictCode, VerdictMeta> = {
   '/': {
     code: '/',
     label: '无法评测',
-    hint: '/ = 无法评测：没有可评判的输出，或 API 失败 / 解析失败（不计入通过率）',
+    hint: '/ = 无法评测：评审模型明确判定「不可评测」，或没有可评审的输出，或 API 失败 / 解析失败（不计入通过率）',
     tone: 'slate',
     badge: 'bg-slate-100 text-slate-600 ring-slate-200',
     text: 'text-slate-600',
@@ -89,6 +89,27 @@ export function isVerdictCode(value: unknown): value is VerdictCode {
 export function isDecisiveCode(code: VerdictCode | null | undefined): boolean {
   return code === '1' || code === '0';
 }
+
+/**
+ * `/` 无法评测的原因。判定码只说明「不计入通过率」，原因决定了它是评审批次的问题
+ * 还是评测 Prompt / 被测模型的问题，必须分开统计、分开展示：
+ *
+ *   judge        评审判定无法评测：评审模型跑通并明确输出「不可评测 / 无法评测 / /」——
+ *                这是评审的正式结论，不是失败
+ *   empty_output 无评审输出：评审没有返回任何内容（常见于评判对象为空：生成模型无输出 / case 原始回复为空）
+ *   parse_failed 解析失败：评审有输出，但里面找不到四态判定码（评测 Prompt 需要调整）
+ *   api_failed   API 失败：生成或评审调用本身失败（status = failed）
+ */
+export type UnscorableReason = 'judge' | 'empty_output' | 'parse_failed' | 'api_failed';
+
+export const UNSCORABLE_REASONS: UnscorableReason[] = ['judge', 'empty_output', 'parse_failed', 'api_failed'];
+
+export const UNSCORABLE_REASON_META: Record<UnscorableReason, { label: string; hint: string }> = {
+  judge: { label: '评审判定无法评测', hint: '评审模型明确给出「不可评测 / 无法评测」结论，是评审的正式判定，不是失败' },
+  empty_output: { label: '无评审输出', hint: '评审模型没有返回任何内容（常见于评判对象为空：生成模型无输出，或 case 原始回复为空）' },
+  parse_failed: { label: '解析失败', hint: '评审有输出，但里面找不到 1 / 0 / -1 / / 四态判定码（检查评测 Prompt 是否要求输出判定码）' },
+  api_failed: { label: 'API 失败', hint: '生成或评审的模型调用失败' },
+};
 
 /** 判定码 → 通过 / 不通过 / 无结论（沿用旧的 matched 三态语义） */
 export function codeToMatched(code: VerdictCode | null | undefined): boolean | null {

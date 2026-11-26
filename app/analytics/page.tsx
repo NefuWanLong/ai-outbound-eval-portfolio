@@ -30,8 +30,13 @@ type RunRow = {
   mismatched: number;
   /** 无法判断（-1）：评审跑通但信息不足 */
   undecided: number;
-  /** 无法评测（/）：解析失败 + API 失败 */
+  /** 无法评测（/）：评审判定无法评测 + 无评审输出 + 解析失败 + API 失败 */
   unscorable: number;
+  /** `/` 中评审明确判定「不可评测」的数（正式结论，不是失败） */
+  judgeUnscorable: number;
+  /** `/` 中评审没有任何输出的数 */
+  emptyOutput: number;
+  /** `/` 中真正的解析失败（评审有输出但解析不出判定码） */
   parseFailed: number;
   apiFailed: number;
   actualCases: number;
@@ -365,9 +370,24 @@ export default function AnalyticsPage() {
   );
 }
 
-// 结果构成：两步评测（生成 → 评审）下按四态判定码 1 / 0 / -1 / / 展示明细构成
+// 结果构成：两步评测（生成 → 评审）下按四态判定码 1 / 0 / -1 / / 展示明细构成。
+// `/` 无法评测内部按原因拆开：评审明确判「不可评测」是正式结论，不能和「解析失败」混成一个数字。
+function unscorableBreakdown(run: RunRow): { label: string; value: number; cls: string; text: string }[] {
+  return [
+    { label: '/ · 评审判定无法评测', value: run.judgeUnscorable || 0, cls: 'bg-slate-300', text: 'text-slate-600' },
+    { label: '/ · 无评审输出', value: run.emptyOutput || 0, cls: 'bg-slate-300', text: 'text-slate-600' },
+    { label: '/ · 解析失败', value: run.parseFailed, cls: 'bg-slate-300', text: 'text-slate-500' },
+    { label: '/ · API 失败', value: run.apiFailed, cls: 'bg-slate-500', text: 'text-slate-600' },
+  ].filter((s) => s.value > 0);
+}
+
+/** `/` 桶的悬浮说明：按原因逐项列出（全为 0 时返回空） */
+function unscorableTitle(run: RunRow): string {
+  return unscorableBreakdown(run).map((s) => `${s.label.slice(4)} ${s.value}`).join(' / ');
+}
+
 function ResultBreakdown({ run }: { run: RunRow }) {
-  const total = run.matched + run.mismatched + run.undecided + run.parseFailed + run.apiFailed;
+  const total = run.matched + run.mismatched + run.undecided + run.unscorable;
   if (total === 0) {
     return <div className="text-xs text-slate-400">该次运行没有可统计的评测明细。</div>;
   }
@@ -375,8 +395,7 @@ function ResultBreakdown({ run }: { run: RunRow }) {
     { label: '1 · 通过', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
     { label: '0 · 不通过', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
     { label: '-1 · 无法判断', value: run.undecided, cls: 'bg-amber-400', text: 'text-amber-600' },
-    { label: '/ · 解析失败', value: run.parseFailed, cls: 'bg-slate-300', text: 'text-slate-500' },
-    { label: '/ · API 失败', value: run.apiFailed, cls: 'bg-slate-500', text: 'text-slate-600' },
+    ...unscorableBreakdown(run),
   ].filter((s) => s.value > 0);
   return (
     <div className="flex flex-wrap items-start gap-5">
@@ -587,7 +606,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
                       {r.mismatched}
                     </td>
                     <td className="px-5 py-3 text-right font-semibold text-amber-600 tabular-nums">{r.undecided}</td>
-                    <td className="px-5 py-3 text-right text-slate-400 tabular-nums" title={`解析失败 ${r.parseFailed} / API 失败 ${r.apiFailed}`}>{r.parseFailed + r.apiFailed}</td>
+                    <td className="px-5 py-3 text-right text-slate-400 tabular-nums" title={unscorableTitle(r)}>{r.unscorable}</td>
                     <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
                     <td className="px-5 py-3 text-right">
                       <Link

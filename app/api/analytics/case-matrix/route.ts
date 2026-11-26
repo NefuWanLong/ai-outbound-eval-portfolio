@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { guardMember } from '@/lib/current-user';
 import { resolveItemVerdict } from '@/lib/run-utils';
-import type { VerdictCode } from '@/lib/verdict';
+import type { UnscorableReason, VerdictCode } from '@/lib/verdict';
 
 /**
  * 结果汇总 · 按 Case 视图（单 case × 多维度）
@@ -36,6 +36,8 @@ type CaseCell = {
   runId: string;
   /** 四态判定码：1 没问题 / 0 有问题 / -1 无法判断 / / 无法评测 */
   verdict: VerdictCode;
+  /** 判定为 `/` 时的原因：judge 评审判定无法评测 / empty_output 无评审输出 / parse_failed 解析失败 / api_failed */
+  unscorableReason: UnscorableReason | null;
   status: string;
   judgeScore: number | null;
   judgeReason: string | null;
@@ -288,6 +290,7 @@ export async function GET(request: Request) {
       entry.cells[String(row.run_id)] = {
         runId: String(row.run_id),
         verdict,
+        unscorableReason: resolved.unscorableReason,
         status,
         // 与运行详情页同一口径：入库分数为 null 时用当前解析器补出分数（历史数据也能显示分）
         judgeScore:

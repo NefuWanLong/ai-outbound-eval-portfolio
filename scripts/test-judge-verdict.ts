@@ -11,23 +11,27 @@ config({ path: '.env.local', override: true });
 type Expect = VerdictCode | null;
 
 async function main() {
-  // 1) 验证种子已写入四态判定码模板
-  const c = new Client({ connectionString: process.env.USER_POSTGRESQL_URL });
-  await c.connect();
-  const r = await c.query(
-    `select p.name, v.version_name, left(v.system_prompt, 40) as head,
+  // 1) 验证种子已写入四态判定码模板（DB 只读检查；连不上/编码问题不应阻塞解析器用例）
+  try {
+    const c = new Client({ connectionString: process.env.USER_POSTGRESQL_URL });
+    await c.connect();
+    const r = await c.query(
+      `select p.name, v.version_name, left(v.system_prompt, 40) as head,
             (v.system_prompt like '%"verdict"%') as has_verdict_json
        from jotl97ayswo1_prompts p
        left join jotl97ayswo1_prompt_versions v on v.prompt_id = p.id
       where p.name = '通用｜评审模板'`
-  );
-  console.log('seed prompt rows:', JSON.stringify(r.rows));
-  const d = await c.query(
-    `select coalesce(judge_verdict, 'NULL') as code, count(*)::int as n
+    );
+    console.log('seed prompt rows:', JSON.stringify(r.rows));
+    const d = await c.query(
+      `select coalesce(judge_verdict, 'NULL') as code, count(*)::int as n
        from jotl97ayswo1_evaluation_run_items group by 1 order by 1`
-  );
-  console.log('items by judge_verdict:', JSON.stringify(d.rows));
-  await c.end();
+    );
+    console.log('items by judge_verdict:', JSON.stringify(d.rows));
+    await c.end();
+  } catch (error) {
+    console.log('[skip] DB 只读检查失败（不影响解析器用例）:', error instanceof Error ? error.message : String(error));
+  }
 
   // 2) parseJudgeVerdict 用例（判定码口径）
   const cases: Array<[string, string, Expect]> = [
@@ -192,6 +196,7 @@ async function main() {
     process.exit(1);
   }
   console.log('✅ 全部用例通过');
+  process.exit(0); // 显式退出：pg 连接异常时 socket 可能未释放，进程会挂住
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

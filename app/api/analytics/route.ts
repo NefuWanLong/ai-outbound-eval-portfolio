@@ -104,8 +104,13 @@ export async function GET(request: Request) {
       mismatched: number;
       /** 无法判断（-1） */
       undecided: number;
-      /** 无法评测（/）：解析失败 + API 失败 */
+      /** 无法评测（/）：评审判定无法评测 + 无评审输出 + 解析失败 + API 失败 */
       unscorable: number;
+      /** `/` 中评审明确判定「不可评测」的数（正式结论，不是失败） */
+      judgeUnscorable: number;
+      /** `/` 中评审没有任何输出的数 */
+      emptyOutput: number;
+      /** `/` 中真正的解析失败（评审有输出但解析不出判定码） */
       parseFailed: number;
       apiFailed: number;
       actualCases: number;
@@ -167,6 +172,8 @@ export async function GET(request: Request) {
         mismatched: stats.mismatchedCases,
         undecided: stats.undecidedCases,
         unscorable: stats.unscorableCases,
+        judgeUnscorable: stats.judgeUnscorableCases,
+        emptyOutput: stats.emptyOutputCases,
         parseFailed: stats.parseFailedCases,
         apiFailed: stats.apiFailedCases,
         actualCases: stats.actualCases,
