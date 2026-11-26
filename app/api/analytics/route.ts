@@ -44,6 +44,7 @@ export async function GET(request: Request) {
     const rows = await queryRows<Record<string, unknown>>(
       `select r.id,
               coalesce(r.matrix_batch_id, r.id) as batch_key,
+              r.name,
               r.prompt_id,
               p.name as prompt_name,
               g.name as group_name,
@@ -136,6 +137,7 @@ export async function GET(request: Request) {
 
     type Batch = {
       batchKey: string;
+      name: string | null;
       datasetId: string;
       datasetName: string | null;
       startedAt: string | null;
@@ -159,6 +161,7 @@ export async function GET(request: Request) {
       if (!b) {
         b = {
           batchKey: key,
+          name: row.name ? String(row.name) : null,
           datasetId: String(row.dataset_id),
           datasetName: (row.dataset_name as string) || null,
           startedAt: null,

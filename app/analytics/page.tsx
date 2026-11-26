@@ -2,12 +2,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound } from 'lucide-react';
+import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
 import { Select } from '@/components/Select';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import AppendModal from '@/components/AppendModal';
 
 // 「运行批次」下拉的「全部批次」选项值
 const ALL_BATCHES = '__all__';
@@ -57,6 +58,7 @@ type RunRow = {
 
 type Batch = {
   batchKey: string;
+  name: string | null;
   datasetId: string;
   datasetName: string | null;
   startedAt: string | null;
@@ -138,6 +140,7 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingBatch, setPendingBatch] = useState<Batch | null>(null);
+  const [appendBatch, setAppendBatch] = useState<Batch | null>(null);
   const [deletingKey, setDeletingKey] = useState('');
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
@@ -325,7 +328,7 @@ export default function AnalyticsPage() {
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
             {pagedBatches.map((b) => (
-              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={b.batchKey !== allBatches[0]?.batchKey} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} promptId={promptId} model={model} problemsOnly={problemsOnly} />
+              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={b.batchKey !== allBatches[0]?.batchKey} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} />
             ))}
             <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -372,6 +375,14 @@ export default function AnalyticsPage() {
         loading={!!deletingKey}
         onConfirm={confirmDelete}
         onCancel={() => { if (!deletingKey) setPendingBatch(null); }}
+      />
+
+      <AppendModal
+        open={!!appendBatch}
+        onClose={() => setAppendBatch(null)}
+        batchKey={appendBatch ? appendBatch.batchKey : ''}
+        datasetId={appendBatch ? appendBatch.datasetId : ''}
+        onSuccess={load}
       />
     </main>
   );
@@ -445,12 +456,39 @@ function ResultBreakdown({ run }: { run: RunRow }) {
 // 单个批次卡片：批次头 + 两种视图
 // - 按 Case（默认）：单个 case 为行，横向铺开各维度是否通过（回答「这个 case 在哪些维度上有问题」）
 // - 按维度：维度（Prompt × 模型）为行，看该维度的整体通过率
-function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, promptId = '', model = '', problemsOnly = false }: { batch: Batch; defaultCollapsed?: boolean; deleting: boolean; onDelete: () => void; promptId?: string; model?: string; problemsOnly?: boolean }) {
+function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRenameSuccess, onAppendClick, promptId = '', model = '', problemsOnly = false }: { batch: Batch; defaultCollapsed?: boolean; deleting: boolean; onDelete: () => void; onRenameSuccess?: () => void; onAppendClick: (batch: Batch) => void; promptId?: string; model?: string; problemsOnly?: boolean }) {
   const isMatrix = batch.runCount > 1;
   // 卡片内容可折叠：只有最新一个批次默认展开，其余批次默认收起
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   // 矩阵批次（多维度）默认用「按 Case」视角；单次运行没有横向对比意义，默认「按维度」
   const [view, setView] = useState<'case' | 'dimension'>(problemsOnly ? 'case' : isMatrix ? 'case' : 'dimension');
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [newName, setNewName] = useState(batch.name || '');
+  const [updatingName, setUpdatingName] = useState(false);
+
+  useEffect(() => {
+    setNewName(batch.name || '');
+  }, [batch.name]);
+
+  const handleSaveName = async (e: React.FormEvent | React.MouseEvent) => {
+    e.stopPropagation();
+    setUpdatingName(true);
+    try {
+      const res = await fetch(`/api/run-batches/${batch.batchKey}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newName })
+      });
+      if (!res.ok) throw new Error('重命名失败');
+      setIsEditing(false);
+      if (onRenameSuccess) onRenameSuccess();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '重命名失败');
+    } finally {
+      setUpdatingName(false);
+    }
+  };
   // 批次内 run：先按 Prompt 名排序，再按模型名
   const rows = useMemo(() => {
     return [...batch.runs].sort((a, b) => {
@@ -500,9 +538,51 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
           <ChevronDown className={`h-4 w-4 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
         </button>
         <Layers className="h-4 w-4 text-blue-600" />
-        <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-sm font-bold text-slate-900">
-          {formatDate(batch.startedAt)}
-        </button>
+        {isEditing ? (
+          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs bg-white text-slate-900 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              placeholder="命名该批次..."
+              autoFocus
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSaveName(e);
+                if (e.key === 'Escape') { setIsEditing(false); setNewName(batch.name || ''); }
+              }}
+            />
+            <button
+              onClick={handleSaveName}
+              disabled={updatingName}
+              className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 transition"
+            >
+              <Check className="h-3 w-3" />
+            </button>
+            <button
+              onClick={() => { setIsEditing(false); setNewName(batch.name || ''); }}
+              className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 transition"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 group/title">
+            <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-sm font-bold text-slate-900 hover:text-blue-600 transition">
+              {batch.name || formatDate(batch.startedAt)}
+            </button>
+            {batch.name ? (
+              <span className="text-xs text-slate-400 font-normal">{formatDate(batch.startedAt)}</span>
+            ) : null}
+            <button
+              onClick={(e) => { e.stopPropagation(); setIsEditing(true); }}
+              title="重命名"
+              className="opacity-0 group-hover/title:opacity-100 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+          </div>
+        )}
         <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-600">
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
@@ -537,10 +617,17 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, prompt
           </div>
         ) : null}
         <button
+          onClick={() => onAppendClick(batch)}
+          title="追加 Case 或模型"
+          className={`${isMatrix ? 'mr-1.5' : 'ml-auto mr-1.5 '}inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50`}
+        >
+          <Plus className="h-3.5 w-3.5" />追加评测
+        </button>
+        <button
           onClick={onDelete}
           disabled={deleting}
           title="删除记录"
-          className={`${isMatrix ? '' : 'ml-auto '}inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50`}
+          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
         >
           <Trash2 className="h-3.5 w-3.5" />{deleting ? '删除中' : '删除'}
         </button>

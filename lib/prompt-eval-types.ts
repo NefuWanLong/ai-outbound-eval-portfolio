@@ -286,6 +286,7 @@ export interface ProblemTypeDictRecord {
 
 export interface EvaluationRunRecord {
   id: string;
+  name: string | null;
   promptId: string;
   promptVersionId: string | null;
   matrixBatchId: string | null;

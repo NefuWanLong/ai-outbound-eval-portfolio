@@ -68,3 +68,29 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   );
   return NextResponse.json({ success: true, deleted: result.rowCount ?? 0 });
 }
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardMember(request);
+  if (denied) return denied;
+
+  const { id } = await params;
+  const { name } = await request.json();
+
+  if (typeof name !== 'string') {
+    return NextResponse.json({ error: 'Name must be a string' }, { status: 400 });
+  }
+
+  const trimmedName = name.trim();
+  const result = await query(
+    `update jotl97ayswo1_evaluation_runs
+     set name = $1
+     where coalesce(matrix_batch_id, id) = $2::uuid`,
+    [trimmedName || null, id]
+  );
+
+  return NextResponse.json({
+    success: true,
+    updatedCount: result.rowCount ?? 0,
+    name: trimmedName || null
+  });
+}

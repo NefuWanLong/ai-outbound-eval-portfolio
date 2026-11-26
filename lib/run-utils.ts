@@ -133,6 +133,7 @@ export function isEmptyGeneratorInput(
 function toRunRecord(row: Record<string, unknown>): EvaluationRunRecord {
   return {
     id: String(row.id),
+    name: row.name ? String(row.name) : null,
     promptId: String(row.prompt_id),
     promptVersionId: row.prompt_version_id ? String(row.prompt_version_id) : null,
     matrixBatchId: row.matrix_batch_id ? String(row.matrix_batch_id) : null,
@@ -1234,10 +1235,19 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       let genAttempts = 0;
 
       if (useGenerator) {
-        // 开场白 case（无历史对话、无本轮用户输入）：模型 API 必然 400。
-        // 正常路径下 createEvaluationRun 已把这类 case 归入「未参与」，不会进到这里；
-        // 这里兜底标记为 skipped（而不是 failed），避免再次污染 API 失败统计。
-        if (generatorMessages.length === 0) {
+        // 检查是否已有预置的生成结果（追加模型时从其他模型复用）
+        const prefilled = await queryOne<Record<string, unknown>>(
+          `select generator_output, raw_model_output, generator_matched
+           from jotl97ayswo1_evaluation_run_items
+           where run_id = $1 and case_db_id = $2`,
+          [runId, item.id]
+        );
+        if (prefilled && prefilled.generator_output != null) {
+          generatorOutput = String(prefilled.generator_output);
+          generatorLatency = 0;
+          genAttempts = 0;
+          generatorMatched = prefilled.generator_matched as boolean | null;
+        } else if (generatorMessages.length === 0) {
           await query(
             `update jotl97ayswo1_evaluation_run_items
              set status = 'skipped', error_message = $3, retry_attempts = $4

@@ -263,3 +263,34 @@
 - UI：运行详情（顶部卡片 / 筛选 / 提示条）、结果汇总（构成行 + 列）、Case 弹窗原因徽章、矩阵单元格与图例、工作台进度与说明文案。
 - 注意：`coerceVerdictCode` **不得**把任何评审文本解析成 `!`；`JUDGE_PROMPT_TEMPLATE` 仍是四态；人工核验可选值仍为四态（`!` 是系统态，不作为人工选项）。
 - 涉及文件：lib/verdict.ts、lib/run-utils.ts、lib/prompt-eval-types.ts、app/api/runs/route.ts、app/api/runs/[id]/route.ts、app/api/runs/[id]/progress/route.ts、app/api/runs/[id]/case/[caseId]/overwrite/route.ts、app/api/analytics/route.ts、app/api/analytics/case-matrix/route.ts、app/runs/[id]/page.tsx、app/analytics/page.tsx、app/workbench/page.tsx、components/RunItemDetail.tsx、components/CaseDimensionMatrix.tsx、supabase/migrations + full-schema.sql、scripts/test-verdict-readpath.ts（鉴权 / 增改删 / 设默认 / 清单整包替换 / 跨接入点移动 / 分类 / 隐藏 / 9 类非法参数 / 测试连接），结束后配置逐字节还原；全量回归 + tsc + eslint + build 全绿。
+
+### Phase 30: 结果汇总重命名与追加评测数据/模型
+- **背景**：
+  1. 结果汇总中的任务批次需要支持重命名，以便用户可以更容易识别已执行的评测批次（以 batch_key 作为唯一标识，重命名时同步修改该批次内所有 runs 的 `name` 字段）。
+  2. 支持在已经执行过的任务中添加新的评测数据（Case）和评测模型（Judge）。
+- **设计**：
+  - **数据库 schema 变更**：
+    - 在 `jotl97ayswo1_evaluation_runs` 表中新增 `name` 文本列（可空），以记录自定义的任务批次重命名。
+    - 运行 DDL 迁移并同步更新 `supabase/full-schema.sql`。
+  - **结果汇总重命名（Rename）**：
+    - 编写后端 PATCH `app/api/run-batches/[id]/route.ts` 接口，接收 `name` 并更新所有 `coalesce(matrix_batch_id, id) = id` 的 runs 的 `name` 字段。
+    - 在结果汇总 API `app/api/analytics/route.ts` 响应中读取 `r.name`，将其暴露在批次级别。
+    - 前端在 `app/analytics/page.tsx` 的批次卡片和 `app/runs/[id]/page.tsx` 的页头处增加行内编辑输入框或重命名图标，实现即时更新与刷新。
+  - **追加测试数据（Append Cases）**：
+    - 提供 POST `/api/run-batches/[id]/append` 接口，接收 `{ caseIds: string[] }`。
+    - 对于该批次中的每个已运行 Run，获取其数据集、模型、可见性等配置，找到该批次目前没有评测过的 Case 列表，将这些新 Case 以 `pending` 状态插入到 `evaluation_run_items` 中，并且修改 Run 的 `status` 为 `pending`/`running`，触发后台 `processEvaluationRun`（在后台运行）。
+  - **追加评测模型（Append Models）**：
+    - 提供 POST `/api/run-batches/[id]/append` 接口，接收 `{ models: string[] }`（可能还有对应模型设置）。
+    - 找到该批次内的模板 Run，针对每一个追加的模型，克隆该模板 Run 的设置（包括 `prompt_id`、`prompt_version_id`、`dataset_id`、`use_generator`、可见性、输入长度限制等配置），创建一个关联同 `matrix_batch_id` 的新 Run。
+    - 对于新 Run，插入该数据集下所有测试 Case 作为 pending 状态 items，且如果是两步流（`useGenerator = true`），我们可以尝试从批次内其他已执行完毕的同 Case 记录中复用第一步的 `generator_output`/`raw_model_output`，避免重新调用生成模型导致额外开销，直接开始第二步评测逻辑。
+    - 启动后台评测过程，将 Run 状态改为 pending 并触发 `processEvaluationRun`。
+- **涉及文件**：
+  - `lib/prompt-eval-types.ts` (添加 `name?: string | null` 等属性)
+  - `lib/run-utils.ts` (转换与存储 runs 数据，后台复用生成结果)
+  - `app/api/run-batches/[id]/route.ts` (实现 PATCH 重命名以及 POST 追加操作)
+  - `app/api/analytics/route.ts` (汇总接口中透出 name)
+  - `app/analytics/page.tsx` (汇总页行内重命名 UI，追加 Case/Model 模态框入口)
+  - `app/runs/[id]/page.tsx` (详情页重命名 UI，追加 Case/Model 模态框入口)
+  - `components/AppendModal.tsx` (新增追加数据与模型的复用弹窗)
+- **验证**：
+  - `pnpm run build` 通过，接口联调测试全正常。

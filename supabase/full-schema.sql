@@ -168,6 +168,7 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   prompt_id uuid not null references jotl97ayswo1_prompts(id) on delete cascade,
   prompt_version_id uuid references jotl97ayswo1_prompt_versions(id) on delete set null,
   matrix_batch_id uuid,
+  name text,
   dataset_id uuid not null references jotl97ayswo1_datasets(id) on delete cascade,
   -- provider 仅作历史兼容，不再区分 Codex / Claude；所有模型统一走 OpenAI 兼容接口。
   provider text not null default 'model',
