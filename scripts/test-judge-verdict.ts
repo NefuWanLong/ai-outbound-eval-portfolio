@@ -134,6 +134,51 @@ async function main() {
     ['结论：通过 / 不通过', '模板占位「通过 / 不通过」', null],
     ['输出：通过\n理由：与期望输出一致', '旧 Prompt 正常「输出：通过」', '1'],
     ['输出：不通过\n理由：答非所问', '旧 Prompt 正常「输出：不通过」', '0'],
+
+    // ---- 嵌套 JSON（issue_results 数组里含「不通过」）：必须读外层 verdict，不能判无法评测 ----
+    ['{\n  "case_id": "case_id",\n  "verdict": "不通过",\n  "issue_results": [\n    {\n      "issue_id": "1",\n      "status": "不通过",\n      "evidence": "新回复称“对，支付是九元”，原始回复称“对，支付是九元，邮费是不需要您再出的”"\n    }\n  ],\n  "reason": "用户语音识别存在错误，无法直接判断新回复是否答非所问；但新旧回复在回应用户提问的核心内容上语义一致，按兜底规则判不通过。"\n}', '嵌套 JSON verdict=不通过（线上原始 case）', '0'],
+    ['{"case_id": "c2", "verdict": "通过", "issue_results": [{"issue_id": "1", "status": "通过", "evidence": "与期望输出一致"}], "reason": "回答准确，没有知识错误。"}', '嵌套 JSON verdict=通过', '1'],
+    ['{"case_id": "c3", "verdict": "无法判断", "issue_results": [], "reason": "输入信息不足。"}', '嵌套 JSON verdict=无法判断', '-1'],
+    ['{"verdict": "不通过", "issue_results": [{"status": "通过", "evidence": "一致"}]}', '嵌套：外层不通过、内层通过 → 以外层为准', '0'],
+    ['{"verdict": "通过", "issue_results": [{"status": "不通过", "evidence": "答非所问"}]}', '嵌套：外层通过、内层不通过 → 以外层为准', '1'],
+    ['```json\n{"verdict": "不通过", "issue_results": [{"status": "不通过"}], "reason": "答非所问"}\n```', '嵌套 JSON + markdown 代码块', '0'],
+    ['评审结果如下：\n{"verdict": "不通过", "issue_results": [{"status": "不通过"}], "reason": "答非所问"}\n以上。', '嵌套 JSON 前后夹说明文字', '0'],
+
+    // ---- verdict 关键词自动匹配（值是判定词文本，而不是 1/0/-1）----
+    ['{"verdict": "通过", "reason": "回答正确"}', 'verdict=通过', '1'],
+    ['{"verdict": "不通过", "reason": "答非所问"}', 'verdict=不通过', '0'],
+    ['{"verdict": "没问题", "reason": "无异常"}', 'verdict=没问题', '1'],
+    ['{"verdict": "有问题", "reason": "存在知识错误"}', 'verdict=有问题', '0'],
+    ['{"verdict": "无法判断", "reason": "信息不足"}', 'verdict=无法判断 → 无法判断', '-1'],
+    ['{"verdict": "无法评测", "reason": "空输出"}', 'verdict=无法评测 → 无法评测', '/'],
+    ['{"verdict": "fail", "reason": "wrong"}', 'verdict=fail', '0'],
+    ['{"verdict": "pass", "reason": "ok"}', 'verdict=pass', '1'],
+    ['{"verdict": "正确", "reason": "一致"}', 'verdict=正确', '1'],
+    ['{"verdict": "错误", "reason": "知识错误"}', 'verdict=错误', '0'],
+    ['{"verdict": "未通过", "reason": "不合格"}', 'verdict=未通过', '0'],
+    ['{"verdict": "badcase", "reason": "答非所问"}', 'verdict=badcase', '0'],
+    ['{"verdict": "goodcase", "reason": "一致"}', 'verdict=goodcase', '1'],
+    ['{"label": "通过", "reason": "话术合规"}', 'label=通过', '1'],
+    ['{"label": "不通过", "reason": "存在知识错误"}', 'label=不通过', '0'],
+    ['{"结论": "有问题", "原因": "答非所问"}', '结论=有问题', '0'],
+    ['{"判定": "通过", "理由": "一致"}', '判定=通过', '1'],
+    ['{"结果": "不通过", "理由": "重复啰嗦"}', '结果=不通过', '0'],
+    ['"verdict": 不通过\n"理由": 答非所问', '伪 JSON verdict 值不带引号 → 标签行匹配', '0'],
+
+    // ---- 防误判：reason / evidence 里的判定词不能抢过 verdict ----
+    ['{"verdict": "通过", "reason": "未发现不通过的情况，回答准确。"}', 'reason 含「不通过」不抢 verdict=通过', '1'],
+    ['{"verdict": "不通过", "reason": "该问题在预期中应判通过，但实际答非所问。"}', 'reason 含「通过」不抢 verdict=不通过', '0'],
+    ['{"verdict": "通过", "issue_results": [{"status": "无法判断", "evidence": "信息不足"}], "reason": "整体无问题"}', '内层 status=无法判断 不影响外层通过', '1'],
+    ['{"verdict": "1", "reason": "不通过的说法不成立"}', 'reason 含「不通过」不抢 verdict=1', '1'],
+    ['{"verdict": "0", "reason": "并非通过"}', 'reason 含「通过」不抢 verdict=0', '0'],
+
+    // ---- 嵌套 JSON 但没有任何判定字段：仍不能提前判无法评测，回退关键词 ----
+    ['{"case_id": "c9", "issue_results": [{"status": "不通过", "evidence": "答非所问"}], "reason": "答非所问"}', '无 verdict 字段 → 回退匹配内层/全文「不通过」', '0'],
+    ['{"case_id": "c10", "issue_results": [{"status": "通过"}]}', '无 verdict 字段 → 回退匹配「通过」', '1'],
+
+    // ---- 模板占位仍不能当判定 ----
+    ['{"verdict": "通过 / 不通过", "reason": "判断依据"}', 'verdict 是模板占位', null],
+    ['{"verdict": "通过｜不通过"}', 'verdict 是模板占位（全角）', null],
   ];
   let failed = 0;
   for (const [text, label, expect] of cases) {

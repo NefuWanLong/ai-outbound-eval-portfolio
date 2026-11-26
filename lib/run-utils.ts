@@ -715,16 +715,67 @@ export type JudgeVerdictResult = {
 /** JSON 里可能承载判定码的键名（中英文都认；「标签」「label」是自定义模板常用的结论字段） */
 const VERDICT_CODE_KEYS = ['verdict', 'label', '标签', 'code', 'result', '结论', '判定', '结果', '判定码', '结论码', '是否通过', '有问题'];
 
+/**
+ * 从评审输出里取出最外层的 JSON 对象文本（支持嵌套对象/数组、markdown 代码块、前后夹说明文字）。
+ * 旧的 `\{[^{}]*…\}` 只能找「扁平对象」：遇到嵌套 JSON 会命中内层对象（如 issue_results 里的
+ * {"status":"不通过"}），内层没有判定字段，整条就被提前判成「无法评测」。
+ * 取不到合法 JSON 时返回 null，由调用方继续走原有的关键词匹配。
+ */
+function extractJsonObjectText(text: string): string | null {
+  const candidates: string[] = [];
+  const s = text.trim();
+  if (s.startsWith('{')) candidates.push(s);
+  const codeBlockRe = /```[a-z]*\s*\n?([\s\S]*?)```/gi;
+  let block: RegExpExecArray | null;
+  while ((block = codeBlockRe.exec(s)) !== null) candidates.push(block[1].trim());
+  // 从每个 `{` 起做括号配平（忽略字符串内的花括号），得到最外层对象
+  const openingRe = /\{/g;
+  let opening: RegExpExecArray | null;
+  while ((opening = openingRe.exec(s)) !== null) {
+    const start = opening.index;
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    for (let i = start; i < s.length; i += 1) {
+      const ch = s[i];
+      if (inStr) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          candidates.push(s.slice(start, i + 1));
+          break;
+        }
+      }
+    }
+  }
+  for (const c of candidates) {
+    try {
+      const v = JSON.parse(c) as unknown;
+      if (v !== null && typeof v === 'object' && !Array.isArray(v)) return c;
+    } catch {
+      /* 不是合法 JSON，试下一个候选 */
+    }
+  }
+  return null;
+}
+
 export function parseJudgeVerdict(output: string): JudgeVerdictResult {
   const text = String(output || '');
-  // 优先找包含判定字段的扁平 JSON；非贪婪 \{...\} 会截断嵌套对象，故先按字段定位
+  // 先取最外层 JSON（支持嵌套）；取不到再退回旧的「按字段定位扁平对象」逻辑
   const verdictJson = text.match(
     /\{[^{}]*"?(?:verdict|label|code|score|pass|passed|result|reason|结论|判定|结果|判定码|通过|有问题|是否通过)"?[^{}]*\}/i
   );
-  const jsonMatch = verdictJson || text.match(/\{[\s\S]*?\}/);
-  if (jsonMatch) {
+  const jsonText = extractJsonObjectText(text) ?? verdictJson?.[0] ?? text.match(/\{[\s\S]*?\}/)?.[0];
+  if (jsonText) {
     try {
-      const obj = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+      const obj = JSON.parse(jsonText) as Record<string, unknown>;
       const reason = extractReasonFromObject(obj) ?? extractReasonFromText(text);
       const score = normalizeScoreValue(obj.score ?? obj['得分'] ?? obj['分数'] ?? obj['评分']);
 
@@ -748,6 +799,19 @@ export function parseJudgeVerdict(output: string): JudgeVerdictResult {
           break;
         }
       }
+      // verdict 等结论字段的值是关键词文本（如 "不通过" "没问题" "无法判断"）：自动按关键词匹配
+      if (code === null) {
+        for (const key of VERDICT_CODE_KEYS) {
+          if (key === '有问题' || !(key in obj)) continue;
+          const raw = obj[key];
+          if (typeof raw !== 'string' || !raw.trim()) continue;
+          const matched = verdictFromLabeledLine(`${key}: ${raw}`);
+          if (matched !== null) {
+            code = matched ? '1' : '0';
+            break;
+          }
+        }
+      }
       if (code === null && score !== null) code = score >= JUDGE_PASS_SCORE ? '1' : '0';
       if (code === null) {
         // 3) 只有布尔 / 通过与否的旧格式：pass / passed / 通过
@@ -766,7 +830,9 @@ export function parseJudgeVerdict(output: string): JudgeVerdictResult {
           if (pass !== null) code = pass ? '1' : '0';
         }
       }
-      return { code, score, pass: codeToMatched(code), reason };
+      // JSON 里解析到了结论才在这里返回；解析不到（如只匹配到不含判定字段的内层对象）
+      // 不能直接判「无法评测」，继续往下走标签行 / 分数 / 关键词匹配
+      if (code !== null) return { code, score, pass: codeToMatched(code), reason };
     } catch {
       // JSON 不完整则回退关键词
     }

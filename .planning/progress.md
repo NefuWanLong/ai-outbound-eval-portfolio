@@ -556,3 +556,16 @@
 ## 2026-11-25 模型配置重构（API 接入点）
 - 完成调研：读取 model-gateway / model-settings-store / model-settings API / models 页面 / 测试路由 / 迁移与测试脚本；只读快照 dev 库 model_settings 现状（Key 已脱敏）。
 - 已写入 Phase 28 计划（expand-only 迁移 + 接入点解析 + 写入兼容投影 + 前端重构）。
+
+## 2026-11-26 修复：嵌套 JSON + verdict 关键词被判成「无法评测」
+- 现象：评审输出是合法嵌套 JSON（`"verdict": "不通过"` + `issue_results` 数组），页面显示「/ · 无法评测」，整批 100 个 case 全部落到 `-1 / /`。
+- 根因（用线上原文复现实证）：`parseJudgeVerdict` 用扁平正则 `\{[^{}]*…通过…[^{}]*\}` 找 JSON，**命中了内层** `issue_results` 的 `{"status":"不通过"}`（因为「不通过」含关键词「通过」）。内层对象解析成功但没有任何判定字段 → `return { code: null }` **提前返回**，后面的关键词 / 标签行 / 分数 / 全文扫描根本没机会执行。
+- 修复（`lib/run-utils.ts`，原匹配路径全部保留）：
+  1. 新增 `extractJsonObjectText`：整段 JSON → 代码块 → 从每个 `{` 做括号配平（忽略字符串内花括号），取**最外层**合法对象；优先级高于旧扁平正则，旧正则保留作兜底。
+  2. JSON 分支解析不到结论时**不再提前返回**，继续走原有「整段判定码 → 标签行 → 分数 → 布尔标签行 → 全文扫描」。
+  3. 新增 verdict 关键词自动匹配：`verdict / label / 结论 / 判定 / 结果` 等字段的值是判定词文本（不通过 / 没问题 / 无法判断 / pass / fail …）时，复用 `verdictFromLabeledLine` 识别，保持与标签行同一套语义（含「有问题」语义反转、模板占位「通过 / 不通过」不认）。
+  4. 附带修复：`reason` 之前从内层对象取导致为空，现在从外层取。
+- 防误判保障（有回归用例）：`reason` / `evidence` 里出现「不通过 / 通过 / 无法判断」不抢 `verdict`；外层与内层结论相反时以外层为准；模板占位仍判 null。
+- 验证：`test-judge-verdict.ts` 88 → 118 例全绿；**反向验证**：禁用修复后 8 个新用例变红（全部 `code=null`，与线上现象一致），只禁「嵌套抽取」挂 1 例（外层通过内层不通过读错），只禁「不提前返回」挂 2 例（JSON 无判定字段）。`test-verdict-readpath.ts` 全绿；tsc 0 错误；eslint 干净；`pnpm run build` 通过；dev server 200，日志无新错误。
+- 历史数据：`resolveItemVerdict` 读时会用新解析器重新判定 `judge_output`，部署后刷新页面即修正，无需重跑。
+- 过程事故（已恢复）：一次 Edit 把 `parseJudgeVerdict` 函数头连同 62 行写坏；用 Python 按唯一锚点删除垃圾块 + 补回函数头，tsc 与 88 个原用例确认回到改前状态后再重做。
