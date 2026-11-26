@@ -403,9 +403,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
                   item.manualVerdictCode === itemVerdictCode(item) ? (
                     <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">人工核验：一致</span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-0.5 text-xs font-bold text-rose-700 ring-1 ring-rose-200">
-                      人工纠偏：<VerdictBadge code={item.manualVerdictCode} withCode={true} />
-                    </span>
+                    <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-0.5 text-xs font-bold text-rose-700 ring-1 ring-rose-200">人工核验：不一致</span>
                   )
                 ) : (
                   <Badge tone="blue">仅评审判定</Badge>

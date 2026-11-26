@@ -266,14 +266,9 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
             人工核验：一致
           </div>
         ) : (
-          <div className="text-[10px] font-bold text-rose-600 flex flex-col gap-0.5">
-            <div className="flex items-center gap-0.5">
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-              人工纠偏为：
-            </div>
-            <div className="scale-90 origin-left mt-0.5">
-              <VerdictBadge code={item.manualVerdictCode} />
-            </div>
+          <div className="text-[10px] font-bold text-rose-600 flex items-center gap-0.5">
+            <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+            人工核验：不一致
           </div>
         )
       ) : (

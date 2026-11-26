@@ -301,7 +301,7 @@ function CaseDimensionDetail({ item, dimensions, datasetId, onOpenRun }: { item:
                             {cell.manualVerdictCode === cell.verdict ? (
                               <span className="text-emerald-600">人工核验：一致</span>
                             ) : (
-                              <span className="text-rose-600">人工纠偏为：{cell.manualVerdictCode}</span>
+                              <span className="text-rose-600">人工核验：不一致</span>
                             )}
                           </div>
                         )}
@@ -589,7 +589,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                       const tip = [
                         `${dimensionLabel(dim, multiModel)}（${dim.model}）`,
                         `判定：${cell.verdict} · ${meta.label}${cell.judgeScore !== null ? ` · score ${cell.judgeScore}` : ''}`,
-                        cell.manualVerdictCode ? `人工核验：${cell.manualVerdictCode === cell.verdict ? '一致' : `纠偏为 ${cell.manualVerdictCode} · ${VERDICT_META[cell.manualVerdictCode].label}`}` : '',
+                        cell.manualVerdictCode ? `人工核验：${cell.manualVerdictCode === cell.verdict ? '一致' : '不一致'}` : '',
                         cell.verdict === '/' && cell.unscorableReason ? `原因：${UNSCORABLE_REASON_META[cell.unscorableReason].label}` : '',
                         cell.verdict === '!' && cell.runFailedReason ? `原因：${RUN_FAILED_REASON_META[cell.runFailedReason].label}` : '',
                         cell.judgeReason ? `原因：${cell.judgeReason}` : '',
