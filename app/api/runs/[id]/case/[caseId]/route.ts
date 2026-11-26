@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { queryOne, query } from '@/lib/db';
+import { queryOne, query, queryRows } from '@/lib/db';
 import { buildGeneratorMessages, buildJudgeInput, mapRunItem, toRunRecord, refreshRunCounts } from '@/lib/run-utils';
 import { guardMember } from '@/lib/current-user';
 import { normalizeGeneratorFieldVisibility, type DialogueMessage } from '@/lib/prompt-eval-types';
@@ -181,6 +181,43 @@ export async function PATCH(
       manualComment !== undefined && manualComment !== null ? String(manualComment) : null,
     ]
   );
+
+  // 如果当前 Run 属于某对比组（matrix_batch_id），则将标注结论自动同步到该对比组下其他模型该 case 的评测项上
+  const runInfo = await queryOne<{ matrix_batch_id: string | null }>(
+    'select matrix_batch_id from jotl97ayswo1_evaluation_runs where id = $1',
+    [id]
+  );
+
+  if (runInfo?.matrix_batch_id) {
+    const otherItems = await queryRows<{ id: string; run_id: string }>(
+      `select ri.id, ri.run_id
+       from jotl97ayswo1_evaluation_run_items ri
+       join jotl97ayswo1_evaluation_runs r on r.id = ri.run_id
+       where r.matrix_batch_id = $1 and ri.case_id = $2 and ri.run_id != $3`,
+      [runInfo.matrix_batch_id, caseId, id]
+    );
+
+    if (otherItems.length > 0) {
+      // 批量更新同组其他模型的对应 Case 评测项人工标注结论
+      await query(
+        `update jotl97ayswo1_evaluation_run_items set
+           manual_verdict = $2,
+           manual_comment = $3
+         where id = any($1::uuid[])`,
+        [
+          otherItems.map(o => o.id),
+          manualCode,
+          manualComment !== undefined && manualComment !== null ? String(manualComment) : null,
+        ]
+      );
+
+      // 重算同组其他受影响模型的统计数据与准确率
+      const otherRunIds = Array.from(new Set(otherItems.map(o => o.run_id)));
+      for (const otherRunId of otherRunIds) {
+        await refreshRunCounts(otherRunId);
+      }
+    }
+  }
 
   // 重算判定分布（由于人工纠偏更新了统计值和通过率）
   const run = await refreshRunCounts(id);
