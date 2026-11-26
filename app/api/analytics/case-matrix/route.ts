@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { guardMember } from '@/lib/current-user';
-import { resolveItemVerdict } from '@/lib/run-utils';
-import type { RunFailedReason, UnscorableReason, VerdictCode } from '@/lib/verdict';
+import { resolveItemVerdict, resolveItemAiVerdict } from '@/lib/run-utils';
+import { coerceVerdictCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
 
 /**
  * 结果汇总 · 按 Case 视图（单 case × 多维度）
@@ -49,6 +49,8 @@ type CaseCell = {
   judgeOutput: string | null;
   latencyMs: number | null;
   errorMessage: string | null;
+  /** 人工核验判定码（如有） */
+  manualVerdictCode?: VerdictCode | null;
 };
 
 type CaseRow = {
@@ -294,12 +296,16 @@ export async function GET(request: Request) {
         caseMap.set(caseId, entry);
       }
 
-      // 判定口径与运行详情页一致（同一个 resolveItemVerdict）：
-      // 优先用当前解析器重新解析评审输出，未给出结论时才回退入库结果
-      const resolved = resolveItemVerdict(row);
+      // 判定口径与运行详情页一致（基于 AI 评测的原始判定）：
+      // 优先用当前解析器重新解析评审输出，未给出结论时才回退入库结果。
+      // 注意：此处必须使用 resolveItemAiVerdict 以保持模型本身的通过/拒绝不被人工核验所覆盖。
+      const resolved = resolveItemAiVerdict(row);
       const judgeOutput = resolved.judgeOutput || '';
       const judgeVerdict = resolved.judgeVerdict;
       const verdict: VerdictCode = resolved.code;
+      const manualVerdictCode = row.manual_verdict !== null && row.manual_verdict !== undefined
+        ? coerceVerdictCode(row.manual_verdict)
+        : null;
 
       entry.cells[String(row.run_id)] = {
         runId: String(row.run_id),
@@ -316,6 +322,7 @@ export async function GET(request: Request) {
         judgeOutput: judgeOutput || null,
         latencyMs: row.latency_ms === null || row.latency_ms === undefined ? null : Number(row.latency_ms),
         errorMessage: row.error_message ? String(row.error_message) : null,
+        manualVerdictCode,
       };
 
       if (verdict === '1') entry.passed += 1;

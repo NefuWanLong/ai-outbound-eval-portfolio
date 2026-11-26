@@ -27,6 +27,8 @@ export type MatrixCell = {
   judgeOutput?: string | null;
   latencyMs: number | null;
   errorMessage: string | null;
+  /** 人工核验判定码（如有） */
+  manualVerdictCode?: VerdictCode | null;
 };
 
 export type MatrixDimension = {
@@ -289,10 +291,21 @@ function CaseDimensionDetail({ item, dimensions, datasetId, onOpenRun }: { item:
                   </td>
                   <td className="px-3 py-2">
                     {cell ? (
-                      <span title={VERDICT_META[cell.verdict].hint} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 font-bold ring-1 ${VERDICT_META[cell.verdict].cell} ${VERDICT_META[cell.verdict].text}`}>
-                        <CellIcon code={cell.verdict} size="sm" />
-                        {cell.verdict} · {VERDICT_META[cell.verdict].label}
-                      </span>
+                      <div className="flex flex-col gap-1">
+                        <span title={VERDICT_META[cell.verdict].hint} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 font-bold ring-1 ${VERDICT_META[cell.verdict].cell} ${VERDICT_META[cell.verdict].text}`}>
+                          <CellIcon code={cell.verdict} size="sm" />
+                          {cell.verdict} · {VERDICT_META[cell.verdict].label}
+                        </span>
+                        {cell.manualVerdictCode && (
+                          <div className="text-[10px] font-bold">
+                            {cell.manualVerdictCode === cell.verdict ? (
+                              <span className="text-emerald-600">人工核验：一致</span>
+                            ) : (
+                              <span className="text-rose-600">人工纠偏为：{cell.manualVerdictCode}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <span className="text-slate-400">未运行</span>
                     )}
@@ -576,6 +589,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                       const tip = [
                         `${dimensionLabel(dim, multiModel)}（${dim.model}）`,
                         `判定：${cell.verdict} · ${meta.label}${cell.judgeScore !== null ? ` · score ${cell.judgeScore}` : ''}`,
+                        cell.manualVerdictCode ? `人工核验：${cell.manualVerdictCode === cell.verdict ? '一致' : `纠偏为 ${cell.manualVerdictCode} · ${VERDICT_META[cell.manualVerdictCode].label}`}` : '',
                         cell.verdict === '/' && cell.unscorableReason ? `原因：${UNSCORABLE_REASON_META[cell.unscorableReason].label}` : '',
                         cell.verdict === '!' && cell.runFailedReason ? `原因：${RUN_FAILED_REASON_META[cell.runFailedReason].label}` : '',
                         cell.judgeReason ? `原因：${cell.judgeReason}` : '',
