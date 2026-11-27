@@ -52,23 +52,24 @@ export async function POST(
   const matched =
     verdictCode === '1' ? true : verdictCode === '0' ? false : null;
 
+  // 注意：占位符从 $1 起连续编号且每个都要在 SQL 中出现。历史版本多传了一个未使用的
+  // runId（$1）导致 pg 报 "could not determine data type of parameter $1"，覆盖操作一直 500。
   await query(
     `update jotl97ayswo1_evaluation_run_items set
-       raw_model_output = $3,
-       generator_output = $3,
-       generator_matched = $4,
-       judge_output = $5,
-       judge_score = $6,
-       judge_verdict = $12,
-       predicted_label = $3,
-       matched = $7,
-       status = $8,
-       latency_ms = $9,
-       retry_attempts = $10,
-       error_message = $11
-     where id = $2`,
+       raw_model_output = $1,
+       generator_output = $1,
+       generator_matched = $2,
+       judge_output = $3,
+       judge_score = $4,
+       judge_verdict = $10,
+       predicted_label = $1,
+       matched = $5,
+       status = $6,
+       latency_ms = $7,
+       retry_attempts = $8,
+       error_message = $9
+     where id = $11`,
     [
-      item.id,
       generatorOutput,
       result.generatorMatched === true ? true : result.generatorMatched === false ? false : null,
       judgeOutput,
@@ -79,6 +80,7 @@ export async function POST(
       Number.isFinite(Number(result.retryAttempts)) ? Math.round(Number(result.retryAttempts)) : 0,
       result.errorMessage ? String(result.errorMessage) : null,
       verdictCode,
+      item.id,
     ]
   );
 

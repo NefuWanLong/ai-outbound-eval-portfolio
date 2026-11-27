@@ -6,7 +6,7 @@ import { ArrowLeft, BarChart3, ChevronDown, ChevronRight, RefreshCcw, Pencil, Ch
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select } from '@/components/Select';
 import { RunItemDetailView, SkippedBadge, VerdictBadge, itemVerdictCode, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
-import { VERDICT_CODES, VERDICT_META } from '@/lib/verdict';
+import { VERDICT_CODES, VERDICT_META, type VerdictCode } from '@/lib/verdict';
 import AppendModal from '@/components/AppendModal';
 
 const SEVERITY_OPTIONS = [
@@ -108,6 +108,10 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [newName, setNewName] = useState('');
   const [updatingName, setUpdatingName] = useState(false);
   const [showAppendModal, setShowAppendModal] = useState(false);
+  /** 批量重跑失败用例进行中（按 run 记，避免重复点击） */
+  const [rerunningFailed, setRerunningFailed] = useState(false);
+  /** 单行重跑进行中的 case id 集合 */
+  const [rerunningCaseIds, setRerunningCaseIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (run) {
@@ -330,20 +334,30 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   {run && run.runFailedCases > 0 && (
     <button
       onClick={async () => {
-        if (!confirm(`确定要重新运行所有 ${run.runFailedCases} 个失败的用例吗？`)) return;
+        if (rerunningFailed) return;
+        if (!confirm(`确定要重新运行所有 ${run.runFailedCases} 个失败（!）的用例吗？\n\n会按本次运行的模型 / Prompt 配置重新评测并覆盖原结果。\n注意：因 case 数据本身导致失败（如开场白 case 无生成输入）的，重跑仍会失败。`)) return;
+        setRerunningFailed(true);
         try {
           const res = await fetch(`/api/runs/${runId}/rerun-failed`, { method: 'POST' });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || '批量重新运行失败');
-          alert(data.message);
+          const lines = [data.message || '重新运行完成'];
+          if (data.notFixableCount > 0) {
+            lines.push(`其中 ${data.notFixableCount} 个是 case 数据本身无法评测（如无生成输入），不属于临时故障，再跑也不会变。`);
+          }
+          alert(lines.join('\n'));
           loadDetail();
         } catch (err) {
           alert(err instanceof Error ? err.message : '批量重新运行失败');
+        } finally {
+          setRerunningFailed(false);
         }
       }}
-      className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm font-bold text-violet-700 hover:bg-violet-100 transition"
+      disabled={rerunningFailed}
+      className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm font-bold text-violet-700 hover:bg-violet-100 transition disabled:cursor-not-allowed disabled:opacity-60"
     >
-      <RefreshCcw className="h-4 w-4 shrink-0" />重新运行失败用例
+      <RefreshCcw className={`h-4 w-4 shrink-0 ${rerunningFailed ? 'animate-spin' : ''}`} />
+      {rerunningFailed ? `正在重跑 ${run.runFailedCases} 个用例…` : `重新运行失败用例（${run.runFailedCases}）`}
     </button>
   )}
   <button onClick={() => loadDetail()} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white"><RefreshCcw className="h-4 w-4" />刷新</button>
@@ -382,17 +396,28 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   <button onClick={(event) => { event.stopPropagation(); setSelectedItem(item); }} className="whitespace-nowrap rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">查看详情</button>
   <button onClick={async (event) => {
     event.stopPropagation();
-    if (!confirm(`确定要重新运行这个case ${item.caseId} 吗？`)) return;
+    if (rerunningCaseIds.has(item.caseId)) return;
+    if (!confirm(`确定要重新运行这个case ${item.caseId} 吗？将覆盖原有结果。`)) return;
+    setRerunningCaseIds((prev) => new Set(prev).add(item.caseId));
     try {
       const res = await fetch(`/api/runs/${runId}/case/${item.caseId}/rerun`, { method: 'POST' });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || '重新运行失败');
-      alert('重新运行成功');
+      if (data.warning) {
+        alert(`已重新运行，但结果仍是「运行失败」：\n${data.warning}`);
+      } else {
+        const code = data.item?.aiVerdictCode as VerdictCode | undefined;
+        alert(code ? `重新运行完成，判定：${code} ${VERDICT_META[code].label}` : '重新运行完成');
+      }
       loadDetail();
     } catch (err) {
       alert(err instanceof Error ? err.message : '重新运行失败');
+    } finally {
+      setRerunningCaseIds((prev) => { const next = new Set(prev); next.delete(item.caseId); return next; });
     }
-  }} className="whitespace-nowrap rounded-lg border border-violet-200 px-3 py-1.5 text-xs font-semibold text-violet-700 transition-colors hover:bg-violet-50">重新运行</button>
+  }} disabled={rerunningCaseIds.has(item.caseId)} className="whitespace-nowrap rounded-lg border border-violet-200 px-3 py-1.5 text-xs font-semibold text-violet-700 transition-colors hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-60">
+    {rerunningCaseIds.has(item.caseId) ? <><RefreshCcw className="mr-1 inline h-3 w-3 animate-spin" />重跑中…</> : '重新运行'}
+  </button>
 </div></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-12 text-center text-sm text-slate-400">没有符合筛选条件的 case 明细。</div>}</div>{filteredItems.length > 0 && <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><span>每页</span><Select value={String(pageSize)} onChange={(v) => setPageSize(Number(v))} size="sm" className="w-20" options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))} /><span>条</span></div><div className="flex items-center gap-3"><span>第 {currentPage} / {totalPages} 页</span><div className="flex items-center gap-1"><button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage <= 1} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">上一页</button><button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">下一页</button></div></div></div>}</section><section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] space-y-5 overflow-auto p-5">{run && <RunItemDetailView item={selectedItem} run={run} runId={runId} onOverwrite={() => { loadDetail(); }} />}</div></div></div>}
       {run && (
         <AppendModal

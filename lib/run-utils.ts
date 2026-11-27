@@ -1745,6 +1745,182 @@ function hasNoEvalTarget(row: Record<string, unknown>, ctx?: RunItemContext): bo
  * 「-1 无法判断」是评审模型给出的明确结论（信息不足）；「/ 无法评测」是按评测标准无法评测；
  * 「! 运行失败」是评测没有跑通（调用失败 / 无输出 / 解析失败）——三者性质不同，必须分开。
  */
+// ── 重新运行（单个 / 批量失败项）──
+// 历史教训：之前 rerun 路由在服务端 fetch 自己的 /api/runs/single-case-eval 和 /overwrite，
+// 内部请求不带用户 cookie 必然 401，且 single-case-eval 按 sample_id 查 case 而传的是 UUID。
+// 服务端自己调自己绕一圈 HTTP 没有任何好处，这里直接调评测函数并按正式跑批口径写库。
+
+export type RerunOutcome = {
+  itemId: string;
+  caseId: string;
+  /** 本次重跑产出了可落库的评测结果（含「运行失败 !」这种结果） */
+  ran: boolean;
+  /** 结果状态（ran=true 时有值） */
+  status: 'completed' | 'failed' | 'parse_failed' | null;
+  verdictCode: VerdictCode | null;
+  /** 没跑起来时的原因（case 不存在 / 不可测 / 空生成输入等） */
+  error: string | null;
+};
+
+/**
+ * 重跑 run 里某一条明细：按 run 记录的模型 / Prompt 版本 / 可见性等配置重新评测该 case，
+ * 并按 processEvaluationRun 同一口径写回 evaluation_run_items。
+ * 不经过任何 HTTP 调用，调用方必须已完成鉴权。
+ */
+export async function rerunRunItem(runRow: Record<string, unknown>, item: Record<string, unknown>): Promise<RerunOutcome> {
+  const runId = String(runRow.id);
+  const itemId = String(item.id);
+  const caseDbId = String(item.case_db_id);
+  const caseSampleId = String(item.case_id);
+
+  const fail = (error: string): RerunOutcome => ({ itemId, caseId: caseSampleId, ran: false, status: null, verdictCode: null, error });
+
+  const promptId = String(runRow.prompt_id);
+  const promptVersionId = runRow.prompt_version_id ? String(runRow.prompt_version_id) : null;
+  const generatorPromptId = runRow.generator_prompt_id ? String(runRow.generator_prompt_id) : null;
+  const generatorPromptVersionId = runRow.generator_prompt_version_id ? String(runRow.generator_prompt_version_id) : null;
+
+  // 评测 Prompt：钉住版本优先，缺省回退单元最新草稿（与 single-case-eval 口径一致）
+  let systemPrompt: string;
+  if (promptVersionId) {
+    const version = await queryOne<{ system_prompt: string | null }>(
+      'select system_prompt from jotl97ayswo1_prompt_versions where id = $1 and prompt_id = $2',
+      [promptVersionId, promptId]
+    );
+    if (!version) return fail(`Prompt 版本 not found: ${promptVersionId}`);
+    systemPrompt = String(version.system_prompt || '');
+  } else {
+    const prompt = await queryOne<{ draft_system_prompt: string | null }>(
+      'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+      [promptId]
+    );
+    if (!prompt) return fail('Prompt not found');
+    systemPrompt = String(prompt.draft_system_prompt || '');
+  }
+
+  // 生成 Prompt（可选）：钉版本优先，缺省回退单元草稿
+  let generatorSystemPrompt = '';
+  if (generatorPromptId) {
+    if (generatorPromptVersionId) {
+      const gv = await queryOne<{ system_prompt: string | null }>(
+        'select system_prompt from jotl97ayswo1_prompt_versions where id = $1 and prompt_id = $2',
+        [generatorPromptVersionId, generatorPromptId]
+      );
+      if (!gv) return fail('生成 Prompt 版本 not found');
+      generatorSystemPrompt = String(gv.system_prompt || '');
+    } else {
+      const gp = await queryOne<{ draft_system_prompt: string | null }>(
+        'select draft_system_prompt from jotl97ayswo1_prompts where id = $1',
+        [generatorPromptId]
+      );
+      if (!gp) return fail('生成 Prompt not found');
+      generatorSystemPrompt = String(gp.draft_system_prompt || '');
+    }
+  }
+
+  // 按 case_db_id 精确取 case（不用 sample_id：同一数据集可能有多版本 / 同名）
+  const caseRow = await queryOne<{
+    testable: boolean;
+    messages: unknown;
+    target_turn: unknown;
+    problem_types: unknown;
+    severity: unknown;
+    label_comment: unknown;
+    expected_behavior: unknown;
+  }>(
+    `select testable, messages, target_turn, problem_types, severity, label_comment, expected_behavior
+     from jotl97ayswo1_cases where id = $1`,
+    [caseDbId]
+  );
+  if (!caseRow) return fail('Case not found');
+  if (caseRow.testable !== true) return fail('该 case 数据不完整，无法测试');
+
+  const targetTurn = (caseRow.target_turn || {}) as TargetTurn;
+  const messages = (caseRow.messages || []) as DialogueMessage[];
+  const originalText = targetTurn.original_text || '';
+
+  const result = await runSingleCaseEvaluation({
+    model: String(runRow.model),
+    generatorModel: runRow.generator_model ? String(runRow.generator_model) : '',
+    generatorSystemPrompt,
+    generatorFieldVisibility: runRow.generator_field_visibility
+      ? normalizeGeneratorFieldVisibility(runRow.generator_field_visibility)
+      : null,
+    judgeFieldVisibility: runRow.judge_field_visibility
+      ? normalizeJudgeFieldVisibility(runRow.judge_field_visibility)
+      : null,
+    judgeInputMaxChars: normalizeJudgeInputMaxChars(runRow.judge_input_max_chars),
+    useGenerator: normalizeUseGenerator(runRow.use_generator),
+    systemPrompt,
+    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    userPrompt: targetTurn.user_prompt || '',
+    originalText,
+    expectedBehavior: caseRow.expected_behavior ? String(caseRow.expected_behavior) : '',
+    problemTypes: Array.isArray(caseRow.problem_types) ? (caseRow.problem_types as unknown[]).map(String) : [],
+    severity: caseRow.severity ? String(caseRow.severity) : null,
+    labelComment: caseRow.label_comment ? String(caseRow.label_comment) : null,
+    note: targetTurn.note || '',
+    reasoningEffort: (runRow.reasoning_effort as ReasoningEffort | null) ?? null,
+    retryCount: Number(runRow.retry_count) || 1,
+  });
+
+  // 写库口径与 processEvaluationRun 完全一致（判定码 / 状态 / 耗时 / 重试次数）
+  // 注意：参数占位符必须从 $1 起连续编号且每个都在 SQL 中出现，否则 pg 报
+  // "could not determine data type of parameter"（历史 bug：多传了一个未使用的 runId）。
+  await query(
+    `update jotl97ayswo1_evaluation_run_items
+     set raw_model_output = $2,
+         generator_output = $2,
+         generator_matched = $3,
+         judge_output = $4,
+         judge_score = $5,
+         judge_verdict = $6,
+         predicted_label = $2,
+         matched = $7,
+         status = $8,
+         latency_ms = $9,
+         retry_attempts = $10,
+         error_message = $11
+     where id = $1`,
+    [
+      itemId,
+      result.generatorOutput,
+      result.generatorMatched,
+      result.judgeOutput,
+      result.judgeScore,
+      result.verdictCode,
+      result.matched,
+      result.status,
+      result.latencyMs != null ? Math.round(result.latencyMs) : null,
+      result.retryAttempts,
+      result.errorMessage,
+    ]
+  );
+
+  return {
+    itemId,
+    caseId: caseSampleId,
+    ran: true,
+    status: result.status,
+    verdictCode: result.verdictCode,
+    error: result.errorMessage,
+  };
+}
+
+/**
+ * 查询 run 下所有「运行失败」的明细（状态 failed / parse_failed，即判定码 !）。
+ * 注意：生成输入为空的开场白 case 也会落在这里，但它们重跑必然再失败（不是网络抖动）。
+ */
+export async function listFailedRunItems(runId: string): Promise<Record<string, unknown>[]> {
+  return queryRows<Record<string, unknown>>(
+    `select i.id, i.case_db_id, i.case_id, i.status, i.error_message, i.judge_verdict
+     from jotl97ayswo1_evaluation_run_items i
+     where i.run_id = $1 and (i.status in ('failed', 'parse_failed') or i.judge_verdict = '!')
+     order by i.created_at asc`,
+    [runId]
+  );
+}
+
 export type ResolvedItemOutcome = {
   code: VerdictCode;
   matched: boolean | null;

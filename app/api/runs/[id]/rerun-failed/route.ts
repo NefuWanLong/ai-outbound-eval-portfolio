@@ -1,130 +1,62 @@
 import { NextResponse } from 'next/server';
-import { queryOne, query } from '@/lib/db';
-import { refreshRunCounts, toRunRecord } from '@/lib/run-utils';
+import { queryOne } from '@/lib/db';
+import { rerunRunItem, listFailedRunItems, refreshRunCounts, mapWithConcurrency } from '@/lib/run-utils';
 import { guardAdmin } from '@/lib/current-user';
 
 /**
- * 批量重新运行当前run下所有失败的case
+ * 批量重新运行当前 run 下所有运行失败（判定码 !）的 case，覆盖原有结果。
+ *
+ * 直接调用 lib 里的评测函数写库（与正式跑批同一口径），不再在服务端 fetch 自己的接口。
+ * 按 run 自身的 concurrency 配置并发执行。
+ *
+ * 注意：失败原因若是「生成模型输入为空」（开场白 case）这类数据问题，重跑必然再次失败，
+ * 这类结果会在 notFixable 计数里单独列出，方便用户区分「网络抖动」和「数据本身不可跑」。
  */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  try {
-    const denied = await guardAdmin(request);
-    if (denied) return denied;
+  const denied = await guardAdmin(request);
+  if (denied) return denied;
 
-    const { id: runId } = await params;
+  const { id: runId } = await params;
 
-    // 查询run的基本信息
-    const run = await queryOne<Record<string, unknown>>(
-      `select * from jotl97ayswo1_evaluation_runs where id = $1`,
-      [runId]
-    );
-    if (!run) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
+  const run = await queryOne<Record<string, unknown>>(
+    'select * from jotl97ayswo1_evaluation_runs where id = $1',
+    [runId]
+  );
+  if (!run) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
 
-    const runRecord = toRunRecord(run);
-
-    // 查询所有运行失败的case
-    const failedItemsResult = await query<Record<string, unknown>[]>(
-      `select i.*, c.input, c.expected, c.id as case_db_id, c.sample_id as case_id
-     from jotl97ayswo1_evaluation_run_items i
-     left join jotl97ayswo1_cases c on c.id = i.case_db_id
-     where i.run_id = $1 and (i.status = 'failed' or i.status = 'parse_failed' or i.error_message is not null)`,
-      [runId]
-    );
-
-    const failedItemsList = Array.isArray(failedItemsResult) ? failedItemsResult : failedItemsResult.rows || [];
-
-    if (failedItemsList.length === 0) {
-      return NextResponse.json({
-        success: true,
-        message: '没有找到失败的用例',
-        rerunCount: 0,
-      });
-    }
-
-    // 批量重新运行
-    const results = [];
-    let successCount = 0;
-    let failCount = 0;
-
-    for (const item of failedItemsList) {
-      try {
-        // 调用single-case-eval重新运行
-        const evalResponse = await fetch(new URL('/api/runs/single-case-eval', request.url), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            datasetId: run.dataset_id,
-            promptId: run.prompt_id,
-            promptVersionId: run.prompt_version_id,
-            caseId: item.case_db_id,
-            model: run.model,
-            generatorModel: run.generator_model || '',
-            useGenerator: run.use_generator !== false,
-            retryCount: run.retry_count ?? 1,
-            generatorFieldVisibility: run.generator_field_visibility || null,
-            judgeFieldVisibility: run.judge_field_visibility || null,
-            judgeInputMaxChars: run.judge_input_max_chars ?? null,
-          }),
-        });
-
-        const evalData = await evalResponse.json();
-        if (!evalResponse.ok) throw new Error(evalData.error || '重测失败');
-
-        if (!evalData.result) {
-          throw new Error('重测未返回结果');
-        }
-
-        // 调用overwrite接口覆盖结果
-        const overwriteResponse = await fetch(new URL(`/api/runs/${runId}/case/${item.case_db_id}/overwrite`, request.url), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            result: evalData.result,
-          }),
-        });
-
-        if (!overwriteResponse.ok) {
-          const overwriteData = await overwriteResponse.json();
-          throw new Error(overwriteData.error || '覆盖结果失败');
-        }
-
-        results.push({
-          caseId: item.case_id,
-          caseDbId: item.case_db_id,
-          success: true,
-          status: evalData.result.status,
-          matched: evalData.result.matched,
-        });
-        successCount++;
-      } catch (e) {
-        results.push({
-          caseId: item.case_id,
-          caseDbId: item.case_db_id,
-          success: false,
-          error: e instanceof Error ? e.message : String(e),
-        });
-        failCount++;
-      }
-    }
-
-    // 刷新run的统计数据
-    await refreshRunCounts(runId);
-
-    return NextResponse.json({
-      success: true,
-      message: `批量重新运行完成：成功 ${successCount} 个，失败 ${failCount} 个`,
-      rerunCount: failedItemsList.length,
-      successCount,
-      failCount,
-      results,
-    });
-  } catch (error) {
-    console.error('Batch rerun error:', error);
-    return NextResponse.json({
-      error: error instanceof Error ? error.message : '批量重新运行失败'
-    }, { status: 500 });
+  if (run.status === 'running') {
+    return NextResponse.json({ error: '该运行仍在进行中，请等运行结束后再重新运行' }, { status: 409 });
   }
+
+  const failedItems = await listFailedRunItems(runId);
+  if (failedItems.length === 0) {
+    return NextResponse.json({ success: true, message: '没有需要重新运行的失败用例', rerunCount: 0, successCount: 0, failCount: 0, notFixableCount: 0, results: [] });
+  }
+
+  const concurrency = Math.max(1, Math.min(10, Number(run.concurrency) || 1));
+
+  const outcomes = await mapWithConcurrency(failedItems, concurrency, (item) => rerunRunItem(run, item));
+
+  // 重跑后判定码不是 ! 的 = 真正修好了（1 / 0 / -1 / / 都算跑通）
+  const fixed = outcomes.filter((o) => o.ran && o.verdictCode !== '!');
+  // 跑了但仍是 ! ：多为数据本身问题（空生成输入、评审解析失败等）
+  const stillFailed = outcomes.filter((o) => o.ran && o.verdictCode === '!');
+  // 没跑起来（case 不存在 / Prompt 版本丢了等）
+  const notRun = outcomes.filter((o) => !o.ran);
+
+  const run2 = await refreshRunCounts(runId);
+
+  return NextResponse.json({
+    success: true,
+    message: `重新运行完成：修复成功 ${fixed.length} 个，仍失败 ${stillFailed.length + notRun.length} 个`,
+    rerunCount: failedItems.length,
+    successCount: fixed.length,
+    failCount: stillFailed.length + notRun.length,
+    notFixableCount: stillFailed.length,
+    results: outcomes.map((o) => ({ caseId: o.caseId, caseDbId: o.itemId, ran: o.ran, status: o.status, verdictCode: o.verdictCode, error: o.error })),
+    run: run2,
+  });
 }
