@@ -619,7 +619,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
         <button
           onClick={() => onAppendClick(batch)}
           title="追加 Case 或模型"
-          className={`${isMatrix ? 'mr-1.5' : 'ml-auto mr-1.5 '}inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50`}
+          className={`${isMatrix ? 'mr-1.5' : 'ml-auto mr-1.5 '}inline-flex flex-row items-center gap-1 whitespace-nowrap shrink-0 min-w-[100px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-50`}
         >
           <Plus className="h-3.5 w-3.5 shrink-0" />追加评测
         </button>
