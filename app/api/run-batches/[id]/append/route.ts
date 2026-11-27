@@ -14,6 +14,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (denied) return denied;
 
   const { id } = await params;
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuidRegex.test(id)) {
+    return NextResponse.json({ error: '无效的评测批次 ID' }, { status: 400 });
+  }
 
   // 1. 查询所有的 models
   const modelRows = await queryRows<{ model: string }>(
@@ -44,6 +48,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   try {
     const { id } = await params; // the batch Key
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRegex.test(id)) {
+      return NextResponse.json({ error: '无效的评测批次 ID' }, { status: 400 });
+    }
+
     const body = await request.json();
     const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String) : [];
     const models = Array.isArray(body.models) ? body.models.map(String) : [];

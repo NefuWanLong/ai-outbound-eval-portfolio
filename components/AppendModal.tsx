@@ -71,6 +71,10 @@ export default function AppendModal({
         let finalExistingCases = existingCases;
         let finalExistingModels = existingModels;
         if (!finalExistingCases || !finalExistingModels) {
+          if (!batchKey || batchKey === 'null') {
+            setLoading(false);
+            return; // 还在加载中，不发起无效的请求
+          }
           const appendInfoRes = await fetch(`/api/run-batches/${batchKey}/append`);
           const appendInfoData = await appendInfoRes.json();
           if (appendInfoRes.ok) {
@@ -103,7 +107,7 @@ export default function AppendModal({
     }
 
     loadData();
-  }, [open, datasetId, existingCases, existingModels]);
+  }, [open, batchKey, datasetId, existingCases, existingModels]);
 
   // 过滤后的 Case
   const filteredCases = useMemo(() => {
