@@ -325,9 +325,10 @@ export default function AnalyticsPage() {
             )}
             <button
               onClick={() => load()}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
             >
-              <RefreshCcw className="h-4 w-4" /> 刷新
+              <RefreshCcw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> 刷新
             </button>
           </div>
           </div>
@@ -633,14 +634,20 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
             <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setView('case')}
+                onClick={() => {
+                  setView('case');
+                  if (collapsed) setCollapsed(false);
+                }}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${view === 'case' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
               >
                 <Grid3x3 className="h-3 w-3 shrink-0" />按 Case
               </button>
               <button
                 type="button"
-                onClick={() => setView('dimension')}
+                onClick={() => {
+                  setView('dimension');
+                  if (collapsed) setCollapsed(false);
+                }}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${view === 'dimension' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
               >
                 <Rows3 className="h-3 w-3 shrink-0" />按维度
