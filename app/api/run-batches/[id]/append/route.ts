@@ -47,7 +47,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况）
     let existingRuns: any[] = [];
     try {
-      const runs = await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by created_at asc`, [id]);
+      const runs = await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by started_at asc`, [id]);
       existingRuns = runs.map(r => ({
         id: String(r.id),
         name: String(r.name || "未命名"),
@@ -55,7 +55,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       }));
     } catch (e: any) {
       if (e.message && e.message.includes('column "name" does not exist')) {
-        const runs = await queryRows(`select id, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by created_at asc`, [id]);
+        const runs = await queryRows(`select id, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by started_at asc`, [id]);
         existingRuns = runs.map(r => ({
           id: String(r.id),
           name: "未命名",
