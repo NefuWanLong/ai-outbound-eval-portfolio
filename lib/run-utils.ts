@@ -1942,9 +1942,9 @@ export function summarizeRunItems(rows: Record<string, unknown>[], ctx?: RunItem
   let skipped = 0;
   for (const row of rows) {
     const status = String(row.status || '');
-    // 用户点了「停止运行」：该 case 从未发起调用，不能计入任何判定桶，
-    // 否则停止后的运行详情会被一堆假的运行失败污染，还会误报「没有评审结论」。
-    if (status === 'skipped') {
+    // 用户点了「停止运行」或者运行中/待执行：该 case 还没有结果，不能计入任何判定桶，
+    // 否则运行中的运行详情会被一堆假的运行失败污染，还会误报「没有评审结论」。
+    if (status === 'skipped' || status === 'running' || status === 'pending') {
       skipped += 1;
       continue;
     }

@@ -23,6 +23,7 @@ type RunRow = {
   groupName: string | null;
   versionName?: string | null;
   model: string;
+  status: 'completed' | 'cancelled' | 'running';
   /** 运行人登录名（历史 run 为空） */
   createdBy?: string | null;
   /** 运行人姓名（成员表 display_name；无则回退登录名） */
@@ -693,7 +694,15 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
                       {(r.versionName || r.groupName) ? <div className="text-xs text-slate-400">{[r.versionName, r.groupName].filter(Boolean).join(' · ')}</div> : null}
                     </td>
                     <td className="px-5 py-3">
-                      <span className="font-medium text-slate-800">{r.model}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-slate-800">{r.model}</span>
+                        {r.status === 'running' && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-600 animate-pulse">
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-600"></span>
+                            运行中
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-5 py-3">
                       {r.createdBy ? (
