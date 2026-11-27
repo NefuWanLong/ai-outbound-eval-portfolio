@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { guardMember } from '@/lib/current-user';
 import { requestRunCancel } from '@/lib/run-cancel';
 import { query, queryOne } from '@/lib/db';
+import { refreshRunCounts } from '@/lib/run-utils';
 
 /**
  * 停止运行：把取消请求落库（cancel_requested=true，status='cancelled'）。
@@ -44,20 +45,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   // 同进程快速通道：worker 与 cancel 路由在同一进程时能立即命中（少一次 DB 往返）
   requestRunCancel(id);
 
-  // 没有在途调用（worker 刚好在 case 之间 / 已不在本进程）时，直接把剩余 pending 标 skipped，
-  // 避免 run 看起来「还有一堆没跑」。有在途调用则交给 worker 结算，保证统计准确。
-  const inflight = await queryOne<{ n: number }>(
-    `select count(*)::int as n from jotl97ayswo1_evaluation_run_items
+  // 强制收尾明细：无论 worker 是否存活，直接把所有 pending 标为 skipped。
+  // 把 running/retrying 标为 failed（人为中止/可能已成僵尸）。
+  // 如果 worker 确实还活着，它在完成当前 case 后会自行用正确的结果覆盖这个 failed 状态，这是安全的；
+  // 如果 worker 已死（僵尸），这个 failed 状态就能破除死锁，让用户随后可以用「重新运行」来修复。
+  await query(
+    `update jotl97ayswo1_evaluation_run_items set status = 'skipped'
+     where run_id = $1 and status = 'pending'`,
+    [id]
+  );
+  await query(
+    `update jotl97ayswo1_evaluation_run_items set status = 'failed', error_message = '用户已强制停止运行，或进程重启导致中止', judge_verdict = '!'
      where run_id = $1 and status in ('running', 'retrying')`,
     [id]
   );
-  if (Number(inflight?.n || 0) === 0) {
-    await query(
-      `update jotl97ayswo1_evaluation_run_items set status = 'skipped'
-       where run_id = $1 and status = 'pending'`,
-      [id]
-    );
-  }
+
+  // 同步刷新统计数据，以防 worker 已死无法结算
+  await refreshRunCounts(id, 'cancelled').catch(() => null);
 
   return NextResponse.json({ ok: true, status: 'stopping' });
 }
