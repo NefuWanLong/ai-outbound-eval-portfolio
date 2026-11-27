@@ -289,7 +289,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           await query(
             `insert into jotl97ayswo1_evaluation_run_items
              (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment)
-             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9, $10)`,
+             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9)`,
             [
               newRunId,
               ti.case_db_id,
@@ -447,7 +447,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           await query(
             `insert into jotl97ayswo1_evaluation_run_items
              (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment)
-             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9, $10)`,
+             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9)`,
             [
               newRunId,
               ti.case_db_id,
