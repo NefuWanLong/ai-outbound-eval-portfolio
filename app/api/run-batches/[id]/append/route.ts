@@ -38,7 +38,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   return NextResponse.json({
     existingModels: modelRows.map((r) => String(r.model)),
-    existingCases: caseRows.map((r) => String(r.case_db_id)),
+    existingCases: caseRows.map((r) => r.case_db_id ? String(r.case_db_id) : '').filter(Boolean),
   });
 }
 
@@ -54,8 +54,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     const body = await request.json();
-    const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String) : [];
-    const models = Array.isArray(body.models) ? body.models.map(String) : [];
+    const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String).filter((id) => id && id !== 'null') : [];
+    const models = Array.isArray(body.models) ? body.models.map(String).filter((m) => m && m !== 'null') : [];
 
     if (caseIds.length === 0 && models.length === 0) {
       return NextResponse.json({ error: '请提供需要追加的 Case 或模型' }, { status: 400 });
@@ -93,7 +93,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           `select case_db_id from jotl97ayswo1_evaluation_run_items where run_id = $1`,
           [runId]
         );
-        const existingCaseIds = new Set(existingCaseIdsRows.map((r) => String(r.case_db_id)));
+        const existingCaseIds = new Set(existingCaseIdsRows.map((r) => r.case_db_id ? String(r.case_db_id) : '').filter(Boolean));
 
         // 过滤出未追加的 cases
         const newCases = casesToAppend.filter((c) => !existingCaseIds.has(String(c.id)));
@@ -193,7 +193,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         [templateRunId]
       );
 
-      const caseDbIds = templateItems.map((ti) => String(ti.case_db_id));
+      const caseDbIds = templateItems.map((ti) => ti.case_db_id ? String(ti.case_db_id) : '').filter(Boolean);
       const casesToRun = caseDbIds.length > 0
         ? await queryRows<Record<string, unknown>>(
             `select * from jotl97ayswo1_cases where id = any($1::uuid[])`,

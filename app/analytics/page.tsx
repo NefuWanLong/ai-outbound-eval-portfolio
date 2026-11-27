@@ -328,7 +328,7 @@ export default function AnalyticsPage() {
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
             {pagedBatches.map((b) => (
-              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={b.batchKey !== allBatches[0]?.batchKey} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} />
+              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={true} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} />
             ))}
             <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
