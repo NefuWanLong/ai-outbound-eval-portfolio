@@ -661,6 +661,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
               <th className="px-5 py-3">模型</th>
               <th className="px-5 py-3">运行人</th>
               <th className="px-5 py-3">通过率</th>
+              <th className="px-5 py-3">评测模型准确率</th>
               <th className="px-5 py-3 text-right">1 · 通过</th>
               <th className="px-5 py-3 text-right">0 · 不通过</th>
               <th className="px-5 py-3 text-right">-1 · 无法判断</th>
@@ -716,10 +717,14 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
                     </td>
                     <td className="px-5 py-3">
                       <AccuracyBar value={r.accuracy} />
-                      {r.manualAccuracy !== null && (
-                        <div className="mt-1 flex items-center gap-1 text-[10px] text-blue-600 font-semibold" title="评测模型判定准确率（已核验 cases 一致率）">
-                          <span className="rounded bg-blue-50 px-1 py-0.5">评测准确率：{formatAccuracy(r.manualAccuracy)}</span>
+                    </td>
+                    <td className="px-5 py-3">
+                      {r.manualAccuracy !== null ? (
+                        <div className="flex items-center" title="评测模型判定准确率（已核验 cases 一致率）">
+                          <span className="rounded bg-blue-50 text-blue-600 font-semibold px-2 py-0.5 text-xs">{formatAccuracy(r.manualAccuracy)}</span>
                         </div>
+                      ) : (
+                        <span className="text-slate-300">-</span>
                       )}
                     </td>
                     <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">
@@ -746,7 +751,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
                   {isOpen ? (
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
-                      <td colSpan={11} className="px-5 py-4">
+                      <td colSpan={12} className="px-5 py-4">
                         <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（生成 → 评审两步评测的明细分布：1 / 0 / -1 / / / !）</div>
                         <ResultBreakdown run={r} />
                       </td>
