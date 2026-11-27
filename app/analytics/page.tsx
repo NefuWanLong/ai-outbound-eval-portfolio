@@ -598,39 +598,42 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
             {creators.join('、')}
           </span>
         ) : null}
-        {isMatrix ? (
-          <div className="ml-auto inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-            <button
-              type="button"
-              onClick={() => setView('case')}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold transition ${view === 'case' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              <Grid3x3 className="h-3.5 w-3.5" />按 Case
-            </button>
-            <button
-              type="button"
-              onClick={() => setView('dimension')}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold transition ${view === 'dimension' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              <Rows3 className="h-3.5 w-3.5" />按维度
-            </button>
-          </div>
-        ) : null}
-        <button
-          onClick={() => onAppendClick(batch)}
-          title="追加 Case 或模型"
-          className={`${isMatrix ? 'mr-1.5' : 'ml-auto mr-1.5 '}inline-flex flex-row items-center gap-1 whitespace-nowrap shrink-0 min-w-[100px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-50`}
-        >
-          <Plus className="h-3.5 w-3.5 shrink-0" />追加评测
-        </button>
-        <button
-          onClick={onDelete}
-          disabled={deleting}
-          title="删除记录"
-          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
-        >
-          <Trash2 className="h-3.5 w-3.5" />{deleting ? '删除中' : '删除'}
-        </button>
+        {/* 右侧操作按钮组 */}
+        <div className="ml-auto inline-flex items-center gap-1.5 shrink-0">
+          {isMatrix ? (
+            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setView('case')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${view === 'case' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                <Grid3x3 className="h-3 w-3 shrink-0" />按 Case
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('dimension')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${view === 'dimension' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                <Rows3 className="h-3 w-3 shrink-0" />按维度
+              </button>
+            </div>
+          ) : null}
+          <button
+            onClick={() => onAppendClick(batch)}
+            title="追加 Case 或模型"
+            className="inline-flex flex-row items-center gap-0.5 whitespace-nowrap shrink-0 min-w-[85px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+          >
+            <Plus className="h-3 w-3 shrink-0" />追加评测
+          </button>
+          <button
+            onClick={onDelete}
+            disabled={deleting}
+            title="删除记录"
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 shrink-0"
+          >
+            <Trash2 className="h-3 w-3 shrink-0" />{deleting ? '删除中' : '删除'}
+          </button>
+        </div>
       </div>
       {collapsed ? null : view === 'case' ? (
         <div className="px-5 py-4">
