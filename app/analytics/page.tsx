@@ -621,7 +621,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
           ) : null}
           <button
             onClick={() => onAppendClick(batch)}
-            title="追加 Case 或模型"
+            title="追加 Case、模型或 Prompt"
             className="inline-flex flex-row items-center gap-0.5 whitespace-nowrap shrink-0 min-w-[85px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
           >
             <Plus className="h-3 w-3 shrink-0" />追加评测

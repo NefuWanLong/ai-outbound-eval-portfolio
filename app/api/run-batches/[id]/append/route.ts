@@ -36,9 +36,17 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     [id]
   );
 
+  // 3. 查询所有的 prompts
+  const promptRows = await queryRows<{ prompt_id: string; prompt_version_id: string | null }>(
+    `select distinct prompt_id, prompt_version_id from jotl97ayswo1_evaluation_runs
+     where coalesce(matrix_batch_id, id) = $1::uuid`,
+    [id]
+  );
+
   return NextResponse.json({
     existingModels: modelRows.map((r) => String(r.model)),
     existingCases: caseRows.map((r) => r.case_db_id ? String(r.case_db_id) : '').filter(Boolean),
+    existingPrompts: promptRows.map(r => `${r.prompt_id}:${r.prompt_version_id || ''}`)
   });
 }
 
@@ -56,9 +64,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const body = await request.json();
     const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String).filter((id: string) => id && id !== 'null') : [];
     const models = Array.isArray(body.models) ? body.models.map(String).filter((m: string) => m && m !== 'null') : [];
+    const prompts = Array.isArray(body.prompts) ? body.prompts.map(String).filter(Boolean) : [];
 
-    if (caseIds.length === 0 && models.length === 0) {
-      return NextResponse.json({ error: '请提供需要追加的 Case 或模型' }, { status: 400 });
+    if (caseIds.length === 0 && models.length === 0 && prompts.length === 0) {
+      return NextResponse.json({ error: '请提供需要追加的内容' }, { status: 400 });
     }
 
     // 1. 查询该批次所有的 runs
@@ -187,7 +196,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       // 查询模版 Run 所有的运行 items（以克隆/复用 generator_output）
       const templateItems = await queryRows<Record<string, unknown>>(
-        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched
+        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_verdict_code, manual_reason
          from jotl97ayswo1_evaluation_run_items
          where run_id = $1`,
         [templateRunId]
@@ -242,12 +251,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         if (!newRun) continue;
         const newRunId = String(newRun.id);
 
-        // 3.2 批量插入并复用模版的 generator_output
+        // 3.2 批量插入并复用模版的 generator_output 和 manual_verdict
         for (const ti of templateItems) {
           await query(
             `insert into jotl97ayswo1_evaluation_run_items
-             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched)
-             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7)`,
+             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_verdict_code, manual_reason)
+             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9, $10)`,
             [
               newRunId,
               ti.case_db_id,
@@ -255,7 +264,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               ti.expected_label,
               ti.generator_output,
               ti.raw_model_output,
-              ti.generator_matched
+              ti.generator_matched,
+              ti.manual_verdict,
+              ti.manual_verdict_code,
+              ti.manual_reason
             ]
           );
         }
@@ -327,6 +339,145 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         // 启动后台处理
         void processEvaluationRun(newRunId, input, casesToRun).catch((error) => {
           console.error('[evaluation-run] background append-model processing failed', error);
+        });
+      }
+    }
+
+    // 4. 如果是追加 Prompts
+    if (prompts.length > 0) {
+      const templateRunId = String(templateRun.id);
+
+      // 查询模版 Run 所有的运行 items（以克隆/复用 generator_output 和 manual_verdict）
+      const templateItems = await queryRows<Record<string, unknown>>(
+        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_verdict_code, manual_reason
+         from jotl97ayswo1_evaluation_run_items
+         where run_id = $1`,
+        [templateRunId]
+      );
+
+      const caseDbIds = templateItems.map((ti) => ti.case_db_id ? String(ti.case_db_id) : '').filter(Boolean);
+      const casesToRun = caseDbIds.length > 0
+        ? await queryRows<Record<string, unknown>>(
+            `select * from jotl97ayswo1_cases where id = any($1::uuid[])`,
+            [caseDbIds]
+          )
+        : [];
+
+      for (const newPromptStr of prompts) {
+        const [pId, pvId] = newPromptStr.split(':');
+
+        // 检查当前批次是否已经有该 prompt 的运行 (暂定只看 template model 下的 prompt)
+        const promptExists = runs.some((r) =>
+          String(r.model) === String(templateRun.model) &&
+          String(r.prompt_id) === pId &&
+          (r.prompt_version_id ? String(r.prompt_version_id) : '') === (pvId || '')
+        );
+        if (promptExists) continue;
+
+        // 4.1 创建新 Run
+        const matrixBatchId = templateRun.matrix_batch_id ? String(templateRun.matrix_batch_id) : String(templateRun.id);
+        const newRun = await queryOne<Record<string, unknown>>(
+          `insert into jotl97ayswo1_evaluation_runs
+           (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_prompt_version_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, use_generator, created_by, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary, name)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,$17,'running',$18,$19,0,$20,$21::jsonb,$22)
+           returning *`,
+          [
+            pId,
+            pvId || null,
+            matrixBatchId,
+            templateRun.dataset_id,
+            templateRun.model,
+            templateRun.generator_model,
+            templateRun.generator_prompt_id,
+            templateRun.generator_prompt_version_id,
+            templateRun.generator_field_visibility ? JSON.stringify(templateRun.generator_field_visibility) : null,
+            templateRun.judge_field_visibility ? JSON.stringify(templateRun.judge_field_visibility) : null,
+            templateRun.judge_input_max_chars,
+            templateRun.use_generator,
+            templateRun.created_by,
+            templateRun.run_scope,
+            templateRun.concurrency,
+            templateRun.retry_count,
+            templateRun.reasoning_effort,
+            templateRun.total_cases,
+            templateRun.testable_cases,
+            templateRun.skipped_cases,
+            templateRun.skipped_summary ? JSON.stringify(templateRun.skipped_summary) : '{}',
+            templateRun.name
+          ]
+        );
+
+        if (!newRun) continue;
+        const newRunId = String(newRun.id);
+
+        // 4.2 批量插入并复用模版的 generator_output 和 manual_verdict
+        for (const ti of templateItems) {
+          await query(
+            `insert into jotl97ayswo1_evaluation_run_items
+             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_verdict_code, manual_reason)
+             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9, $10)`,
+            [
+              newRunId,
+              ti.case_db_id,
+              ti.case_id,
+              ti.expected_label,
+              ti.generator_output,
+              ti.raw_model_output,
+              ti.generator_matched,
+              ti.manual_verdict,
+              ti.manual_verdict_code,
+              ti.manual_reason
+            ]
+          );
+        }
+
+        // 解析 systemPrompt
+        let systemPrompt = '';
+        if (pvId) {
+          const pv = await queryOne<{ system_prompt: string }>('select system_prompt from jotl97ayswo1_prompt_versions where id = $1', [pvId]);
+          systemPrompt = pv?.system_prompt || '';
+        } else {
+          const p = await queryOne<{ draft_system_prompt: string }>('select draft_system_prompt from jotl97ayswo1_prompts where id = $1', [pId]);
+          systemPrompt = p?.draft_system_prompt || '';
+        }
+
+        let generatorSystemPrompt = '';
+        if (templateRun.generator_prompt_version_id) {
+          const pv = await queryOne<{ system_prompt: string }>('select system_prompt from jotl97ayswo1_prompt_versions where id = $1', [templateRun.generator_prompt_version_id]);
+          generatorSystemPrompt = pv?.system_prompt || '';
+        } else if (templateRun.generator_prompt_id) {
+          const p = await queryOne<{ draft_system_prompt: string }>('select draft_system_prompt from jotl97ayswo1_prompts where id = $1', [templateRun.generator_prompt_id]);
+          generatorSystemPrompt = p?.draft_system_prompt || '';
+        }
+
+        const input = {
+          promptId: pId,
+          promptVersionId: pvId || null,
+          matrixBatchId: matrixBatchId,
+          datasetId: String(templateRun.dataset_id),
+          model: String(templateRun.model),
+          generatorModel: templateRun.generator_model ? String(templateRun.generator_model) : '',
+          generatorPromptId: templateRun.generator_prompt_id ? String(templateRun.generator_prompt_id) : null,
+          generatorPromptVersionId: templateRun.generator_prompt_version_id ? String(templateRun.generator_prompt_version_id) : null,
+          generatorSystemPrompt,
+          generatorFieldVisibility: normalizeGeneratorFieldVisibility(templateRun.generator_field_visibility),
+          judgeFieldVisibility: normalizeJudgeFieldVisibility(templateRun.judge_field_visibility),
+          judgeInputMaxChars: normalizeJudgeInputMaxChars(templateRun.judge_input_max_chars),
+          useGenerator: normalizeUseGenerator(templateRun.use_generator),
+          systemPrompt,
+          createdBy: templateRun.created_by ? String(templateRun.created_by) : null,
+          runScope: templateRun.run_scope as any,
+          concurrency: Number(templateRun.concurrency),
+          retryCount: Number(templateRun.retry_count),
+          reasoningEffort: templateRun.reasoning_effort as any,
+        };
+
+        if (!templateRun.matrix_batch_id) {
+          await query(`update jotl97ayswo1_evaluation_runs set matrix_batch_id = $1 where id = $2`, [matrixBatchId, templateRunId]);
+        }
+
+        void processEvaluationRun(newRunId, input, casesToRun).catch((error) => {
+          console.error('[evaluation-run] background append-prompt processing failed', error);
         });
       }
     }

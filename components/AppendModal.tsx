@@ -10,6 +10,7 @@ interface AppendModalProps {
   datasetId: string;
   existingCases?: string[]; // 已经运行过的 case DB IDs (case_db_id / id)
   existingModels?: string[]; // 已经运行过的模型名称 (model)
+  existingPrompts?: string[]; // 已经运行过的 prompt (promptId:versionId)
   onSuccess: () => void;
 }
 
@@ -26,6 +27,14 @@ type CaseItem = {
   expectedBehavior: string | null;
 };
 
+type SelectablePrompt = {
+  id: string;
+  promptId: string;
+  promptName: string;
+  versionId: string;
+  versionName: string;
+};
+
 export default function AppendModal({
   open,
   onClose,
@@ -33,17 +42,20 @@ export default function AppendModal({
   datasetId,
   existingCases,
   existingModels,
+  existingPrompts,
   onSuccess
 }: AppendModalProps) {
-  const [tab, setTab] = useState<'case' | 'model'>('case');
+  const [tab, setTab] = useState<'case' | 'model' | 'prompt'>('case');
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState('');
 
   const [cases, setCases] = useState<CaseItem[]>([]);
   const [models, setModels] = useState<AvailableModel[]>([]);
+  const [prompts, setPrompts] = useState<SelectablePrompt[]>([]);
   const [selectedCases, setSelectedCases] = useState<Set<string>>(new Set());
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set());
+  const [selectedPrompts, setSelectedPrompts] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
   // 加载候选数据
@@ -52,6 +64,7 @@ export default function AppendModal({
     setError(null);
     setSelectedCases(new Set());
     setSelectedModels(new Set());
+    setSelectedPrompts(new Set());
     setSearch('');
 
     async function loadData() {
@@ -67,10 +80,17 @@ export default function AppendModal({
         const modelsData = await modelsRes.json();
         if (!modelsRes.ok) throw new Error(modelsData.error || '加载模型列表失败');
 
-        // 3. 加载已有 case 与模型（如果未直接传入）
+        // 3. 加载所有 Prompts
+        const promptsRes = await fetch('/api/prompts');
+        const promptsData = await promptsRes.json();
+        if (!promptsRes.ok) throw new Error(promptsData.error || '加载 Prompt 列表失败');
+
+        // 4. 加载已有数据（如果未直接传入）
         let finalExistingCases = existingCases;
         let finalExistingModels = existingModels;
-        if (!finalExistingCases || !finalExistingModels) {
+        let finalExistingPrompts = existingPrompts;
+
+        if (!finalExistingCases || !finalExistingModels || !finalExistingPrompts) {
           if (!batchKey || batchKey === 'null') {
             setLoading(false);
             return; // 还在加载中，不发起无效的请求
@@ -80,6 +100,7 @@ export default function AppendModal({
           if (appendInfoRes.ok) {
             finalExistingCases = finalExistingCases || appendInfoData.existingCases || [];
             finalExistingModels = finalExistingModels || appendInfoData.existingModels || [];
+            finalExistingPrompts = finalExistingPrompts || appendInfoData.existingPrompts || [];
           } else {
             throw new Error(appendInfoData.error || '加载已有测试数据失败');
           }
@@ -91,14 +112,33 @@ export default function AppendModal({
         // 过滤：过滤掉已经存在于该批次中的 case 与模型
         const existingCaseSet = new Set(finalExistingCases);
         const existingModelSet = new Set(finalExistingModels);
+        const existingPromptSet = new Set(finalExistingPrompts);
 
         const candidateCases = allCases.filter(c => !existingCaseSet.has(c.id));
         const candidateModels = allModels.filter(
           m => !existingModelSet.has(m.id) && (m.category === 'both' || m.category === 'eval')
         );
 
+        const candidatePrompts: SelectablePrompt[] = [];
+        for (const p of promptsData.prompts || []) {
+          if (!p.versions || p.versions.length === 0) {
+            const pKey = `${p.id}:`;
+            if (!existingPromptSet.has(pKey)) {
+              candidatePrompts.push({ id: pKey, promptId: p.id, promptName: p.name, versionId: '', versionName: '草稿' });
+            }
+          } else {
+            for (const v of p.versions) {
+              const pKey = `${p.id}:${v.id}`;
+              if (!existingPromptSet.has(pKey)) {
+                candidatePrompts.push({ id: pKey, promptId: p.id, promptName: p.name, versionId: v.id, versionName: v.versionName });
+              }
+            }
+          }
+        }
+
         setCases(candidateCases);
         setModels(candidateModels);
+        setPrompts(candidatePrompts);
       } catch (err) {
         setError(err instanceof Error ? err.message : '加载候选数据失败');
       } finally {
@@ -107,7 +147,7 @@ export default function AppendModal({
     }
 
     loadData();
-  }, [open, batchKey, datasetId, existingCases, existingModels]);
+  }, [open, batchKey, datasetId, existingCases, existingModels, existingPrompts]);
 
   // 过滤后的 Case
   const filteredCases = useMemo(() => {
@@ -128,6 +168,15 @@ export default function AppendModal({
       m => m.id.toLowerCase().includes(s) || m.name.toLowerCase().includes(s)
     );
   }, [models, search]);
+
+  // 过滤后的 Prompts
+  const filteredPrompts = useMemo(() => {
+    if (!search.trim()) return prompts;
+    const s = search.toLowerCase();
+    return prompts.filter(
+      p => p.promptName.toLowerCase().includes(s) || p.versionName.toLowerCase().includes(s)
+    );
+  }, [prompts, search]);
 
   // 全选/反选 Cases
   const allCasesChecked = filteredCases.length > 0 && filteredCases.every(c => selectedCases.has(c.id));
@@ -153,6 +202,18 @@ export default function AppendModal({
     setSelectedModels(next);
   };
 
+  // 全选/反选 Prompts
+  const allPromptsChecked = filteredPrompts.length > 0 && filteredPrompts.every(p => selectedPrompts.has(p.id));
+  const toggleAllPrompts = () => {
+    const next = new Set(selectedPrompts);
+    if (allPromptsChecked) {
+      filteredPrompts.forEach(p => next.delete(p.id));
+    } else {
+      filteredPrompts.forEach(p => next.add(p.id));
+    }
+    setSelectedPrompts(next);
+  };
+
   // 切换 item 选择状态
   const toggleCase = (id: string) => {
     const next = new Set(selectedCases);
@@ -168,6 +229,13 @@ export default function AppendModal({
     setSelectedModels(next);
   };
 
+  const togglePrompt = (id: string) => {
+    const next = new Set(selectedPrompts);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelectedPrompts(next);
+  };
+
   // 提交追加数据
   const handleSubmit = async () => {
     setSubmitting(true);
@@ -175,7 +243,8 @@ export default function AppendModal({
     try {
       const payload = {
         caseIds: tab === 'case' ? Array.from(selectedCases) : [],
-        models: tab === 'model' ? Array.from(selectedModels) : []
+        models: tab === 'model' ? Array.from(selectedModels) : [],
+        prompts: tab === 'prompt' ? Array.from(selectedPrompts) : []
       };
 
       const res = await fetch(`/api/run-batches/${batchKey}/append`, {
@@ -234,6 +303,13 @@ export default function AppendModal({
           >
             追加评测模型 (Judge)
           </button>
+          <button
+            type="button"
+            onClick={() => { setTab('prompt'); setSearch(''); }}
+            className={`px-4 py-2 text-sm font-bold border-b-2 transition-colors ${tab === 'prompt' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+          >
+            裁判调优模式 (Prompt)
+          </button>
         </div>
 
         {/* Search */}
@@ -241,7 +317,7 @@ export default function AppendModal({
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
             type="text"
-            placeholder={tab === 'case' ? "搜索 Case ID 或标注备注..." : "搜索模型名称或 ID..."}
+            placeholder={tab === 'case' ? "搜索 Case ID 或标注备注..." : tab === 'model' ? "搜索模型名称或 ID..." : "搜索 Prompt 名称或版本..."}
             value={search}
             onChange={e => setSearch(e.target.value)}
             className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-10 pr-4 py-2 text-sm outline-none focus:border-blue-500 focus:bg-white transition"
@@ -300,7 +376,7 @@ export default function AppendModal({
                 </table>
               )}
             </div>
-          ) : (
+          ) : tab === 'model' ? (
             <div>
               {filteredModels.length === 0 ? (
                 <div className="p-8 text-center text-sm text-slate-400">没有可选的追加模型</div>
@@ -343,6 +419,49 @@ export default function AppendModal({
                 </table>
               )}
             </div>
+          ) : (
+            <div>
+              {filteredPrompts.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-400">没有可选的追加 Prompt</div>
+              ) : (
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-slate-50 sticky top-0 border-b border-slate-100">
+                    <tr>
+                      <th className="w-10 p-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allPromptsChecked}
+                          onChange={toggleAllPrompts}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                      </th>
+                      <th className="p-3 font-semibold text-slate-600">Prompt 名称</th>
+                      <th className="p-3 font-semibold text-slate-600">版本</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-50">
+                    {filteredPrompts.map(p => (
+                      <tr
+                        key={p.id}
+                        onClick={() => togglePrompt(p.id)}
+                        className={`cursor-pointer hover:bg-slate-50/60 transition-colors ${selectedPrompts.has(p.id) ? 'bg-blue-50/30' : ''}`}
+                      >
+                        <td className="p-3 text-center" onClick={e => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedPrompts.has(p.id)}
+                            onChange={() => togglePrompt(p.id)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                        </td>
+                        <td className="p-3 font-semibold text-slate-800">{p.promptName}</td>
+                        <td className="p-3 text-slate-600 font-mono text-xs">{p.versionName}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           )}
         </div>
 
@@ -351,7 +470,9 @@ export default function AppendModal({
           <div className="text-xs text-slate-400">
             {tab === 'case'
               ? `已选中 ${selectedCases.size} 个 Cases`
-              : `已选中 ${selectedModels.size} 个模型`}
+              : tab === 'model'
+              ? `已选中 ${selectedModels.size} 个模型`
+              : `已选中 ${selectedPrompts.size} 个 Prompt`}
           </div>
           <div className="flex gap-2">
             <button
@@ -368,7 +489,7 @@ export default function AppendModal({
               disabled={
                 submitting ||
                 loading ||
-                (tab === 'case' ? selectedCases.size === 0 : selectedModels.size === 0)
+                (tab === 'case' ? selectedCases.size === 0 : tab === 'model' ? selectedModels.size === 0 : selectedPrompts.size === 0)
               }
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 transition disabled:opacity-55"
             >
