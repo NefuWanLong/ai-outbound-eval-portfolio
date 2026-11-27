@@ -9,6 +9,7 @@ import { cachedGet } from '@/lib/client-cache';
 import { Select } from '@/components/Select';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import AppendModal from '@/components/AppendModal';
+import { useCurrentUser } from '@/lib/use-current-user';
 
 // 「运行批次」下拉的「全部批次」选项值
 const ALL_BATCHES = '__all__';
@@ -131,6 +132,8 @@ function AccuracyBar({ value }: { value: number | null | undefined }) {
 }
 
 export default function AnalyticsPage() {
+  const { member } = useCurrentUser();
+  const [onlyMine, setOnlyMine] = useState(true); // 默认勾选，仅看我的
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [datasetId, setDatasetId] = useState<string>('');
@@ -206,7 +209,13 @@ export default function AnalyticsPage() {
     load();
   }, [load]);
 
-  const allBatches = data?.batches ?? [];
+  const allBatches = useMemo(() => {
+    let bs = data?.batches ?? [];
+    if (onlyMine && member) {
+      bs = bs.filter(b => b.runs.some(r => r.createdBy === member.userId || (r.creatorName && r.creatorName === member.displayName)));
+    }
+    return bs;
+  }, [data, onlyMine, member]);
   // 有效的批次视图：batchView 为 null（默认）或指向已不存在的批次时，展示全部批次
   const effectiveView = useMemo(() => {
     if (batchView && batchView !== ALL_BATCHES && allBatches.some((b) => b.batchKey === batchView)) return batchView;
@@ -229,12 +238,13 @@ export default function AnalyticsPage() {
   // 筛选、每页条数或批次总数变化时回到第 1 页
   useEffect(() => { setPage(1); }, [effectiveView, pageSize, visibleBatches.length]);
 
-  const hasFilter = Boolean(datasetId || promptId || model || problemsOnly || (batchView && batchView !== ALL_BATCHES));
+  const hasFilter = Boolean(datasetId || promptId || model || problemsOnly || (batchView && batchView !== ALL_BATCHES) || !onlyMine);
   function clearFilters() {
     setDatasetId('');
     setPromptId('');
     setModel('');
     setBatchView(null);
+    setOnlyMine(true);
     if (problemsOnly) {
       setProblemsOnly(false);
       // 清掉 URL 上的 view=problems，保证刷新后不回到「只看问题」
@@ -273,7 +283,17 @@ export default function AnalyticsPage() {
             <div>
               <h1 className="text-2xl font-bold tracking-tight">结果汇总</h1>
             </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={onlyMine}
+                onChange={(e) => setOnlyMine(e.target.checked)}
+                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              仅看我的
+            </label>
+            <div className="w-px h-4 bg-slate-300 mx-1" />
             <Select
               value={datasetId}
               onChange={setDatasetId}
@@ -515,6 +535,14 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
   const allOpen = rows.length > 0 && rows.every((r) => expanded.has(r.runId));
   const toggleAll = () =>
     setExpanded(allOpen ? new Set() : new Set(rows.map((r) => r.runId)));
+
+  // 当切换到「按维度」视图时，默认展开任务的结果构成
+  useEffect(() => {
+    if (view === 'dimension') {
+      setExpanded(new Set(rows.map(r => r.runId)));
+    }
+  }, [view, rows]);
+
   // 批次执行人：批次内所有 run 的运行人去重（历史 run 无运行人则不展示）
   const creators = useMemo(() => {
     const seen = new Set<string>();
