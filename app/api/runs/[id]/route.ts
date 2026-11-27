@@ -1,16 +1,10 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
-import { buildGeneratorMessages, buildJudgeInput, mapRunItem, summarizeRunItems, toRunRecord } from '@/lib/run-utils';
+import { buildGeneratorMessages, buildJudgeInput, mapRunItem, summarizeRunItems, toRunRecord, checkStaleRun, finalizeStaleRun } from '@/lib/run-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
 import { normalizeGeneratorFieldVisibility, type DialogueMessage } from '@/lib/prompt-eval-types';
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await guardMember(request);
-  if (denied) return denied;
-
-  const { id } = await params;
-  const run = await queryOne<Record<string, unknown>>(
-    `select
+const RUN_DETAIL_SQL = `select
        r.*,
        p.name as prompt_name,
        g.name as group_name,
@@ -32,10 +26,27 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
      left join jotl97ayswo1_prompt_versions gv on gv.id = r.generator_prompt_version_id
      join jotl97ayswo1_datasets d on d.id = r.dataset_id
      left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
-     where r.id = $1`,
-    [id]
-  );
+     where r.id = $1`;
+
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardMember(request);
+  if (denied) return denied;
+
+  const { id } = await params;
+  let run = await queryOne<Record<string, unknown>>(RUN_DETAIL_SQL, [id]);
   if (!run) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
+
+  // 僵尸 run 自动收尾：worker 随进程重启被杀后，run 会永远停在 running、明细永远 pending，
+  // 用户看到的就是「一堆 pending 却显示运行失败」+「点重跑被拦运行中」。读详情时顺手判定并收尾，
+  // 这样刷新页面就能看到正确状态（pending → 停止未执行，run → failed），重跑也不再被 409 拦。
+  if (run.status === 'running' || run.status === 'pending') {
+    const stale = await checkStaleRun(run);
+    if (stale.isStale) {
+      await finalizeStaleRun(String(run.id));
+      const fresh = await queryOne<Record<string, unknown>>(RUN_DETAIL_SQL, [id]);
+      if (fresh) run = fresh;
+    }
+  }
 
   const items = await queryRows<Record<string, unknown>>(
     `select

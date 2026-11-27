@@ -294,3 +294,21 @@
   - `components/AppendModal.tsx` (新增追加数据与模型的复用弹窗)
 - **验证**：
   - `pnpm run build` 通过，接口联调测试全正常。
+
+---
+
+# 任务：重跑状态修正 + 运行所有失败 case 按钮（2026-11-27）
+
+## 背景
+用户截图：case 状态 `pending` 却显示「! 运行失败」；点「重新运行」被 409「该运行仍在进行中」拦截。
+
+## 根因
+1. `mapRunItem` 里 `aiVerdictCode: aiRes.code || '!'`：pending/running 明细没有任何评审输出，`resolveItemAiVerdict` 走到第 6 步返回 `!`，被前端渲染成「运行失败」。
+2. rerun / rerun-failed 路由在 `run.status === 'running'` 时直接 409。但 dev server 重启会杀掉后台 `processEvaluationRun`（内存中的 Promise），run 永远停在 running、明细永远 pending（僵尸 run），用户无法重跑。
+3. 重跑期间明细状态没有先标 running，前端看到旧行。
+
+## Phases
+### Phase A: mapRunItem 对 in-flight 明细返回 null 判定码 - in_progress
+### Phase B: 僵尸 run 自动收尾 + 重跑时明细标 running + 允许对僵尸 run 重跑 - pending
+### Phase C: 前端徽标（待运行/运行中/重试中）+ 「运行所有失败 case」按钮 + 重跑期间轮询 - pending
+### Phase D: 验证（脚本真实跑通、build、日志） - pending

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, BarChart3, ChevronDown, ChevronRight, RefreshCcw, Pencil, Check, X, Plus } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select } from '@/components/Select';
-import { RunItemDetailView, SkippedBadge, VerdictBadge, itemVerdictCode, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
+import { RunItemDetailView, SkippedBadge, VerdictBadge, InFlightBadge, isItemInFlight, itemVerdictCode, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
 import { VERDICT_CODES, VERDICT_META, type VerdictCode } from '@/lib/verdict';
 import AppendModal from '@/components/AppendModal';
 
@@ -15,10 +15,12 @@ const SEVERITY_OPTIONS = [
   { value: '中', label: '中' },
   { value: '低', label: '低' },
 ];
-/** 结果筛选 = 五态判定码（1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 / ! 运行失败） */
+/** 结果筛选 = 五态判定码（1 通过 / 0 不通过 / -1 无法判断 / / 无法评测 / ! 运行失败）+ 运行中（尚未出结论） */
+const IN_FLIGHT_FILTER = '__inflight__';
 const RUN_STATUS_OPTIONS = [
   { value: '', label: '全部结果' },
   ...VERDICT_CODES.map((code) => ({ value: code, label: `${code} · ${VERDICT_META[code].label}` })),
+  { value: IN_FLIGHT_FILTER, label: '运行中 · 待运行/运行中/重试中' },
 ];
 const MANUAL_FILTER_OPTIONS = [
   { value: '', label: '全部核验状态' },
@@ -26,6 +28,16 @@ const MANUAL_FILTER_OPTIONS = [
   { value: 'unverified', label: '未人工核验' },
 ];
 const PAGE_SIZES = [20, 50, 100];
+/** run item 状态的中文文案（case_id 列下方的小字；原来直接显示英文 pending / completed） */
+const ITEM_STATUS_LABEL: Record<string, string> = {
+  pending: '待运行',
+  running: '运行中',
+  retrying: '重试中',
+  completed: '已完成',
+  failed: '运行失败',
+  parse_failed: '解析失败',
+  skipped: '未执行',
+};
 
 type Run = RunSummary & {
   name?: string | null;
@@ -112,6 +124,18 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [rerunningFailed, setRerunningFailed] = useState(false);
   /** 单行重跑进行中的 case id 集合 */
   const [rerunningCaseIds, setRerunningCaseIds] = useState<Set<string>>(new Set());
+  /** 批量重跑已发起、后台还在跑：期间自动轮询刷新（run 变回非 running 时停止） */
+  const [watchingRerun, setWatchingRerun] = useState(false);
+
+  // 「运行所有失败 case」是后台异步执行的：发起后每 3s 刷一次详情，直到 run 不再是 running。
+  // 这也是用户看到「pending → 运行中 → 出结果」实时变化的来源。
+  const runIsRunning = run?.status === 'running' || run?.status === 'pending';
+  useEffect(() => {
+    if (!watchingRerun || !runId) return;
+    if (!runIsRunning) { setWatchingRerun(false); return; }
+    const timer = window.setInterval(() => { loadDetail(runId, true); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [watchingRerun, runIsRunning, runId]);
 
   useEffect(() => {
     if (run) {
@@ -172,9 +196,10 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     if (target) setDeepLinkCase(target);
   }, []);
 
-  async function loadDetail(id = runId) {
+  async function loadDetail(id = runId, silent = false) {
     if (!id) return;
-    setLoading(true);
+    // silent：轮询刷新用，不显示整页「加载中」，避免每 3 秒闪一次
+    if (!silent) setLoading(true);
     setMessage('');
     try {
       const response = await fetch(`/api/runs/${id}`);
@@ -185,7 +210,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '加载运行详情失败');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
@@ -228,8 +253,10 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }, [problemTypesDict, items]);
 
   const filteredItems = useMemo(() => items.filter((item) => {
+    // 「运行中」筛选：排队 / 运行中 / 重试中的明细（它们没有判定码，不属于任何结果桶）
+    if (statusFilter === IN_FLIGHT_FILTER) return isItemInFlight(item);
     // 停止后未执行的 case 不是判定结果，只在「全部结果」里展示（带「停止未执行」标记）
-    if (statusFilter && (item.status === 'skipped' || itemVerdictCode(item) !== statusFilter)) return false;
+    if (statusFilter && (item.status === 'skipped' || isItemInFlight(item) || itemVerdictCode(item) !== statusFilter)) return false;
     if (severityFilter && item.expectedLabel !== severityFilter && item.predictedLabel !== severityFilter) return false;
 
     // 人工核验状态筛选
@@ -282,6 +309,9 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   /** 「评测没有跑通」提示条：针对评审无输出 / 解析失败（评测 Prompt 问题），调用失败由错误信息自解释 */
   const judgeEmptyOrParseFailedCount = items.filter((item) => item.status !== 'skipped' && (item.runFailedReason === 'judge_empty_output' || item.runFailedReason === 'parse_failed')).length;
   const apiFailedCount = items.filter((item) => item.status !== 'skipped' && (item.runFailedReason === 'generator_api_failed' || item.runFailedReason === 'judge_api_failed')).length;
+  /** 还在执行中 / 排队中的明细数：run 处于 running 时显示进度条 */
+  const inFlightCount = items.filter((item) => item.status === 'running' || item.status === 'retrying').length;
+  const pendingCount = items.filter((item) => item.status === 'pending').length;
 
   return <main className="flex min-h-screen bg-slate-100 text-slate-950"><Sidebar /><section className="min-w-0 flex-1"><header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8"><div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between"><div><Link href="/analytics" prefetch className="mb-3 inline-flex items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-900"><ArrowLeft className="h-4 w-4" />返回结果汇总</Link><div className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700"><BarChart3 className="h-4 w-4" />Run Detail</div>{isEditing ? (
   <div className="flex items-center gap-1.5 mt-1">
@@ -334,42 +364,46 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   {run && run.runFailedCases > 0 && (
     <button
       onClick={async () => {
-        if (rerunningFailed) return;
-        if (!confirm(`确定要重新运行所有 ${run.runFailedCases} 个失败（!）的用例吗？\n\n会按本次运行的模型 / Prompt 配置重新评测并覆盖原结果。\n注意：因 case 数据本身导致失败（如开场白 case 无生成输入）的，重跑仍会失败。`)) return;
+        if (rerunningFailed || watchingRerun) return;
+        if (!confirm(`确定要运行所有 ${run.runFailedCases} 个失败（!）的 case 吗？\n\n会按本次运行的模型 / Prompt 配置重新评测并覆盖原结果，在后台并发执行，页面会自动刷新进度。\n注意：因 case 数据本身导致失败（如开场白 case 无生成输入）的，重跑仍会失败。`)) return;
         setRerunningFailed(true);
         try {
           const res = await fetch(`/api/runs/${runId}/rerun-failed`, { method: 'POST' });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || '批量重新运行失败');
-          const lines = [data.message || '重新运行完成'];
-          if (data.notFixableCount > 0) {
-            lines.push(`其中 ${data.notFixableCount} 个是 case 数据本身无法评测（如无生成输入），不属于临时故障，再跑也不会变。`);
-          }
-          alert(lines.join('\n'));
+          if (!res.ok) throw new Error(data.error || '运行失败用例失败');
+          // 接口是异步的：立即返回，后台继续跑；这里进入轮询模式
+          setWatchingRerun(true);
           loadDetail();
         } catch (err) {
-          alert(err instanceof Error ? err.message : '批量重新运行失败');
+          alert(err instanceof Error ? err.message : '运行失败用例失败');
         } finally {
           setRerunningFailed(false);
         }
       }}
-      disabled={rerunningFailed}
+      disabled={rerunningFailed || watchingRerun}
+      title="把本次运行里所有「! 运行失败」的 case 按原配置重新评测并覆盖结果（后台执行，页面自动刷新）"
       className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm font-bold text-violet-700 hover:bg-violet-100 transition disabled:cursor-not-allowed disabled:opacity-60"
     >
-      <RefreshCcw className={`h-4 w-4 shrink-0 ${rerunningFailed ? 'animate-spin' : ''}`} />
-      {rerunningFailed ? `正在重跑 ${run.runFailedCases} 个用例…` : `重新运行失败用例（${run.runFailedCases}）`}
+      <RefreshCcw className={`h-4 w-4 shrink-0 ${rerunningFailed || watchingRerun ? 'animate-spin' : ''}`} />
+      {rerunningFailed ? '正在发起…' : watchingRerun ? '运行失败用例中…' : `运行所有失败 case（${run.runFailedCases}）`}
     </button>
   )}
   <button onClick={() => loadDetail()} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white"><RefreshCcw className="h-4 w-4" />刷新</button>
-</div></div></header><div className="px-5 py-5 md:px-8">{message && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{message}</div>}{loading && <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">加载中...</div>}{run && <><section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">通过率（仅 1/0 参与）</div><div className="mt-2 text-3xl font-bold">{formatPassRate(run.accuracy)}</div><div className="text-xs text-slate-500 mt-1">{run.matchedCases} / {run.matchedCases + run.mismatchedCases} 个已判定 case</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500" title="人工核验结果与 AI 评审判定的一致率，衡量评测 Prompt 的准确度">评测模型准确率</div><div className="mt-2 text-3xl font-bold">{run.manualAccuracy !== null ? formatPassRate(run.manualAccuracy) : '-'}</div><div className="text-xs text-slate-500 mt-1">{run.manualAccuracy !== null ? `一致 ${run.manualMatchedCases} / 已核验 ${run.manualMatchedCases + run.manualMismatchedCases} 个 case` : '暂无人工核验数据'}</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-emerald-700">1 · 通过</div><div className="mt-2 text-3xl font-bold">{run.matchedCases}</div><div className="text-xs text-slate-500 mt-1">实跑 {run.actualRunCases} 个</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-rose-700">0 · 不通过</div><div className="mt-2 text-3xl font-bold">{run.mismatchedCases}</div><div className="text-xs text-slate-500 mt-1">实跑 {run.actualRunCases} 个</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-amber-700">-1 · 无法判断</div><div className="mt-2 text-3xl font-bold">{run.undecidedCases}</div><div className="text-xs text-slate-500">信息不足，不计入通过率</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-600" title={VERDICT_META['/'].hint}>/ · 无法评测</div><div className="mt-2 text-3xl font-bold">{run.unscorableCases}</div><div className="text-xs text-slate-500">{unscorableBreakdownText(run)}</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-violet-700" title={VERDICT_META['!'].hint}>! · 运行失败</div><div className="mt-2 text-3xl font-bold">{run.runFailedCases || 0}</div><div className="text-xs text-slate-500">{runFailedBreakdownText(run)}</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{run.skippedCases + (run.skippedItems || 0)}</div><div className="text-xs text-slate-500">{run.skippedItems > 0 ? `数据不完整 ${run.skippedCases} / 停止未执行 ${run.skippedItems}` : '数据不完整，未发起调用'}</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">耗时</div><div className="mt-2 text-3xl font-bold">{ms === null ? '-' : `${Math.round(ms / 100) / 10}s`}</div></div></section>{items.length > 0 && apiFailedCount > 0 && <div className="mb-5 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm leading-relaxed text-violet-800"><b>! · 运行失败（模型调用失败）：</b>{apiFailedCount} 个 case 的生成或评测模型调用失败（限流 429 / 超时 / 鉴权 / 参数错误等），评测没有跑通，不计入通过率。可稍后在 case 详情里「重新测试此 case」，或调整并发后重跑。</div>}{items.length > 0 && judgeEmptyOrParseFailedCount > 0 && <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-800"><b>! · 运行失败（评审无输出 / 解析失败）：</b>{judgeEmptyOrParseFailedCount} 个 case 的第二步评审输出为空，或输出里解析不到 1 / 0 / -1 / / 四态判定码（支持 JSON 的 {'{"verdict": 1}'} / verdict / label / code / 结论，也支持整段只输出一个判定码，以及「结论：X」标签行）。这些 case 判定为「! 运行失败」，<b>不会</b>用第一步文本比对兜底，也不计入通过率。请在「评测模型的 Prompt」里明确要求只输出判定码（如「最后一行只输出 {'{"verdict": 1, "reason": "…"}'}」）。</div>}<section className="mb-5 grid gap-5 xl:grid-cols-[1fr_1fr]"><div className="rounded-xl border border-slate-200 bg-white shadow-sm"><button type="button" onClick={() => setMetaOpen((s) => ({ ...s, models: !s.models }))} className="flex w-full items-center justify-between gap-2 px-5 py-4 text-left" aria-expanded={metaOpen.models}><h2 className="font-bold">运行模型与配置</h2>{metaOpen.models ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}</button>{metaOpen.models && <div className="grid gap-3 p-5 pt-0 text-sm sm:grid-cols-2"><div><div className="text-xs font-bold text-slate-500">第一步生成模型</div><div className="mt-1 font-mono font-semibold">{run.useGenerator === false ? '（已跳过：不经过生成模型）' : (run.generatorModel || '-')}</div><div className="mt-0.5 text-xs text-slate-400">{run.useGenerator === false ? '直接用 case 错误轮次输出 original_text 作为唯一评判对象，单独测试评测模型 + 评测 Prompt' : `跑 case 生成回复 · Prompt：${run.generatorPromptName ? `${run.generatorPromptName}${run.generatorPromptVersionName ? `（版本 ${run.generatorPromptVersionName}）` : ''}` : '不使用System Prompt'}`}</div></div><div><div className="text-xs font-bold text-slate-500">第二步评测模型</div><div className="mt-1 font-mono font-semibold">{run.model}</div><div className="mt-0.5 text-xs text-slate-400">配 Prompt 评审输出</div></div><div><div className="text-xs font-bold text-slate-500">范围</div><div className="mt-1 font-semibold">{run.runScope}</div></div><div><div className="text-xs font-bold text-slate-500">运行人</div><div className="mt-1 font-semibold">{run.createdBy ? (run.creatorName || run.createdBy) : '-'}</div>{run.createdBy && run.creatorName ? <div className="mt-0.5 text-xs text-slate-400">{run.createdBy}</div> : null}</div><div><div className="text-xs font-bold text-slate-500">并发 / 重试</div><div className="mt-1 font-semibold">{run.concurrency} / {run.retryCount}</div></div><div><div className="text-xs font-bold text-slate-500">开始时间</div><div className="mt-1 font-semibold">{formatDate(run.startedAt)}</div></div><div><div className="text-xs font-bold text-slate-500">结束时间</div><div className="mt-1 font-semibold">{formatDate(run.finishedAt)}</div></div></div>}</div><div className="rounded-xl border border-slate-200 bg-white shadow-sm"><button type="button" onClick={() => setMetaOpen((s) => ({ ...s, promptDataset: !s.promptDataset }))} className="flex w-full items-center justify-between gap-2 px-5 py-4 text-left" aria-expanded={metaOpen.promptDataset}><h2 className="font-bold">Prompt / Dataset</h2>{metaOpen.promptDataset ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}</button>{metaOpen.promptDataset && <div className="space-y-3 p-5 pt-0 text-sm"><div><div className="text-xs font-bold text-slate-500">Prompt</div><div className="font-semibold">{run.promptName || '-'}</div><div className="mt-1 text-xs text-slate-500">以 Prompt 为单位，内置版本即对比维度。</div>{run.promptDescription && <div className="text-slate-500">{run.promptDescription}</div>}</div><div><div className="text-xs font-bold text-slate-500">Prompt 版本</div><div className="font-semibold">{run.versionName || '（未钉版，用最新草稿）'} <Badge>{run.versionType === 'run_snapshot' ? 'run_snapshot' : 'manual'}</Badge></div>{run.versionNote && <div className="text-slate-500">{run.versionNote}</div>}</div><div><div className="text-xs font-bold text-slate-500">Dataset</div><div className="font-semibold">{run.datasetName || '-'}</div>{run.datasetDescription && <div className="text-slate-500">{run.datasetDescription}</div>}</div></div>}</div></section><section className="mb-5 rounded-xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 xl:flex-row xl:items-center xl:justify-between"><div><h2 className="text-base font-semibold text-slate-900">Case 结果列表</h2><p className="mt-0.5 text-xs text-slate-500">点击任意一行查看完整 case 对话、参考输出和原始 JSON。</p></div>          <div className="flex flex-wrap items-center gap-2">
+</div></div></header><div className="px-5 py-5 md:px-8">{message && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{message}</div>}{runIsRunning && run && <div className="mb-5 flex items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800"><RefreshCcw className="h-4 w-4 shrink-0 animate-spin text-sky-600" /><div><b>{watchingRerun ? '正在运行失败用例' : '运行进行中'}</b>：{inFlightCount > 0 ? `${inFlightCount} 个 case 正在评测` : '等待调度'}{pendingCount > 0 ? `，${pendingCount} 个排队中` : ''}。页面每 3 秒自动刷新，结束后自动停止。</div></div>}{loading && <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">加载中...</div>}{run && <><section className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">通过率（仅 1/0 参与）</div><div className="mt-2 text-3xl font-bold">{formatPassRate(run.accuracy)}</div><div className="text-xs text-slate-500 mt-1">{run.matchedCases} / {run.matchedCases + run.mismatchedCases} 个已判定 case</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500" title="人工核验结果与 AI 评审判定的一致率，衡量评测 Prompt 的准确度">评测模型准确率</div><div className="mt-2 text-3xl font-bold">{run.manualAccuracy !== null ? formatPassRate(run.manualAccuracy) : '-'}</div><div className="text-xs text-slate-500 mt-1">{run.manualAccuracy !== null ? `一致 ${run.manualMatchedCases} / 已核验 ${run.manualMatchedCases + run.manualMismatchedCases} 个 case` : '暂无人工核验数据'}</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-emerald-700">1 · 通过</div><div className="mt-2 text-3xl font-bold">{run.matchedCases}</div><div className="text-xs text-slate-500 mt-1">实跑 {run.actualRunCases} 个</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-rose-700">0 · 不通过</div><div className="mt-2 text-3xl font-bold">{run.mismatchedCases}</div><div className="text-xs text-slate-500 mt-1">实跑 {run.actualRunCases} 个</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-amber-700">-1 · 无法判断</div><div className="mt-2 text-3xl font-bold">{run.undecidedCases}</div><div className="text-xs text-slate-500">信息不足，不计入通过率</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-600" title={VERDICT_META['/'].hint}>/ · 无法评测</div><div className="mt-2 text-3xl font-bold">{run.unscorableCases}</div><div className="text-xs text-slate-500">{unscorableBreakdownText(run)}</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-violet-700" title={VERDICT_META['!'].hint}>! · 运行失败</div><div className="mt-2 text-3xl font-bold">{run.runFailedCases || 0}</div><div className="text-xs text-slate-500">{runFailedBreakdownText(run)}</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">未参与</div><div className="mt-2 text-3xl font-bold">{run.skippedCases + (run.skippedItems || 0)}</div><div className="text-xs text-slate-500">{run.skippedItems > 0 ? `数据不完整 ${run.skippedCases} / 停止未执行 ${run.skippedItems}` : '数据不完整，未发起调用'}</div></div><div className="rounded-xl border border-slate-200 bg-white p-4"><div className="text-xs font-bold text-slate-500">耗时</div><div className="mt-2 text-3xl font-bold">{ms === null ? '-' : `${Math.round(ms / 100) / 10}s`}</div></div></section>{items.length > 0 && apiFailedCount > 0 && <div className="mb-5 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm leading-relaxed text-violet-800"><b>! · 运行失败（模型调用失败）：</b>{apiFailedCount} 个 case 的生成或评测模型调用失败（限流 429 / 超时 / 鉴权 / 参数错误等），评测没有跑通，不计入通过率。可稍后在 case 详情里「重新测试此 case」，或调整并发后重跑。</div>}{items.length > 0 && judgeEmptyOrParseFailedCount > 0 && <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-800"><b>! · 运行失败（评审无输出 / 解析失败）：</b>{judgeEmptyOrParseFailedCount} 个 case 的第二步评审输出为空，或输出里解析不到 1 / 0 / -1 / / 四态判定码（支持 JSON 的 {'{"verdict": 1}'} / verdict / label / code / 结论，也支持整段只输出一个判定码，以及「结论：X」标签行）。这些 case 判定为「! 运行失败」，<b>不会</b>用第一步文本比对兜底，也不计入通过率。请在「评测模型的 Prompt」里明确要求只输出判定码（如「最后一行只输出 {'{"verdict": 1, "reason": "…"}'}」）。</div>}<section className="mb-5 grid gap-5 xl:grid-cols-[1fr_1fr]"><div className="rounded-xl border border-slate-200 bg-white shadow-sm"><button type="button" onClick={() => setMetaOpen((s) => ({ ...s, models: !s.models }))} className="flex w-full items-center justify-between gap-2 px-5 py-4 text-left" aria-expanded={metaOpen.models}><h2 className="font-bold">运行模型与配置</h2>{metaOpen.models ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}</button>{metaOpen.models && <div className="grid gap-3 p-5 pt-0 text-sm sm:grid-cols-2"><div><div className="text-xs font-bold text-slate-500">第一步生成模型</div><div className="mt-1 font-mono font-semibold">{run.useGenerator === false ? '（已跳过：不经过生成模型）' : (run.generatorModel || '-')}</div><div className="mt-0.5 text-xs text-slate-400">{run.useGenerator === false ? '直接用 case 错误轮次输出 original_text 作为唯一评判对象，单独测试评测模型 + 评测 Prompt' : `跑 case 生成回复 · Prompt：${run.generatorPromptName ? `${run.generatorPromptName}${run.generatorPromptVersionName ? `（版本 ${run.generatorPromptVersionName}）` : ''}` : '不使用System Prompt'}`}</div></div><div><div className="text-xs font-bold text-slate-500">第二步评测模型</div><div className="mt-1 font-mono font-semibold">{run.model}</div><div className="mt-0.5 text-xs text-slate-400">配 Prompt 评审输出</div></div><div><div className="text-xs font-bold text-slate-500">范围</div><div className="mt-1 font-semibold">{run.runScope}</div></div><div><div className="text-xs font-bold text-slate-500">运行人</div><div className="mt-1 font-semibold">{run.createdBy ? (run.creatorName || run.createdBy) : '-'}</div>{run.createdBy && run.creatorName ? <div className="mt-0.5 text-xs text-slate-400">{run.createdBy}</div> : null}</div><div><div className="text-xs font-bold text-slate-500">并发 / 重试</div><div className="mt-1 font-semibold">{run.concurrency} / {run.retryCount}</div></div><div><div className="text-xs font-bold text-slate-500">开始时间</div><div className="mt-1 font-semibold">{formatDate(run.startedAt)}</div></div><div><div className="text-xs font-bold text-slate-500">结束时间</div><div className="mt-1 font-semibold">{formatDate(run.finishedAt)}</div></div></div>}</div><div className="rounded-xl border border-slate-200 bg-white shadow-sm"><button type="button" onClick={() => setMetaOpen((s) => ({ ...s, promptDataset: !s.promptDataset }))} className="flex w-full items-center justify-between gap-2 px-5 py-4 text-left" aria-expanded={metaOpen.promptDataset}><h2 className="font-bold">Prompt / Dataset</h2>{metaOpen.promptDataset ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}</button>{metaOpen.promptDataset && <div className="space-y-3 p-5 pt-0 text-sm"><div><div className="text-xs font-bold text-slate-500">Prompt</div><div className="font-semibold">{run.promptName || '-'}</div><div className="mt-1 text-xs text-slate-500">以 Prompt 为单位，内置版本即对比维度。</div>{run.promptDescription && <div className="text-slate-500">{run.promptDescription}</div>}</div><div><div className="text-xs font-bold text-slate-500">Prompt 版本</div><div className="font-semibold">{run.versionName || '（未钉版，用最新草稿）'} <Badge>{run.versionType === 'run_snapshot' ? 'run_snapshot' : 'manual'}</Badge></div>{run.versionNote && <div className="text-slate-500">{run.versionNote}</div>}</div><div><div className="text-xs font-bold text-slate-500">Dataset</div><div className="font-semibold">{run.datasetName || '-'}</div>{run.datasetDescription && <div className="text-slate-500">{run.datasetDescription}</div>}</div></div>}</div></section><section className="mb-5 rounded-xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 xl:flex-row xl:items-center xl:justify-between"><div><h2 className="text-base font-semibold text-slate-900">Case 结果列表</h2><p className="mt-0.5 text-xs text-slate-500">点击任意一行查看完整 case 对话、参考输出和原始 JSON。</p></div>          <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">共 {filteredItems.length} 条</span>
             <Select value={statusFilter} onChange={setStatusFilter} size="sm" className="w-32" placeholder="全部结果" options={RUN_STATUS_OPTIONS} />
             <Select value={severityFilter} onChange={setSeverityFilter} size="sm" className="w-32" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
             <Select value={manualFilter} onChange={setManualFilter} size="sm" className="w-36" placeholder="全部核验状态" options={MANUAL_FILTER_OPTIONS} />
             <Select value={problemTypeFilter} onChange={setProblemTypeFilter} size="sm" className="w-48" placeholder="全部问题类型" options={problemTypeOptions} />
-          </div></div><div className="thin-scrollbar overflow-x-auto"><table className="w-full min-w-[820px] text-left text-sm"><thead><tr className="border-b border-slate-100 bg-slate-50/60 text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3">case_id</th><th className="px-2.5 py-3">结果</th><th className="px-2.5 py-3">原始文本 / 模型生成</th><th className="px-2.5 py-3">问题描述摘要</th><th className="px-2.5 py-3">模型输出摘要</th><th className="px-2.5 py-3 whitespace-nowrap">耗时</th><th className="min-w-[92px] px-4 py-3 text-right">操作</th></tr></thead><tbody className="divide-y divide-slate-100">{pagedItems.map((item) => <tr key={item.id} className="group cursor-pointer bg-white transition-colors hover:bg-blue-50/40" onClick={() => setSelectedItem(item)}><td className="px-4 py-3 align-top"><div className="font-mono text-sm font-semibold text-slate-900">{item.caseId}</div><div className="mt-1 text-xs text-slate-400">{item.status}</div></td><td className="px-3 py-3 align-top">
+          </div></div><div className="thin-scrollbar overflow-x-auto"><table className="w-full min-w-[820px] text-left text-sm"><thead><tr className="border-b border-slate-100 bg-slate-50/60 text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3">case_id</th><th className="px-2.5 py-3">结果</th><th className="px-2.5 py-3">原始文本 / 模型生成</th><th className="px-2.5 py-3">问题描述摘要</th><th className="px-2.5 py-3">模型输出摘要</th><th className="px-2.5 py-3 whitespace-nowrap">耗时</th><th className="min-w-[92px] px-4 py-3 text-right">操作</th></tr></thead><tbody className="divide-y divide-slate-100">{pagedItems.map((item) => <tr key={item.id} className="group cursor-pointer bg-white transition-colors hover:bg-blue-50/40" onClick={() => setSelectedItem(item)}><td className="px-4 py-3 align-top"><div className="font-mono text-sm font-semibold text-slate-900">{item.caseId}</div><div className="mt-1 text-xs text-slate-400">{ITEM_STATUS_LABEL[item.status] || item.status}</div></td><td className="px-3 py-3 align-top">
   {item.status === 'skipped' ? (
     <SkippedBadge />
+  ) : isItemInFlight(item) ? (
+    // 排队 / 运行中 / 重试中：还没有结论，显示状态徽标而不是「! 运行失败」
+    <div className="space-y-1">
+      <InFlightBadge status={item.status} />
+      <div className="text-[10px] font-medium text-slate-400">{item.status === 'pending' ? '尚未开始' : '评测进行中'}</div>
+    </div>
   ) : (
     <div className="space-y-1">
       <div className="flex items-center gap-1.5">
@@ -396,9 +430,9 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   <button onClick={(event) => { event.stopPropagation(); setSelectedItem(item); }} className="whitespace-nowrap rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">查看详情</button>
   <button onClick={async (event) => {
     event.stopPropagation();
-    if (rerunningCaseIds.has(item.caseId)) return;
-    if (!confirm(`确定要重新运行这个case ${item.caseId} 吗？将覆盖原有结果。`)) return;
-    setRerunningCaseIds((prev) => new Set(prev).add(item.caseId));
+    const key = item.caseId;
+    if (rerunningCaseIds.has(key) || isItemInFlight(item)) return;
+    setRerunningCaseIds((prev) => new Set(prev).add(key));
     try {
       const res = await fetch(`/api/runs/${runId}/case/${item.caseId}/rerun`, { method: 'POST' });
       const data = await res.json().catch(() => ({}));
@@ -413,10 +447,10 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     } catch (err) {
       alert(err instanceof Error ? err.message : '重新运行失败');
     } finally {
-      setRerunningCaseIds((prev) => { const next = new Set(prev); next.delete(item.caseId); return next; });
+      setRerunningCaseIds((prev) => { const next = new Set(prev); next.delete(key); return next; });
     }
-  }} disabled={rerunningCaseIds.has(item.caseId)} className="whitespace-nowrap rounded-lg border border-violet-200 px-3 py-1.5 text-xs font-semibold text-violet-700 transition-colors hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-60">
-    {rerunningCaseIds.has(item.caseId) ? <><RefreshCcw className="mr-1 inline h-3 w-3 animate-spin" />重跑中…</> : '重新运行'}
+  }} disabled={rerunningCaseIds.has(item.caseId) || isItemInFlight(item)} title={isItemInFlight(item) ? '该 case 正在运行中，等出结果后才能重跑' : '按本次运行的模型 / Prompt 配置重新评测该 case，覆盖原结果'} className="whitespace-nowrap rounded-lg border border-violet-200 px-3 py-1.5 text-xs font-semibold text-violet-700 transition-colors hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-60">
+    {rerunningCaseIds.has(item.caseId) ? <><RefreshCcw className="mr-1 inline h-3 w-3 animate-spin" />重跑中…</> : isItemInFlight(item) ? '运行中' : '重新运行'}
   </button>
 </div></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-12 text-center text-sm text-slate-400">没有符合筛选条件的 case 明细。</div>}</div>{filteredItems.length > 0 && <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><span>每页</span><Select value={String(pageSize)} onChange={(v) => setPageSize(Number(v))} size="sm" className="w-20" options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))} /><span>条</span></div><div className="flex items-center gap-3"><span>第 {currentPage} / {totalPages} 页</span><div className="flex items-center gap-1"><button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage <= 1} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">上一页</button><button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">下一页</button></div></div></div>}</section><section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] space-y-5 overflow-auto p-5">{run && <RunItemDetailView item={selectedItem} run={run} runId={runId} onOverwrite={() => { loadDetail(); }} />}</div></div></div>}
       {run && (

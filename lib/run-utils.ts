@@ -1839,30 +1839,53 @@ export async function rerunRunItem(runRow: Record<string, unknown>, item: Record
   const messages = (caseRow.messages || []) as DialogueMessage[];
   const originalText = targetTurn.original_text || '';
 
-  const result = await runSingleCaseEvaluation({
-    model: String(runRow.model),
-    generatorModel: runRow.generator_model ? String(runRow.generator_model) : '',
-    generatorSystemPrompt,
-    generatorFieldVisibility: runRow.generator_field_visibility
-      ? normalizeGeneratorFieldVisibility(runRow.generator_field_visibility)
-      : null,
-    judgeFieldVisibility: runRow.judge_field_visibility
-      ? normalizeJudgeFieldVisibility(runRow.judge_field_visibility)
-      : null,
-    judgeInputMaxChars: normalizeJudgeInputMaxChars(runRow.judge_input_max_chars),
-    useGenerator: normalizeUseGenerator(runRow.use_generator),
-    systemPrompt,
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
-    userPrompt: targetTurn.user_prompt || '',
-    originalText,
-    expectedBehavior: caseRow.expected_behavior ? String(caseRow.expected_behavior) : '',
-    problemTypes: Array.isArray(caseRow.problem_types) ? (caseRow.problem_types as unknown[]).map(String) : [],
-    severity: caseRow.severity ? String(caseRow.severity) : null,
-    labelComment: caseRow.label_comment ? String(caseRow.label_comment) : null,
-    note: targetTurn.note || '',
-    reasoningEffort: (runRow.reasoning_effort as ReasoningEffort | null) ?? null,
-    retryCount: Number(runRow.retry_count) || 1,
-  });
+  // 先把明细标成 running：重跑期间前端刷新页面能看到「运行中」而不是旧结果，
+  // 也让「运行所有失败 case」期间的进度统计（progress 接口）能算上它。
+  await query(
+    `update jotl97ayswo1_evaluation_run_items
+     set status = 'running', error_message = null
+     where id = $1`,
+    [itemId]
+  );
+
+  let result: SingleCaseEvaluationResult;
+  try {
+    result = await runSingleCaseEvaluation({
+      model: String(runRow.model),
+      generatorModel: runRow.generator_model ? String(runRow.generator_model) : '',
+      generatorSystemPrompt,
+      generatorFieldVisibility: runRow.generator_field_visibility
+        ? normalizeGeneratorFieldVisibility(runRow.generator_field_visibility)
+        : null,
+      judgeFieldVisibility: runRow.judge_field_visibility
+        ? normalizeJudgeFieldVisibility(runRow.judge_field_visibility)
+        : null,
+      judgeInputMaxChars: normalizeJudgeInputMaxChars(runRow.judge_input_max_chars),
+      useGenerator: normalizeUseGenerator(runRow.use_generator),
+      systemPrompt,
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      userPrompt: targetTurn.user_prompt || '',
+      originalText,
+      expectedBehavior: caseRow.expected_behavior ? String(caseRow.expected_behavior) : '',
+      problemTypes: Array.isArray(caseRow.problem_types) ? (caseRow.problem_types as unknown[]).map(String) : [],
+      severity: caseRow.severity ? String(caseRow.severity) : null,
+      labelComment: caseRow.label_comment ? String(caseRow.label_comment) : null,
+      note: targetTurn.note || '',
+      reasoningEffort: (runRow.reasoning_effort as ReasoningEffort | null) ?? null,
+      retryCount: Number(runRow.retry_count) || 1,
+    });
+  } catch (error) {
+    // 评测过程中抛了未预期异常：不能让明细永远停在 running（那会变成又一个僵尸明细），
+    // 落成 failed + 原因，再把异常交给调用方（单条接口返回 500，批量接口按条计入未跑起来）。
+    const message = error instanceof Error ? error.message : String(error);
+    await query(
+      `update jotl97ayswo1_evaluation_run_items
+       set status = 'failed', error_message = $2, judge_verdict = '!'
+       where id = $1`,
+      [itemId, `重新运行异常: ${message}`]
+    );
+    throw error;
+  }
 
   // 写库口径与 processEvaluationRun 完全一致（判定码 / 状态 / 耗时 / 重试次数）
   // 注意：参数占位符必须从 $1 起连续编号且每个都在 SQL 中出现，否则 pg 报
@@ -1910,15 +1933,85 @@ export async function rerunRunItem(runRow: Record<string, unknown>, item: Record
 /**
  * 查询 run 下所有「运行失败」的明细（状态 failed / parse_failed，即判定码 !）。
  * 注意：生成输入为空的开场白 case 也会落在这里，但它们重跑必然再失败（不是网络抖动）。
+ * in-flight（pending / running / retrying）的明细不是失败，不能在这里被重跑。
  */
 export async function listFailedRunItems(runId: string): Promise<Record<string, unknown>[]> {
   return queryRows<Record<string, unknown>>(
     `select i.id, i.case_db_id, i.case_id, i.status, i.error_message, i.judge_verdict
      from jotl97ayswo1_evaluation_run_items i
-     where i.run_id = $1 and (i.status in ('failed', 'parse_failed') or i.judge_verdict = '!')
+     where i.run_id = $1
+       and i.status not in ('pending', 'running', 'retrying')
+       and (i.status in ('failed', 'parse_failed') or i.judge_verdict = '!')
      order by i.created_at asc`,
     [runId]
   );
+}
+
+/** run 下的在途 / 排队明细数：判断「worker 还活着吗」用 */
+async function countRunItemsByStatus(runId: string): Promise<{ inFlight: number; pending: number }> {
+  const row = await queryOne<{ in_flight: number; pending: number }>(
+    `select
+       count(*) filter (where status in ('running', 'retrying'))::int as in_flight,
+       count(*) filter (where status = 'pending')::int as pending
+     from jotl97ayswo1_evaluation_run_items where run_id = $1`,
+    [runId]
+  );
+  return { inFlight: Number(row?.in_flight || 0), pending: Number(row?.pending || 0) };
+}
+
+/**
+ * 僵尸 run 判定：status = 'running'，但已经没有任何在途（running / retrying）明细。
+ *
+ * 为什么会有这种 run：processEvaluationRun 是 fire-and-forget 跑在 Node 进程内存里的，
+ * dev server 重启 / 线上重新部署都会把它直接杀掉，try/catch 根本来不及写收尾状态。
+ * 结果是 run 永远「运行中」、剩余 pending 明细永远不会被处理——用户既不能重跑（被 409 拦），
+ * 也看不到任何进展。
+ *
+ * 活着的 worker 不会让 pending 明细闲置：并发槽位一旦空出来，下一毫秒就会把某条 pending
+ * 标成 running。所以「0 条在途 + 还有 pending」持续 STALE_GRACE_MS 以上，就可以断定 worker 已死。
+ * 这不是靠超时猜，而是靠「队列有活但没人干」这个确定性的不一致状态。
+ */
+const STALE_GRACE_MS = 30_000;
+
+export type StaleRunCheck = {
+  /** run 当前是否仍标记为 running */
+  isRunning: boolean;
+  /** 是否判定为僵尸 run（worker 已死，可以安全重跑） */
+  isStale: boolean;
+  inFlight: number;
+  pending: number;
+};
+
+export async function checkStaleRun(runRow: Record<string, unknown>): Promise<StaleRunCheck> {
+  const runId = String(runRow.id);
+  const isRunning = runRow.status === 'running' || runRow.status === 'pending';
+  const { inFlight, pending } = await countRunItemsByStatus(runId);
+  if (!isRunning) return { isRunning, isStale: false, inFlight, pending };
+  // 刚启动不久的 run 可能正在做首批 DB 写入（明细还没来得及标 running），给一段宽限期
+  const startedMs = runRow.started_at ? new Date(String(runRow.started_at)).getTime() : 0;
+  const ageMs = startedMs ? Date.now() - startedMs : Infinity;
+  const isStale = inFlight === 0 && pending > 0 && ageMs > STALE_GRACE_MS;
+  return { isRunning, isStale, inFlight, pending };
+}
+
+/**
+ * 把僵尸 run 收尾：剩余 pending 明细标 skipped（和「停止运行」后的语义一致——没执行就不是失败），
+ * run 状态置 failed。收尾后 run 就可以被重跑（rerun / rerun-failed 不再被 409 拦）。
+ * 幂等：只对 status 仍为 running 的 run 生效，worker 若恰好还活着并在收尾，这里不会覆盖它。
+ */
+export async function finalizeStaleRun(runId: string): Promise<void> {
+  await query(
+    `update jotl97ayswo1_evaluation_run_items set status = 'skipped'
+     where run_id = $1 and status = 'pending'`,
+    [runId]
+  );
+  await query(
+    `update jotl97ayswo1_evaluation_runs
+     set status = 'failed', finished_at = coalesce(finished_at, now())
+     where id = $1 and status in ('running', 'pending')`,
+    [runId]
+  );
+  await refreshRunCounts(runId);
 }
 
 export type ResolvedItemOutcome = {
@@ -2023,9 +2116,19 @@ export function resolveItemVerdict(row: Record<string, unknown>, ctx?: RunItemCo
   return resolveItemAiVerdict(row, ctx);
 }
 
+/** 明细还在排队 / 执行中：没有任何结论，不能被判成 `! 运行失败`。传明细行或 status 字符串都行 */
+export function isItemInFlight(rowOrStatus: { status?: unknown } | string): boolean {
+  const status = typeof rowOrStatus === 'string' ? rowOrStatus : String(rowOrStatus.status ?? '');
+  return status === 'pending' || status === 'running' || status === 'retrying';
+}
+
 export function mapRunItem(row: Record<string, unknown>, ctx?: RunItemContext): EvaluationRunItemRecord {
-  const { code, matched, matchedBy, judgeVerdict, judgeOutput, unscorableReason, runFailedReason } = resolveItemVerdict(row, ctx);
-  const aiRes = resolveItemAiVerdict(row, ctx);
+  const inFlight = isItemInFlight(row);
+  // 人工核验优先：但 in-flight 的明细连评审都没跑，不可能有人工核验，直接跳过
+  const { code, matched, matchedBy, judgeVerdict, judgeOutput, unscorableReason, runFailedReason } = inFlight
+    ? { code: null, matched: null, matchedBy: null, judgeVerdict: null, judgeOutput: null, unscorableReason: null, runFailedReason: null }
+    : resolveItemVerdict(row, ctx);
+  const aiRes = inFlight ? null : resolveItemAiVerdict(row, ctx);
   return {
     id: String(row.id),
     runId: String(row.run_id),
@@ -2042,8 +2145,9 @@ export function mapRunItem(row: Record<string, unknown>, ctx?: RunItemContext): 
       row.judge_score === null || row.judge_score === undefined
         ? (judgeVerdict?.score ?? null)
         : Number(row.judge_score),
-    judgeVerdictCode: code,
-    aiVerdictCode: aiRes.code || '!',
+    // in-flight 明细没有判定码：返回 null 让前端渲染「待运行 / 运行中」，绝不能落成 `!`
+    judgeVerdictCode: code ?? null,
+    aiVerdictCode: aiRes ? aiRes.code : null,
     judgeReason: judgeVerdict ? judgeVerdict.reason : null,
     /** 判定为 `/` 时的原因（评审判定无法评测 / 无可评对象） */
     unscorableReason,
@@ -2118,9 +2222,9 @@ export function summarizeRunItems(rows: Record<string, unknown>[], ctx?: RunItem
   let skipped = 0;
   for (const row of rows) {
     const status = String(row.status || '');
-    // 用户点了「停止运行」或者运行中/待执行：该 case 还没有结果，不能计入任何判定桶，
+    // 用户点了「停止运行」或者运行中/待执行/重试中：该 case 还没有结果，不能计入任何判定桶，
     // 否则运行中的运行详情会被一堆假的运行失败污染，还会误报「没有评审结论」。
-    if (status === 'skipped' || status === 'running' || status === 'pending') {
+    if (isItemInFlight(status) || status === 'skipped') {
       skipped += 1;
       continue;
     }
