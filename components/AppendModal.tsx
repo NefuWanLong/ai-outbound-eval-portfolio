@@ -253,7 +253,7 @@ export default function AppendModal({
         caseIds: tab === 'case' ? Array.from(selectedCases) : [],
         models: tab === 'model' ? Array.from(selectedModels) : [],
         prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
-        baseRunId: tab === 'prompt' ? baseRunId : undefined
+        baseRunId: (tab === 'prompt' || tab === 'model') ? baseRunId : undefined
       };
 
       const res = await fetch(`/api/run-batches/${batchKey}/append`, {
@@ -334,14 +334,33 @@ export default function AppendModal({
         </div>
 
         {/* List Content */}
-        <div className="flex-1 overflow-y-auto mt-4 border border-slate-100 rounded-lg min-h-[30vh]">
+        <div className="flex-1 flex flex-col overflow-y-auto mt-4 border border-slate-100 rounded-lg min-h-[30vh]">
+          {(tab === 'prompt' || tab === 'model') && existingRuns.length > 0 && (
+            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 flex items-center justify-between">
+              <div className="text-sm font-semibold text-blue-800">
+                请选择计算基准（即克隆哪个人工标注结果）：
+              </div>
+              <select
+                value={baseRunId}
+                onChange={e => setBaseRunId(e.target.value)}
+                className="border border-blue-200 bg-white rounded-md text-sm px-2 py-1 outline-none focus:ring-2 focus:ring-blue-500 max-w-[200px] truncate"
+              >
+                {existingRuns.map(r => (
+                  <option key={r.id} value={r.id}>
+                    {r.model} {r.name ? `(${r.name})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {loading ? (
             <div className="flex h-48 flex-col items-center justify-center text-sm text-slate-400">
               <Loader2 className="h-6 w-6 animate-spin text-blue-600 mb-2" />
               正在加载可选资源...
             </div>
           ) : tab === 'case' ? (
-            <div>
+            <div className="flex-1 overflow-y-auto">
               {filteredCases.length === 0 ? (
                 <div className="p-8 text-center text-sm text-slate-400">没有可选的追加 Cases</div>
               ) : (
@@ -386,7 +405,7 @@ export default function AppendModal({
               )}
             </div>
           ) : tab === 'model' ? (
-            <div>
+            <div className="flex-1 overflow-y-auto">
               {filteredModels.length === 0 ? (
                 <div className="p-8 text-center text-sm text-slate-400">没有可选的追加模型</div>
               ) : (
@@ -429,25 +448,7 @@ export default function AppendModal({
               )}
             </div>
           ) : (
-            <div className="flex flex-col h-full">
-              {existingRuns.length > 0 && (
-                <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 flex items-center justify-between">
-                  <div className="text-sm font-semibold text-blue-800">
-                    请选择计算基准（即克隆哪个人工标注结果）：
-                  </div>
-                  <select
-                    value={baseRunId}
-                    onChange={e => setBaseRunId(e.target.value)}
-                    className="border border-blue-200 bg-white rounded-md text-sm px-2 py-1 outline-none focus:ring-2 focus:ring-blue-500 max-w-[200px] truncate"
-                  >
-                    {existingRuns.map(r => (
-                      <option key={r.id} value={r.id}>
-                        {r.model} {r.name ? `(${r.name})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+            <div className="flex-1 overflow-y-auto">
               {filteredPrompts.length === 0 ? (
                 <div className="p-8 text-center text-sm text-slate-400">没有可选的追加 Prompt</div>
               ) : (
