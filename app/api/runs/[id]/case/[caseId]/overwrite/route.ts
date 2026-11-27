@@ -25,8 +25,14 @@ export async function POST(
     return NextResponse.json({ error: '缺少重测结果 result' }, { status: 400 });
   }
 
+  // 判断caseId是UUID格式(对应case_db_id)还是普通文本(对应case_id)
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const isUuid = uuidRegex.test(caseId);
+
   const item = await queryOne<{ id: string }>(
-    'select id from jotl97ayswo1_evaluation_run_items where run_id = $1 and case_id = $2 limit 1',
+    isUuid
+      ? 'select id from jotl97ayswo1_evaluation_run_items where run_id = $1 and case_db_id = $2 limit 1'
+      : 'select id from jotl97ayswo1_evaluation_run_items where run_id = $1 and case_id = $2 limit 1',
     [id, caseId]
   );
   if (!item) return NextResponse.json({ error: '该 run 下没有这个 case 的明细' }, { status: 404 });
