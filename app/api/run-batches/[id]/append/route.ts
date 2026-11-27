@@ -54,8 +54,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     const body = await request.json();
-    const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String).filter((id) => id && id !== 'null') : [];
-    const models = Array.isArray(body.models) ? body.models.map(String).filter((m) => m && m !== 'null') : [];
+    const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String).filter((id: string) => id && id !== 'null') : [];
+    const models = Array.isArray(body.models) ? body.models.map(String).filter((m: string) => m && m !== 'null') : [];
 
     if (caseIds.length === 0 && models.length === 0) {
       return NextResponse.json({ error: '请提供需要追加的 Case 或模型' }, { status: 400 });

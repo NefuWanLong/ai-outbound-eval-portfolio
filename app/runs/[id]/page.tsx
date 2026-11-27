@@ -322,10 +322,9 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   {run && (
     <button
       onClick={() => setShowAppendModal(true)}
-      className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition"
+      className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition"
     >
-      <Plus className="h-4 w-4" />
-      追加评测
+      <Plus className="h-4 w-4 shrink-0" />追加评测
     </button>
   )}
   <button onClick={() => loadDetail()} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white"><RefreshCcw className="h-4 w-4" />刷新</button>
