@@ -44,10 +44,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       [id]
     );
 
-    // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况）
+    // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况，并过滤掉没有用例数据的空 run）
     let existingRuns: any[] = [];
     try {
-      const runs = await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by started_at asc`, [id]);
+      const runs = await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid and testable_cases > 0 order by started_at asc`, [id]);
       existingRuns = runs.map(r => ({
         id: String(r.id),
         name: String(r.name || "未命名"),
@@ -55,7 +55,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       }));
     } catch (e: any) {
       if (e.message && e.message.includes('column "name" does not exist')) {
-        const runs = await queryRows(`select id, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by started_at asc`, [id]);
+        const runs = await queryRows(`select id, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid and testable_cases > 0 order by started_at asc`, [id]);
         existingRuns = runs.map(r => ({
           id: String(r.id),
           name: "未命名",
@@ -235,6 +235,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         [templateRunId]
       );
 
+      if (templateItems.length === 0) {
+        return NextResponse.json({ error: '所选的计算基准没有任何用例数据，无法进行克隆追加' }, { status: 400 });
+      }
+
       const caseDbIds = templateItems.map((ti) => ti.case_db_id ? String(ti.case_db_id) : '').filter(Boolean);
       const casesToRun = caseDbIds.length > 0
         ? await queryRows<Record<string, unknown>>(
@@ -386,6 +390,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
          where run_id = $1`,
         [templateRunId]
       );
+
+      if (templateItems.length === 0) {
+        return NextResponse.json({ error: '所选的计算基准没有任何用例数据，无法进行克隆追加' }, { status: 400 });
+      }
 
       const caseDbIds = templateItems.map((ti) => ti.case_db_id ? String(ti.case_db_id) : '').filter(Boolean);
       const casesToRun = caseDbIds.length > 0
