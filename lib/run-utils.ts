@@ -1990,7 +1990,9 @@ export async function checkStaleRun(runRow: Record<string, unknown>): Promise<St
   // 刚启动不久的 run 可能正在做首批 DB 写入（明细还没来得及标 running），给一段宽限期
   const startedMs = runRow.started_at ? new Date(String(runRow.started_at)).getTime() : 0;
   const ageMs = startedMs ? Date.now() - startedMs : Infinity;
-  const isStale = inFlight === 0 && pending > 0 && ageMs > STALE_GRACE_MS;
+  // 没有任何正在跑的明细，且（有 pending 未跑 或 因为插入失败导致压根没明细却被卡在 running）且超出宽限期，即为僵尸
+  // 注意：如果一个 run 正常结束且完全没 case（虽然不太可能），它 status 不会是 running，上面的 !isRunning 已拦截。
+  const isStale = inFlight === 0 && (pending > 0 || Number(runRow.total_cases || 0) > 0) && ageMs > STALE_GRACE_MS;
   return { isRunning, isStale, inFlight, pending };
 }
 

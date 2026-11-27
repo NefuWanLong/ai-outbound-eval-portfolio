@@ -47,7 +47,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况，并过滤掉没有用例数据的空 run）
     let existingRuns: any[] = [];
     try {
-      const runs = await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid and testable_cases > 0 order by started_at asc`, [id]);
+      const runs = await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs r where coalesce(matrix_batch_id, id) = $1::uuid and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0 order by started_at asc`, [id]);
       existingRuns = runs.map(r => ({
         id: String(r.id),
         name: String(r.name || "未命名"),
@@ -55,7 +55,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       }));
     } catch (e: any) {
       if (e.message && e.message.includes('column "name" does not exist')) {
-        const runs = await queryRows(`select id, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid and testable_cases > 0 order by started_at asc`, [id]);
+        const runs = await queryRows(`select id, model from jotl97ayswo1_evaluation_runs r where coalesce(matrix_batch_id, id) = $1::uuid and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0 order by started_at asc`, [id]);
         existingRuns = runs.map(r => ({
           id: String(r.id),
           name: "未命名",
@@ -100,7 +100,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     // 1. 查询该批次所有的 runs
     const runs = await queryRows<Record<string, unknown>>(
-      `select * from jotl97ayswo1_evaluation_runs r
+      `select r.*, (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) as item_count
+       from jotl97ayswo1_evaluation_runs r
        where coalesce(r.matrix_batch_id, r.id) = $1::uuid`,
       [id]
     );
@@ -249,7 +250,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       for (const newModel of models) {
         // 检查当前批次是否已经有该模型的运行
-        const modelExists = runs.some((r) => String(r.model) === newModel);
+        const modelExists = runs.some((r) => String(r.model) === newModel && Number(r.item_count) > 0);
         if (modelExists) continue;
 
         // 3.1 创建新 Run
@@ -410,7 +411,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         const promptExists = runs.some((r) =>
           String(r.model) === String(templateRun.model) &&
           String(r.prompt_id) === pId &&
-          (r.prompt_version_id ? String(r.prompt_version_id) : '') === (pvId || '')
+          (r.prompt_version_id ? String(r.prompt_version_id) : '') === (pvId || '') &&
+          Number(r.item_count) > 0
         );
         if (promptExists) continue;
 
