@@ -10,49 +10,72 @@ import {
 } from '@/lib/prompt-eval-types';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await guardMember(request);
-  if (denied) return denied;
+  try {
+    const denied = await guardMember(request);
+    if (denied) return denied;
 
-  const { id } = await params;
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!uuidRegex.test(id)) {
-    return NextResponse.json({ error: '无效的评测批次 ID' }, { status: 400 });
+    const { id } = await params;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRegex.test(id)) {
+      return NextResponse.json({ error: '无效的评测批次 ID' }, { status: 400 });
+    }
+
+    // 1. 查询所有的 models
+    const modelRows = await queryRows<{ model: string }>(
+      `select distinct model from jotl97ayswo1_evaluation_runs
+       where coalesce(matrix_batch_id, id) = $1::uuid`,
+      [id]
+    );
+
+    // 2. 查询所有的 case_db_id
+    const caseRows = await queryRows<{ case_db_id: string }>(
+      `select distinct case_db_id from jotl97ayswo1_evaluation_run_items
+       where run_id in (
+         select id from jotl97ayswo1_evaluation_runs
+         where coalesce(matrix_batch_id, id) = $1::uuid
+       )`,
+      [id]
+    );
+
+    // 3. 查询所有的 prompts
+    const promptRows = await queryRows<{ prompt_id: string; prompt_version_id: string | null }>(
+      `select distinct prompt_id, prompt_version_id from jotl97ayswo1_evaluation_runs
+       where coalesce(matrix_batch_id, id) = $1::uuid`,
+      [id]
+    );
+
+    // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况）
+    let existingRuns: any[] = [];
+    try {
+      const runs = await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by created_at asc`, [id]);
+      existingRuns = runs.map(r => ({
+        id: String(r.id),
+        name: String(r.name || "未命名"),
+        model: String(r.model)
+      }));
+    } catch (e: any) {
+      if (e.message && e.message.includes('column "name" does not exist')) {
+        const runs = await queryRows(`select id, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by created_at asc`, [id]);
+        existingRuns = runs.map(r => ({
+          id: String(r.id),
+          name: "未命名",
+          model: String(r.model)
+        }));
+      } else {
+        throw e;
+      }
+    }
+
+    return NextResponse.json({
+      existingModels: modelRows.map((r) => String(r.model)),
+      existingCases: caseRows.map((r) => r.case_db_id ? String(r.case_db_id) : '').filter(Boolean),
+      existingPrompts: promptRows.map(r => `${r.prompt_id}:${r.prompt_version_id || ''}`),
+      existingRuns
+    });
+  } catch (error: any) {
+    console.error('GET /api/run-batches/[id]/append error:', error);
+    return NextResponse.json({ error: error.message || '获取追加评测信息失败' }, { status: 500 });
   }
-
-  // 1. 查询所有的 models
-  const modelRows = await queryRows<{ model: string }>(
-    `select distinct model from jotl97ayswo1_evaluation_runs
-     where coalesce(matrix_batch_id, id) = $1::uuid`,
-    [id]
-  );
-
-  // 2. 查询所有的 case_db_id
-  const caseRows = await queryRows<{ case_db_id: string }>(
-    `select distinct case_db_id from jotl97ayswo1_evaluation_run_items
-     where run_id in (
-       select id from jotl97ayswo1_evaluation_runs
-       where coalesce(matrix_batch_id, id) = $1::uuid
-     )`,
-    [id]
-  );
-
-  // 3. 查询所有的 prompts
-  const promptRows = await queryRows<{ prompt_id: string; prompt_version_id: string | null }>(
-    `select distinct prompt_id, prompt_version_id from jotl97ayswo1_evaluation_runs
-     where coalesce(matrix_batch_id, id) = $1::uuid`,
-    [id]
-  );
-
-  return NextResponse.json({
-    existingModels: modelRows.map((r) => String(r.model)),
-    existingCases: caseRows.map((r) => r.case_db_id ? String(r.case_db_id) : '').filter(Boolean),
-    existingPrompts: promptRows.map(r => `${r.prompt_id}:${r.prompt_version_id || ''}`),
-    existingRuns: (await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by created_at asc`, [id])).map(r => ({
-      id: String(r.id),
-      name: String(r.name || "未命名"),
-      model: String(r.model)
-    }))
-  });
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
