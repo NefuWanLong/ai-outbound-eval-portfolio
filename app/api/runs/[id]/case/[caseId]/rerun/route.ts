@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
-import { queryOne, query } from '@/lib/db';
-import { runSingleCaseEvaluation, refreshRunCounts, toRunRecord } from '@/lib/run-utils';
+import { queryOne } from '@/lib/db';
+import { refreshRunCounts, mapRunItem } from '@/lib/run-utils';
 import { guardAdmin } from '@/lib/current-user';
-import { matchedToCode } from '@/lib/verdict';
 
 /**
  * 重新运行单个case，覆盖原有结果
@@ -27,8 +26,6 @@ export async function POST(
   );
   if (!run) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
 
-  const runRecord = toRunRecord(run);
-
   // 查询case的运行记录
   const item = await queryOne<Record<string, unknown>>(
     isUuid
@@ -42,76 +39,50 @@ export async function POST(
   );
   if (!item) return NextResponse.json({ error: '该 run 下没有这个 case 的明细' }, { status: 404 });
 
-  // 重新运行这个case
-  const result = await runSingleCaseEvaluation({
-    model: runRecord.model,
-    generatorModel: runRecord.generatorModel || '',
-    generatorSystemPrompt: '', // 会从prompt版本自动获取
-    generatorFieldVisibility: runRecord.generatorFieldVisibility,
-    judgeFieldVisibility: runRecord.judgeFieldVisibility,
-    judgeInputMaxChars: runRecord.judgeInputMaxChars,
-    useGenerator: runRecord.useGenerator,
-    systemPrompt: '', // 会从prompt版本自动获取
-    messages: [], // TODO: 需要从case获取
-    userPrompt: '',
-    originalText: '',
-    expectedBehavior: '',
-    problemTypes: [],
-    severity: null,
-    labelComment: null,
-    note: '',
-    reasoningEffort: runRecord.reasoningEffort,
-    retryCount: runRecord.retryCount,
+  // 第一步：调用single-case-eval重新运行
+  const evalResponse = await fetch(new URL('/api/runs/single-case-eval', request.url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      datasetId: run.dataset_id,
+      promptId: run.prompt_id,
+      promptVersionId: run.prompt_version_id,
+      caseId: item.case_db_id,
+      model: run.model,
+      generatorModel: run.generator_model || '',
+      useGenerator: run.use_generator !== false,
+      retryCount: run.retry_count ?? 1,
+      generatorFieldVisibility: run.generator_field_visibility || null,
+      judgeFieldVisibility: run.judge_field_visibility || null,
+      judgeInputMaxChars: run.judge_input_max_chars ?? null,
+    }),
   });
 
-  // 更新运行记录
-  const generatorOutput = result.generatorOutput != null ? String(result.generatorOutput) : null;
-  const judgeOutput = result.judgeOutput != null ? String(result.judgeOutput) : null;
-  const status = ['completed', 'failed', 'parse_failed'].includes(String(result.status)) ? String(result.status) : 'completed';
-  const verdictCode = status === 'failed' ? '!' : (result.verdictCode ?? (status === 'parse_failed' ? '!' : matchedToCode(result.matched === true ? true : result.matched === false ? false : null));
-  const matched = verdictCode === '1' ? true : verdictCode === '0' ? false : null;
+  const evalData = await evalResponse.json();
+  if (!evalResponse.ok) throw new Error(evalData.error || '重测失败');
 
-  await query(
-    `update jotl97ayswo1_evaluation_run_items set
-       raw_model_output = $3,
-       generator_output = $3,
-       generator_matched = $4,
-       judge_output = $5,
-       judge_score = $6,
-       judge_verdict = $12,
-       predicted_label = $3,
-       matched = $7,
-       status = $8,
-       latency_ms = $9,
-       retry_attempts = $10,
-       error_message = $11
-     where id = $2`,
-    [
-      item.id,
-      generatorOutput,
-      result.generatorMatched === true ? true : result.generatorMatched === false ? false : null,
-      judgeOutput,
-      typeof result.judgeScore === 'number' ? result.judgeScore : null,
-      matched,
-      status,
-      Number.isFinite(Number(result.latencyMs)) ? Math.round(Number(result.latencyMs)) : null,
-      Number.isFinite(Number(result.retryAttempts)) ? Math.round(Number(result.retryAttempts)) : 0,
-      result.errorMessage ? String(result.errorMessage) : null,
-      verdictCode,
-    ]
-  );
+  if (!evalData.result) {
+    return NextResponse.json({ error: '重测未返回结果' }, { status: 500 });
+  }
 
-  // 重算该run的统计数据
-  const updatedRun = await refreshRunCounts(runId);
+  // 第二步：调用overwrite接口覆盖结果
+  const overwriteResponse = await fetch(new URL(`/api/runs/${runId}/case/${caseId}/overwrite`, request.url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      result: evalData.result,
+    }),
+  });
 
-  const updatedItem = await queryOne<Record<string, unknown>>(
-    `select i.* from jotl97ayswo1_evaluation_run_items i where i.id = $1`,
-    [item.id]
-  );
+  const overwriteData = await overwriteResponse.json();
+  if (!overwriteResponse.ok) throw new Error(overwriteData.error || '覆盖结果失败');
+
+  // 刷新统计
+  await refreshRunCounts(runId);
 
   return NextResponse.json({
-    run: updatedRun,
-    item: updatedItem,
     success: true,
+    run: overwriteData.run,
+    item: overwriteData.item,
   });
 }
