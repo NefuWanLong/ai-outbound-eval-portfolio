@@ -67,7 +67,7 @@ export async function POST(
     }
 
     // 第二步：调用overwrite接口覆盖结果
-    const overwriteResponse = await fetch(new URL(`/api/runs/${runId}/case/${caseId}/overwrite`, request.url), {
+    const overwriteResponse = await fetch(new URL(`/api/runs/${runId}/case/${item.case_db_id}/overwrite`, request.url), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
