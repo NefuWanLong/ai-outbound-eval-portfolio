@@ -56,6 +56,8 @@ export default function AppendModal({
   const [selectedCases, setSelectedCases] = useState<Set<string>>(new Set());
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set());
   const [selectedPrompts, setSelectedPrompts] = useState<Set<string>>(new Set());
+  const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string }[]>([]);
+  const [baseRunId, setBaseRunId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
   // 加载候选数据
@@ -101,6 +103,12 @@ export default function AppendModal({
             finalExistingCases = finalExistingCases || appendInfoData.existingCases || [];
             finalExistingModels = finalExistingModels || appendInfoData.existingModels || [];
             finalExistingPrompts = finalExistingPrompts || appendInfoData.existingPrompts || [];
+            if (appendInfoData.existingRuns) {
+              setExistingRuns(appendInfoData.existingRuns);
+              if (appendInfoData.existingRuns.length > 0) {
+                setBaseRunId(appendInfoData.existingRuns[0].id);
+              }
+            }
           } else {
             throw new Error(appendInfoData.error || '加载已有测试数据失败');
           }
@@ -244,7 +252,8 @@ export default function AppendModal({
       const payload = {
         caseIds: tab === 'case' ? Array.from(selectedCases) : [],
         models: tab === 'model' ? Array.from(selectedModels) : [],
-        prompts: tab === 'prompt' ? Array.from(selectedPrompts) : []
+        prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
+        baseRunId: tab === 'prompt' ? baseRunId : undefined
       };
 
       const res = await fetch(`/api/run-batches/${batchKey}/append`, {
@@ -420,7 +429,25 @@ export default function AppendModal({
               )}
             </div>
           ) : (
-            <div>
+            <div className="flex flex-col h-full">
+              {existingRuns.length > 0 && (
+                <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 flex items-center justify-between">
+                  <div className="text-sm font-semibold text-blue-800">
+                    请选择计算基准（即克隆哪个人工标注结果）：
+                  </div>
+                  <select
+                    value={baseRunId}
+                    onChange={e => setBaseRunId(e.target.value)}
+                    className="border border-blue-200 bg-white rounded-md text-sm px-2 py-1 outline-none focus:ring-2 focus:ring-blue-500 max-w-[200px] truncate"
+                  >
+                    {existingRuns.map(r => (
+                      <option key={r.id} value={r.id}>
+                        {r.model} {r.name ? `(${r.name})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {filteredPrompts.length === 0 ? (
                 <div className="p-8 text-center text-sm text-slate-400">没有可选的追加 Prompt</div>
               ) : (

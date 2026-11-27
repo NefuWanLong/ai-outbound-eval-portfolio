@@ -46,7 +46,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   return NextResponse.json({
     existingModels: modelRows.map((r) => String(r.model)),
     existingCases: caseRows.map((r) => r.case_db_id ? String(r.case_db_id) : '').filter(Boolean),
-    existingPrompts: promptRows.map(r => `${r.prompt_id}:${r.prompt_version_id || ''}`)
+    existingPrompts: promptRows.map(r => `${r.prompt_id}:${r.prompt_version_id || ''}`),
+    existingRuns: (await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs where coalesce(matrix_batch_id, id) = $1::uuid order by created_at asc`, [id])).map(r => ({
+      id: String(r.id),
+      name: String(r.name || "未命名"),
+      model: String(r.model)
+    }))
   });
 }
 
@@ -80,7 +85,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: '未找到该评测批次' }, { status: 404 });
     }
 
-    const templateRun = runs[0];
+    const baseRunId = body.baseRunId ? String(body.baseRunId) : null;
+    let templateRun = runs[0];
+    if (baseRunId) {
+      const found = runs.find(r => String(r.id) === baseRunId);
+      if (found) templateRun = found;
+    }
 
     // 2. 如果是追加 Cases
     if (caseIds.length > 0) {
@@ -196,7 +206,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       // 查询模版 Run 所有的运行 items（以克隆/复用 generator_output）
       const templateItems = await queryRows<Record<string, unknown>>(
-        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_verdict_code, manual_reason
+        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment
          from jotl97ayswo1_evaluation_run_items
          where run_id = $1`,
         [templateRunId]
@@ -255,7 +265,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         for (const ti of templateItems) {
           await query(
             `insert into jotl97ayswo1_evaluation_run_items
-             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_verdict_code, manual_reason)
+             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment)
              values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9, $10)`,
             [
               newRunId,
@@ -266,8 +276,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               ti.raw_model_output,
               ti.generator_matched,
               ti.manual_verdict,
-              ti.manual_verdict_code,
-              ti.manual_reason
+              ti.manual_comment,
             ]
           );
         }
@@ -349,7 +358,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       // 查询模版 Run 所有的运行 items（以克隆/复用 generator_output 和 manual_verdict）
       const templateItems = await queryRows<Record<string, unknown>>(
-        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_verdict_code, manual_reason
+        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment
          from jotl97ayswo1_evaluation_run_items
          where run_id = $1`,
         [templateRunId]
@@ -414,7 +423,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         for (const ti of templateItems) {
           await query(
             `insert into jotl97ayswo1_evaluation_run_items
-             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_verdict_code, manual_reason)
+             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment)
              values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9, $10)`,
             [
               newRunId,
@@ -425,8 +434,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               ti.raw_model_output,
               ti.generator_matched,
               ti.manual_verdict,
-              ti.manual_verdict_code,
-              ti.manual_reason
+              ti.manual_comment,
             ]
           );
         }

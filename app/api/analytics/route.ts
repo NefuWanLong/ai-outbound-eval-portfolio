@@ -79,7 +79,7 @@ export async function GET(request: Request) {
     const runIds = rows.map((row) => String(row.id));
     const items = runIds.length
       ? await queryRows<Record<string, unknown>>(
-          `select i.run_id, i.status, i.matched, i.judge_verdict, i.judge_output,
+          `select i.run_id, i.status, i.matched, i.judge_verdict, i.judge_output, i.manual_verdict, i.manual_comment,
                   i.generator_output, i.raw_model_output, i.error_message,
                   r.use_generator,
                   c.target_turn ->> 'original_text' as original_text

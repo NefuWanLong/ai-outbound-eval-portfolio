@@ -213,7 +213,7 @@ export async function GET(request: Request) {
               i.status as item_status,
               i.matched,
               i.judge_verdict,
-              i.judge_output,
+              i.judge_output, i.manual_verdict, i.manual_comment,
               i.generator_output,
               i.raw_model_output,
               i.judge_score,
