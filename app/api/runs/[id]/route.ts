@@ -28,6 +28,26 @@ const RUN_DETAIL_SQL = `select
      left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
      where r.id = $1`;
 
+/**
+ * 数据集中未参与本次运行的 case 的展示映射（不含 messages 大字段，渲染列表足够）。
+ * 结构与 RunItemDetailData 对齐的部分字段：前端同一张表渲染，缺的判定字段自然显示为「-」。
+ */
+function mapUnparticipatedCase(row: Record<string, unknown>) {
+  const targetTurn = (row.target_turn || {}) as Record<string, unknown>;
+  return {
+    id: String(row.id),
+    caseId: String(row.sample_id),
+    severity: row.severity ? String(row.severity) : null,
+    problemTypes: Array.isArray(row.problem_types) ? (row.problem_types as unknown[]).map(String) : [],
+    labelComment: row.label_comment ? String(row.label_comment) : null,
+    expectedBehavior: row.expected_behavior ? String(row.expected_behavior) : null,
+    originalText: targetTurn.original_text ? String(targetTurn.original_text) : null,
+    userPrompt: targetTurn.user_prompt ? String(targetTurn.user_prompt) : null,
+    testable: row.testable === true,
+    caseStatus: row.status ? String(row.status) : null,
+  };
+}
+
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = await guardMember(request);
   if (denied) return denied;
@@ -72,6 +92,24 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     [id]
   );
 
+  // 数据集中存在、但未参与本次运行的 case（run 范围限定 / 数据集后来新增都会造成差集）。
+  // 只取轻量展示字段（不含 messages 大字段），供前端「未参与本次运行」筛选视图使用。
+  const unparticipatedCases = await queryRows<Record<string, unknown>>(
+    `select c.id, c.sample_id, c.severity, c.problem_types, c.label_comment,
+            c.expected_behavior, c.target_turn, c.testable, c.status
+     from jotl97ayswo1_cases c
+     where c.dataset_id = $2
+       and not exists (
+         select 1 from jotl97ayswo1_evaluation_run_items i
+         where i.run_id = $1 and i.case_db_id = c.id
+       )
+     order by
+       -- 与 run 明细一致的自然排序：把 sample_id 里每段数字提取成整型数组逐位比较
+       (select array_agg(m[1]::int) from regexp_matches(c.sample_id, '(\\d+)', 'g') m) asc,
+       c.sample_id asc`,
+    [id, run.dataset_id]
+  );
+
   const runRecord = toRunRecord(run);
   // 本 run 是否经过生成模型：判定「评判对象为空」（无可评对象）需要它
   const itemCtx = { useGenerator: runRecord.useGenerator };
@@ -94,6 +132,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       versionNote: run.version_note,
       versionCreatedAt: run.version_created_at,
       creatorName: run.creator_display_name ?? null,
+      // 数据集中未参与本次运行的 case（带总数，供筛选选项与统计展示）
+      unparticipatedCases: unparticipatedCases.map(mapUnparticipatedCase),
+      unparticipatedCount: unparticipatedCases.length,
     },
     items: items.map((row) => {
       const targetTurn = (row.target_turn || {}) as Record<string, unknown>;
