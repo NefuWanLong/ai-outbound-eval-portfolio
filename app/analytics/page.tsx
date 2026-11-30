@@ -349,8 +349,8 @@ export default function AnalyticsPage() {
 
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
-            {pagedBatches.map((b) => (
-              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={true} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} />
+            {pagedBatches.map((b, i) => (
+              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={i > 0} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} />
             ))}
             <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -482,8 +482,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
   const isMatrix = batch.runCount > 1;
   // 卡片内容可折叠：只有最新一个批次默认展开，其余批次默认收起
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
-  // 矩阵批次（多维度）默认用「按 Case」视角；单次运行没有横向对比意义，默认「按维度」
-  const [view, setView] = useState<'case' | 'dimension'>(problemsOnly ? 'case' : isMatrix ? 'case' : 'dimension');
+  const [view, setView] = useState<'case' | 'dimension'>('dimension');
 
   const [isEditing, setIsEditing] = useState(false);
   const [newName, setNewName] = useState(batch.name || '');
@@ -540,7 +539,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
   // 当切换到「按维度」视图时，默认展开任务的结果构成
   useEffect(() => {
     if (view === 'dimension') {
-      setExpanded(new Set(rows.map(r => r.runId)));
+      setExpanded(new Set(rows.length > 0 ? [rows[0].runId] : []));
     }
   }, [view, rows]);
 
@@ -635,22 +634,22 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
               <button
                 type="button"
                 onClick={() => {
-                  setView('case');
-                  if (collapsed) setCollapsed(false);
-                }}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${view === 'case' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-              >
-                <Grid3x3 className="h-3 w-3 shrink-0" />按 Case
-              </button>
-              <button
-                type="button"
-                onClick={() => {
                   setView('dimension');
                   if (collapsed) setCollapsed(false);
                 }}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${view === 'dimension' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
               >
                 <Rows3 className="h-3 w-3 shrink-0" />按维度
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setView('case');
+                  if (collapsed) setCollapsed(false);
+                }}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${view === 'case' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                <Grid3x3 className="h-3 w-3 shrink-0" />按 Case
               </button>
             </div>
           ) : null}
