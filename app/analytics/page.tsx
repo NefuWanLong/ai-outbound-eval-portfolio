@@ -602,8 +602,10 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="relative flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4">
-        <button
+      <div className="relative flex flex-wrap md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4 w-full">
+        {/* Left Side */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 md:pr-4">
+          <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
             aria-expanded={!collapsed}
@@ -663,21 +665,20 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
         {batch.datasetName ? <span className="text-xs text-slate-400 truncate max-w-[150px] lg:max-w-[250px]" title={batch.datasetName}>{batch.datasetName}</span> : null}
-        {/* 执行人（灰）：绝对定位锚在头部 50% 处居中——每行左右内容宽度不同，flex/mx-auto
-            会导致各行名字横向错位；固定锚点保证所有批次行严格垂直对齐。历史 run 无运行人时不展示 */}
-        {creators.length > 0 ? (
-          <span
-            className="pointer-events-none absolute left-1/2 hidden -translate-x-1/2 items-center gap-1 text-xs text-slate-400 md:inline-flex"
-            
-          >
-            <UserRound className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate max-w-[120px] lg:max-w-[200px]">
-              {creators.join('、')}
+        </div>
+        {/* 执行人（居中） */}
+        <div className="hidden md:flex items-center justify-center min-w-0">
+          {creators.length > 0 ? (
+            <span className="inline-flex items-center gap-1 text-xs text-slate-400 min-w-0">
+              <UserRound className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate max-w-[120px] lg:max-w-[200px]">
+                {creators.join('、')}
+              </span>
             </span>
-          </span>
-        ) : null}
+          ) : null}
+        </div>
         {/* 右侧操作按钮组 */}
-        <div className="ml-auto inline-flex items-center gap-1.5 shrink-0">
+        <div className="ml-auto md:ml-0 md:justify-self-end inline-flex flex-wrap items-center gap-1.5 shrink-0">
           {isMatrix ? (
             <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
               <button
