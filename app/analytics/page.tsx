@@ -144,6 +144,8 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingBatch, setPendingBatch] = useState<Batch | null>(null);
+  // 待删除的单条运行结果（批次内某一行）：与整批删除共用 ConfirmDialog，先设置谁就删谁
+  const [pendingRun, setPendingRun] = useState<RunRow | null>(null);
   const [appendBatch, setAppendBatch] = useState<Batch | null>(null);
   const [deletingKey, setDeletingKey] = useState('');
   const [pageSize, setPageSize] = useState(20);
@@ -252,25 +254,33 @@ export default function AnalyticsPage() {
     }
   }
 
+  // 删除入口二选一：pendingRun = 删批次内某一条运行结果；pendingBatch = 删整批。
+  // 同一时间只会有一个非空（各自按钮先设置待删对象再弹确认）。
+  const deletingRun = !!pendingRun;
+  const deleteTarget = pendingRun
+    ? { endpoint: `/api/runs/${pendingRun.runId}`, key: pendingRun.runId, batchKey: null as string | null, count: 1 }
+    : pendingBatch
+      ? { endpoint: `/api/run-batches/${pendingBatch.batchKey}`, key: pendingBatch.batchKey, batchKey: pendingBatch.batchKey as string | null, count: pendingBatch.runs.length }
+      : null;
+
   async function confirmDelete() {
-    const batch = pendingBatch;
-    if (!batch) return;
-    setDeletingKey(batch.batchKey);
+    const target = deleteTarget;
+    if (!target) return;
+    setDeletingKey(target.key);
     setError(null);
     try {
-      const single = batch.runs.length === 1;
-      const endpoint = single ? `/api/runs/${batch.runs[0].runId}` : `/api/run-batches/${batch.batchKey}`;
-      const res = await fetch(endpoint, { method: 'DELETE' });
+      const res = await fetch(target.endpoint, { method: 'DELETE' });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || '删除失败');
-      // 若删的正是当前查看的批次，回退到默认（最新批次）
-      if (batchView === batch.batchKey) setBatchView(null);
+      // 若删的正是当前查看的批次（含批次只剩一条被删光的情况），回退到默认（最新批次）
+      if (target.batchKey && batchView === target.batchKey) setBatchView(null);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : '删除失败');
     } finally {
       setDeletingKey('');
       setPendingBatch(null);
+      setPendingRun(null);
     }
   }
 
@@ -350,7 +360,7 @@ export default function AnalyticsPage() {
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
             {pagedBatches.map((b, i) => (
-              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={i > 0} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} />
+              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={i > 0} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onDeleteRun={(run) => setPendingRun(run)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} />
             ))}
             <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -388,15 +398,19 @@ export default function AnalyticsPage() {
       </section>
 
       <ConfirmDialog
-        open={!!pendingBatch}
+        open={!!deleteTarget}
         title="删除运行记录"
-        message={pendingBatch && pendingBatch.runs.length > 1
-          ? <>确认删除该批次的 <span className="font-semibold text-slate-900">{pendingBatch.runs.length}</span> 条运行记录？</>
-          : <>确认删除这条运行记录？</>}
+        message={pendingRun ? (
+          <>确认删除 <span className="font-semibold text-slate-900">{pendingRun.promptName}</span> 在 <span className="font-semibold text-slate-900">{pendingRun.model}</span> 上的这条运行结果？</>
+        ) : pendingBatch && pendingBatch.runs.length > 1 ? (
+          <>确认删除该批次的 <span className="font-semibold text-slate-900">{pendingBatch.runs.length}</span> 条运行记录？</>
+        ) : (
+          <>确认删除这条运行记录？</>
+        )}
         detail="此操作不可恢复。"
         loading={!!deletingKey}
         onConfirm={confirmDelete}
-        onCancel={() => { if (!deletingKey) setPendingBatch(null); }}
+        onCancel={() => { if (!deletingKey) { setPendingBatch(null); setPendingRun(null); } }}
       />
 
       <AppendModal
@@ -478,7 +492,7 @@ function ResultBreakdown({ run }: { run: RunRow }) {
 // 单个批次卡片：批次头 + 两种视图
 // - 按 Case（默认）：单个 case 为行，横向铺开各维度是否通过（回答「这个 case 在哪些维度上有问题」）
 // - 按维度：维度（Prompt × 模型）为行，看该维度的整体通过率
-function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRenameSuccess, onAppendClick, promptId = '', model = '', problemsOnly = false }: { batch: Batch; defaultCollapsed?: boolean; deleting: boolean; onDelete: () => void; onRenameSuccess?: () => void; onAppendClick: (batch: Batch) => void; promptId?: string; model?: string; problemsOnly?: boolean }) {
+function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDeleteRun, onRenameSuccess, onAppendClick, promptId = '', model = '', problemsOnly = false }: { batch: Batch; defaultCollapsed?: boolean; deleting: boolean; onDelete: () => void; onDeleteRun: (run: RunRow) => void; onRenameSuccess?: () => void; onAppendClick: (batch: Batch) => void; promptId?: string; model?: string; problemsOnly?: boolean }) {
   const isMatrix = batch.runCount > 1;
   // 卡片内容可折叠：只有最新一个批次默认展开，其余批次默认收起
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
@@ -772,14 +786,25 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onRena
                     <td className="px-5 py-3 text-right text-violet-600 tabular-nums" title={runFailedTitle(r)}>{r.runFailed}</td>
                     <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
                     <td className="px-5 py-3 text-right">
-                      <Link
-                        href={`/runs/${r.runId}`}
-                        prefetch
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
-                      >
-                        查看详情<ExternalLink className="h-3 w-3" />
-                      </Link>
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          href={`/runs/${r.runId}`}
+                          prefetch
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
+                        >
+                          查看详情<ExternalLink className="h-3 w-3" />
+                        </Link>
+                        {/* 删除单条运行结果：只删这一行（run + 明细级联清掉），批次里其他结果不受影响 */}
+                        <button
+                          onClick={(e) => { e.stopPropagation(); onDeleteRun(r); }}
+                          disabled={deleting}
+                          title="删除这条运行结果"
+                          className="inline-flex items-center rounded-lg border border-rose-200 bg-white px-2 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+                        >
+                          <Trash2 className={`h-3 w-3 ${deleting ? 'animate-pulse' : ''}`} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                   {isOpen ? (
