@@ -1325,10 +1325,31 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           genAttempts = genRetry.attempts;
           generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, originalText) : null;
         }
+      } else {
+        // 直接评测模式（useGenerator=false）：追加评测克隆来的 generator_output 是
+        // 基准 run 的原始回复快照，就是本 run 的评判对象，保持原样即可，不能当成
+        // 「第一步输出」重算或覆盖。评判对象直接用这个克隆值（没有克隆才用 original_text），
+        // 且克隆值要继续传给 buildJudgeInput / 结算 UPDATE，保证明细里原始回复不丢。
+        const cloned = await queryOne<Record<string, unknown>>(
+          `select generator_output, raw_model_output
+           from jotl97ayswo1_evaluation_run_items
+           where run_id = $1 and case_db_id = $2`,
+          [runId, item.id]
+        );
+        const clonedOutput = cloned
+          ? (cloned.generator_output != null ? String(cloned.generator_output) : (cloned.raw_model_output != null ? String(cloned.raw_model_output) : null))
+          : null;
+        if (clonedOutput != null) {
+          generatorOutput = clonedOutput;
+          generatorMatched = computeTextMatch(clonedOutput, originalText);
+        }
       }
 
-      // 评判对象：经过生成模型 = 第一步输出；否则 = case 错误轮次输出（original_text）
-      const evaluatedOutput = useGenerator ? (generatorOutput || '') : originalText;
+      // 评判对象：经过生成模型 = 第一步输出；直接评测模式有克隆快照时 = 快照本身，
+      // 都没有才回退 case 错误轮次输出（original_text）
+      const evaluatedOutput = (useGenerator || generatorOutput != null)
+        ? (generatorOutput || '')
+        : originalText;
 
       // 第一步完成后若用户已点停止：不再发起第二步评测，直接把该 case 标为跳过
       if (await isRunCancelled(runId)) {
@@ -1514,6 +1535,13 @@ export interface SingleCaseEvaluationInput {
   judgeInputMaxChars?: number | null;
   /** 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出；不传默认 true） */
   useGenerator?: boolean | null;
+  /**
+   * 直接评测模式（useGenerator=false）预置的评判对象：追加评测克隆基准 run 的原始回复快照。
+   * 有值时直接当第一步输出用（不再评 case 原文），为空/不传时回退评 original_text。
+   */
+  prefilledGeneratorOutput?: string | null;
+  /** 与 prefilledGeneratorOutput 配套的文本比对结果（克隆时带过来的，仅参考展示） */
+  prefilledGeneratorMatched?: boolean | null;
   /** 第二步评测模型 system prompt */
   systemPrompt: string;
   messages: ChatMessage[];
@@ -1590,7 +1618,17 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   let genLatency = 0;
   let genAttempts = 0;
 
-  if (useGenerator) {
+  if (input.prefilledGeneratorOutput != null) {
+    // 预置复用（追加评测克隆基准 run 的生成结果 / 直接评测的原始回复快照）：
+    // 有克隆结果就直接用，绝不重新调用生成模型——追加的模型只重新评测（产品确认口径），
+    // 也保证重跑不会因生成调用失败把克隆结果抹掉（线上「原始回复缺失」的根因之一）。
+    // 结算 UPDATE 会把 generatorOutput 写回 generator_output / raw_model_output / predicted_label，
+    // 所以这里必须赋值而不是保持 null。
+    generatorOutput = input.prefilledGeneratorOutput;
+    generatorMatched = input.prefilledGeneratorMatched != null
+      ? input.prefilledGeneratorMatched
+      : (generatorOutput.trim() ? computeTextMatch(generatorOutput, input.originalText) : null);
+  } else if (useGenerator) {
     // 开场白 case（无历史对话、无本轮用户输入）：模型 API 必然 400，直接落失败不再调用
     if (generatorMessages.length === 0) {
       return {
@@ -1626,8 +1664,11 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     genAttempts = genRetry.attempts;
   }
 
-  // 评判对象：经过生成模型 = 第一步输出；否则 = case 错误轮次输出（original_text）
-  const evaluatedOutput = useGenerator ? (generatorOutput || '') : input.originalText;
+  // 评判对象：有预置快照 = 快照本身（克隆来的生成结果 / 原始回复）；经过生成模型 = 第一步输出；
+  // 都没有（直接评测且无快照）= case 错误轮次输出（original_text）
+  const evaluatedOutput = (input.prefilledGeneratorOutput != null || useGenerator)
+    ? (generatorOutput || '')
+    : input.originalText;
 
   // ── 第二步：评审 ──
   const judgeInput = buildJudgeInput(
@@ -1847,6 +1888,20 @@ export async function rerunRunItem(runRow: Record<string, unknown>, item: Record
   const messages = (caseRow.messages || []) as DialogueMessage[];
   const originalText = targetTurn.original_text || '';
 
+  // 重跑前的预置结果快照：追加评测克隆来的生成结果（两步模式）或基准 run 的原始回复（直接评测模式）。
+  // 必须先取出来传给 runSingleCaseEvaluation 复用，否则结算 UPDATE 会用 null 把它抹掉
+  // （线上 bug：追加的模型 run 重跑后「原始回复缺失」）。有预置结果时重跑只重新评测，
+  // 不重新生成——与追加时的「只评新模型」口径一致。
+  const prefilled = await queryOne<{ generator_output: string | null; raw_model_output: string | null; generator_matched: boolean | null }>(
+    `select generator_output, raw_model_output, generator_matched
+     from jotl97ayswo1_evaluation_run_items where id = $1`,
+    [itemId]
+  );
+  const prefilledGeneratorOutput = prefilled?.generator_output != null
+    ? String(prefilled.generator_output)
+    : (prefilled?.raw_model_output != null ? String(prefilled.raw_model_output) : null);
+  const prefilledGeneratorMatched = prefilled?.generator_matched != null ? prefilled.generator_matched : null;
+
   // 先把明细标成 running：重跑期间前端刷新页面能看到「运行中」而不是旧结果，
   // 也让「运行所有失败 case」期间的进度统计（progress 接口）能算上它。
   await query(
@@ -1881,6 +1936,10 @@ export async function rerunRunItem(runRow: Record<string, unknown>, item: Record
       note: targetTurn.note || '',
       reasoningEffort: (runRow.reasoning_effort as ReasoningEffort | null) ?? null,
       retryCount: Number(runRow.retry_count) || 1,
+      // 预置复用：克隆来的生成结果（两步模式）/ 原始回复快照（直接评测模式）作为评判对象，
+      // 重跑只重新评测不重新生成；为 null 时（本来就没有克隆数据）回退各模式的默认口径
+      prefilledGeneratorOutput: prefilledGeneratorOutput,
+      prefilledGeneratorMatched: prefilledGeneratorMatched,
     });
   } catch (error) {
     // 评测过程中抛了未预期异常：不能让明细永远停在 running（那会变成又一个僵尸明细），
