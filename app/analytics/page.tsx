@@ -118,15 +118,28 @@ function accuracyTone(value: number | null | undefined) {
   return 'text-rose-600';
 }
 
-function AccuracyBar({ value }: { value: number | null | undefined }) {
-  const pct = value === null || value === undefined ? 0 : Math.round(value * 100);
-  const color = value === null || value === undefined ? 'bg-slate-200' : value >= 0.85 ? 'bg-emerald-500' : value >= 0.6 ? 'bg-amber-500' : 'bg-rose-500';
+function AccuracyBar({ run }: { run: RunRow }) {
+  const { accuracy, matched, mismatched, undecided, unscorable, runFailed } = run;
+  const total = matched + mismatched + undecided + unscorable + runFailed;
+  if (total === 0) {
+    return <span className="text-slate-300">-</span>;
+  }
+  
+  const pct = (val: number) => (val / total) * 100;
+  const tooltip = `1 · 通过: ${matched}\n0 · 不通过: ${mismatched}\n-1 · 无法判断: ${undecided}\n/ · 无法评测: ${unscorable}\n! · 运行失败: ${runFailed}`;
+  
   return (
-    <div className="flex items-center gap-2">
-      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
-        <div className={`h-full rounded-full ${color}`} style={{ width: `${pct}%` }} />
+    <div className="flex items-center gap-2 justify-end" title={tooltip}>
+      <div className="flex h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
+        {matched > 0 && <div className="h-full bg-emerald-500" style={{ width: `${pct(matched)}%` }} />}
+        {mismatched > 0 && <div className="h-full bg-rose-500" style={{ width: `${pct(mismatched)}%` }} />}
+        {undecided > 0 && <div className="h-full bg-amber-400" style={{ width: `${pct(undecided)}%` }} />}
+        {unscorable > 0 && <div className="h-full bg-slate-400" style={{ width: `${pct(unscorable)}%` }} />}
+        {runFailed > 0 && <div className="h-full bg-violet-500" style={{ width: `${pct(runFailed)}%` }} />}
       </div>
-      <span className={`w-12 text-right text-xs font-bold tabular-nums ${accuracyTone(value)}`}>{formatAccuracy(value)}</span>
+      <span className={`w-12 text-right text-xs font-bold tabular-nums ${accuracyTone(accuracy)}`}>
+        {formatAccuracy(accuracy)}
+      </span>
     </div>
   );
 }
@@ -710,25 +723,20 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
               <th className="px-5 py-3">Prompt</th>
               <th className="px-5 py-3">模型</th>
               <th className="px-5 py-3">运行人</th>
-              <th className="px-5 py-3">通过率</th>
-              <th className="px-5 py-3">评测模型准确率</th>
-              <th className="px-5 py-3 text-right">1 · 通过</th>
-              <th className="px-5 py-3 text-right">0 · 不通过</th>
-              <th className="px-5 py-3 text-right">-1 · 无法判断</th>
-              <th className="px-5 py-3 text-right">/ · 无法评测</th>
-              <th className="px-5 py-3 text-right">! · 运行失败</th>
+              <th className="px-5 py-3 text-right">通过率 / 判定分布</th>
+              <th className="px-5 py-3 text-right">评测模型准确率</th>
               <th className="px-5 py-3 text-right">评测次数</th>
-              <th className="px-5 py-3 text-right">操作</th>
+              <th className="sticky right-0 bg-white px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10">操作</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="text-xs text-slate-700">
             {rows.map((r) => {
               const isOpen = expanded.has(r.runId);
               return (
                 <React.Fragment key={r.runId}>
                   <tr
                     onClick={() => toggle(r.runId)}
-                    className={`cursor-pointer border-b border-slate-50 last:border-0 ${isOpen ? 'bg-blue-50/30' : 'hover:bg-slate-50/60'}`}
+                    className={`group cursor-pointer border-b border-slate-50 last:border-0 ${isOpen ? 'bg-blue-50/30' : 'hover:bg-slate-50/60'}`}
                   >
                     <td className="px-2 py-3 text-center">
                       <button
@@ -766,29 +774,20 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                       )}
                     </td>
                     <td className="px-5 py-3">
-                      <AccuracyBar value={r.accuracy} />
+                      <AccuracyBar run={r} />
                     </td>
-                    <td className="px-5 py-3">
+                    <td className="px-5 py-3 text-right">
                       {r.manualAccuracy !== null ? (
-                        <div className="flex items-center" title="评测模型判定准确率（已核验 cases 一致率）">
+                        <div className="flex items-center justify-end" title="评测模型判定准确率（已核验 cases 一致率）">
                           <span className="rounded bg-blue-50 text-blue-600 font-semibold px-2 py-0.5 text-xs">{formatAccuracy(r.manualAccuracy)}</span>
                         </div>
                       ) : (
                         <span className="text-slate-300">-</span>
                       )}
                     </td>
-                    <td className="px-5 py-3 text-right font-semibold text-emerald-600 tabular-nums">
-                      {r.matched}
-                    </td>
-                    <td className="px-5 py-3 text-right font-semibold text-rose-600 tabular-nums">
-                      {r.mismatched}
-                    </td>
-                    <td className="px-5 py-3 text-right font-semibold text-amber-600 tabular-nums">{r.undecided}</td>
-                    <td className="px-5 py-3 text-right text-slate-400 tabular-nums" title={unscorableTitle(r)}>{r.unscorable}</td>
-                    <td className="px-5 py-3 text-right text-violet-600 tabular-nums" title={runFailedTitle(r)}>{r.runFailed}</td>
                     <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
-                    <td className="px-5 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
+                    <td className={`sticky right-0 px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10 ${isOpen ? 'bg-blue-50' : 'bg-white group-hover:bg-slate-50'}`}>
+                      <div className="inline-flex items-center justify-end gap-1.5 w-full">
                         <Link
                           href={`/runs/${r.runId}`}
                           prefetch
@@ -812,7 +811,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                   {isOpen ? (
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
-                      <td colSpan={12} className="px-5 py-4">
+                      <td colSpan={7} className="px-5 py-4">
                         <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（1 / 0 / -1 / / / !；`/` 与 `!` 的原因明细悬浮对应列表列可看）</div>
                         <ResultBreakdown run={r} />
                       </td>
