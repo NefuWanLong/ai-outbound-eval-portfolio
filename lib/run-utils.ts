@@ -1235,18 +1235,23 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       let genAttempts = 0;
 
       if (useGenerator) {
-        // 检查是否已有预置的生成结果（追加模型时从其他模型复用）
+        // 检查是否已有预置的生成结果（追加评测克隆基准 run 明细时带过来的）：
+        // 有结果就直接复用，只跑第二步评测模型，绝不重新调用生成模型。
+        // 两列写库时始终同值；兼容历史数据里只有 raw_model_output 非空的克隆行。
         const prefilled = await queryOne<Record<string, unknown>>(
           `select generator_output, raw_model_output, generator_matched
            from jotl97ayswo1_evaluation_run_items
            where run_id = $1 and case_db_id = $2`,
           [runId, item.id]
         );
-        if (prefilled && prefilled.generator_output != null) {
-          generatorOutput = String(prefilled.generator_output);
+        if (prefilled && (prefilled.generator_output != null || prefilled.raw_model_output != null)) {
+          generatorOutput = String(prefilled.generator_output ?? prefilled.raw_model_output);
           generatorLatency = 0;
           genAttempts = 0;
-          generatorMatched = prefilled.generator_matched as boolean | null;
+          // 克隆行可能没有带 matched（历史只有 raw_model_output 的形态）：按本次 run 的匹配规则补算
+          generatorMatched = prefilled.generator_matched != null
+            ? (prefilled.generator_matched as boolean | null)
+            : (generatorOutput.trim() ? computeTextMatch(generatorOutput, originalText) : null);
         } else if (generatorMessages.length === 0) {
           await query(
             `update jotl97ayswo1_evaluation_run_items
@@ -1256,67 +1261,70 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           );
           throttledRefresh.schedule();
           return;
-        }
-        let genRetry: { ok: true; value: EvaluateResponse; attempts: number } | { ok: false; error: unknown; attempts: number };
-        if (input.generationCache) {
-          // 矩阵批次共享生成：同一生成配置 + case 只生成一次，多个评测模型复用同一份回复。
-          // 共享生成不带 run 级 shouldAbort——单个 run 停止不应中止整批共享生成，
-          // run 级停止由生成前后的 isRunCancelled 检查点处理。
-          const shared = await getSharedGeneration(
-            input.generationCache,
-            generationCacheKey(input, item),
-            () => runEvaluation({
-              model: input.generatorModel,
-              systemPrompt: resolveGeneratorSystemPrompt(input),
-              messages: generatorMessages,
-              reasoningEffort: input.reasoningEffort || undefined,
-            }),
-            input.retryCount
-          );
-          genRetry = shared.ok
-            ? { ok: true, value: { model: input.generatorModel, rawModelOutput: shared.value.output, latencyMs: shared.value.latencyMs }, attempts: shared.value.attempts }
-            : { ok: false, error: shared.error, attempts: shared.attempts };
         } else {
-          genRetry = await runWithRetry(
-            () => runEvaluation({
-              model: input.generatorModel,
-              systemPrompt: resolveGeneratorSystemPrompt(input),
-              messages: generatorMessages,
-              reasoningEffort: input.reasoningEffort || undefined,
-              shouldAbort: cancelProbe,
-            }),
-            input.retryCount,
-            onRetry
-          );
-        }
+          // 没有预置结果才真正发起生成调用；预置命中时不进这里，
+          // 直接带着克隆的生成结果进入第二步评测（延迟=0、生成次数=0）。
+          let genRetry: { ok: true; value: EvaluateResponse; attempts: number } | { ok: false; error: unknown; attempts: number };
+          if (input.generationCache) {
+            // 矩阵批次共享生成：同一生成配置 + case 只生成一次，多个评测模型复用同一份回复。
+            // 共享生成不带 run 级 shouldAbort——单个 run 停止不应中止整批共享生成，
+            // run 级停止由生成前后的 isRunCancelled 检查点处理。
+            const shared = await getSharedGeneration(
+              input.generationCache,
+              generationCacheKey(input, item),
+              () => runEvaluation({
+                model: input.generatorModel,
+                systemPrompt: resolveGeneratorSystemPrompt(input),
+                messages: generatorMessages,
+                reasoningEffort: input.reasoningEffort || undefined,
+              }),
+              input.retryCount
+            );
+            genRetry = shared.ok
+              ? { ok: true, value: { model: input.generatorModel, rawModelOutput: shared.value.output, latencyMs: shared.value.latencyMs }, attempts: shared.value.attempts }
+              : { ok: false, error: shared.error, attempts: shared.attempts };
+          } else {
+            genRetry = await runWithRetry(
+              () => runEvaluation({
+                model: input.generatorModel,
+                systemPrompt: resolveGeneratorSystemPrompt(input),
+                messages: generatorMessages,
+                reasoningEffort: input.reasoningEffort || undefined,
+                shouldAbort: cancelProbe,
+              }),
+              input.retryCount,
+              onRetry
+            );
+          }
 
-        if (!genRetry.ok) {
-          // 限流队列里被「停止运行」中止：算跳过，不算失败
-          if (genRetry.error instanceof RunCancelledDuringQueueError) {
+          if (!genRetry.ok) {
+            // 限流队列里被「停止运行」中止：算跳过，不算失败
+            if (genRetry.error instanceof RunCancelledDuringQueueError) {
+              await query(
+                `update jotl97ayswo1_evaluation_run_items
+                 set status = 'skipped', error_message = $3, retry_attempts = $4
+                 where run_id = $1 and case_db_id = $2`,
+                [runId, item.id, genRetry.error.message, genRetry.attempts]
+              );
+              throttledRefresh.schedule();
+              return;
+            }
+            const message = genRetry.error instanceof Error ? genRetry.error.message : 'Generator model API failed';
             await query(
               `update jotl97ayswo1_evaluation_run_items
-               set status = 'skipped', error_message = $3, retry_attempts = $4
+               set status = 'failed', error_message = $3, retry_attempts = $4, judge_verdict = '!'
                where run_id = $1 and case_db_id = $2`,
-              [runId, item.id, genRetry.error.message, genRetry.attempts]
+              [runId, item.id, `第一步生成失败: ${message}`, genRetry.attempts]
             );
             throttledRefresh.schedule();
             return;
           }
-          const message = genRetry.error instanceof Error ? genRetry.error.message : 'Generator model API failed';
-          await query(
-            `update jotl97ayswo1_evaluation_run_items
-             set status = 'failed', error_message = $3, retry_attempts = $4, judge_verdict = '!'
-             where run_id = $1 and case_db_id = $2`,
-            [runId, item.id, `第一步生成失败: ${message}`, genRetry.attempts]
-          );
-          throttledRefresh.schedule();
-          return;
-        }
 
-        generatorOutput = genRetry.value.rawModelOutput || '';
-        generatorLatency = genRetry.value.latencyMs || 0;
-        genAttempts = genRetry.attempts;
-        generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, originalText) : null;
+          generatorOutput = genRetry.value.rawModelOutput || '';
+          generatorLatency = genRetry.value.latencyMs || 0;
+          genAttempts = genRetry.attempts;
+          generatorMatched = generatorOutput.trim() ? computeTextMatch(generatorOutput, originalText) : null;
+        }
       }
 
       // 评判对象：经过生成模型 = 第一步输出；否则 = case 错误轮次输出（original_text）

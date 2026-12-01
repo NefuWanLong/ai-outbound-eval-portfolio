@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { query, queryOne, queryRows } from '@/lib/db';
 import { guardMember } from '@/lib/current-user';
-import { processEvaluationRun } from '@/lib/run-utils';
+import { processEvaluationRun, type GenerationCache } from '@/lib/run-utils';
 import {
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
@@ -127,7 +127,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         return NextResponse.json({ error: '未找到符合条件的候选 Cases' }, { status: 400 });
       }
 
-      // 对于批次内的每一个 Run，将尚未包含的 Case 追加进去
+      // 对于批次内的每一个 Run，将尚未包含的 Case 追加进去。
+      // 同一批次共享生成缓存：同一生成配置 + case 只生成一次，
+      // 多个评测模型 run 复用同一份生成结果（延用生成模型结果，只对评测模型追加）。
+      const generationCache: GenerationCache = new Map();
       for (const run of runs) {
         const runId = String(run.id);
 
@@ -215,6 +218,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           concurrency: Number(run.concurrency),
           retryCount: Number(run.retry_count),
           reasoningEffort: run.reasoning_effort as any,
+          generationCache,
         };
 
         // 启动后台处理
