@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import { Ban, Check, CheckCircle2, CircleHelp, Copy, Play, RefreshCcw, ServerCrash, Sparkles, Upload, XCircle } from 'lucide-react';
 import { serializeYamlSample } from '@/lib/case-utils';
-import { JUDGE_VERDICT_CODES, RUN_FAILED_REASON_META, UNSCORABLE_REASON_META, VERDICT_META, matchedToCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
+import { JUDGE_VERDICT_CODES, RUN_FAILED_REASON_META, UNSCORABLE_REASON_META, VERDICT_META, matchedToCode, isDecisiveCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
 import { Select } from '@/components/Select';
 import {
   describeGeneratorFieldVisibility,
@@ -789,10 +789,11 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
   }, [item.id, item.manualVerdictCode, item.manualComment]);
 
   if (!runId) return null;
+  if (item.status === 'skipped') return null;
 
   const aiCode = item.aiVerdictCode || itemVerdictCode(item);
   const isCorrectSelected = verdict !== null && verdict === aiCode;
-  const isIncorrectSelected = verdict !== null && verdict !== aiCode;
+  const isIncorrectSelected = verdict !== null && verdict === (aiCode === '1' ? '0' : '1');
 
   const hasChanges = verdict !== (item.manualVerdictCode || null) || comment !== (item.manualComment || '');
 
@@ -881,39 +882,78 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
         <div>
           <label className="block text-xs font-bold text-slate-500 mb-2">核查模型评测结论是否正确</label>
           <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setVerdict(aiCode);
-                setSuccess(false);
-              }}
-              className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
-                isCorrectSelected
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 ring-2 ring-emerald-600/10 ring-offset-1 font-bold shadow-sm'
-                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
-              }`}
-            >
-              <CheckCircle2 className={`h-5 w-5 mb-1 ${isCorrectSelected ? 'text-emerald-600' : 'text-slate-400'}`} />
-              <span className="text-sm font-bold">正确</span>
-              <span className="text-[10px] text-slate-400 mt-0.5">模型判定正确</span>
-            </button>
+            {isDecisiveCode(aiCode) ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerdict(aiCode);
+                    setSuccess(false);
+                  }}
+                  className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
+                    isCorrectSelected
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700 ring-2 ring-emerald-600/10 ring-offset-1 font-bold shadow-sm'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <CheckCircle2 className={`h-5 w-5 mb-1 ${isCorrectSelected ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  <span className="text-sm font-bold">正确</span>
+                  <span className="text-[10px] text-slate-400 mt-0.5">模型判定正确</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setVerdict(aiCode === '1' ? '0' : '1');
-                setSuccess(false);
-              }}
-              className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
-                isIncorrectSelected
-                  ? 'bg-rose-50 border-rose-200 text-rose-600 ring-2 ring-rose-500/10 ring-offset-1 font-bold shadow-sm'
-                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
-              }`}
-            >
-              <XCircle className={`h-5 w-5 mb-1 ${isIncorrectSelected ? 'text-rose-500' : 'text-slate-400'}`} />
-              <span className="text-sm font-bold">错误</span>
-              <span className="text-[10px] text-slate-400 mt-0.5">模型判定错误并纠偏</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerdict(aiCode === '1' ? '0' : '1');
+                    setSuccess(false);
+                  }}
+                  className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
+                    isIncorrectSelected
+                      ? 'bg-rose-50 border-rose-200 text-rose-600 ring-2 ring-rose-500/10 ring-offset-1 font-bold shadow-sm'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <XCircle className={`h-5 w-5 mb-1 ${isIncorrectSelected ? 'text-rose-500' : 'text-slate-400'}`} />
+                  <span className="text-sm font-bold">错误</span>
+                  <span className="text-[10px] text-slate-400 mt-0.5">模型判定错误并纠偏</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerdict('1');
+                    setSuccess(false);
+                  }}
+                  className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
+                    verdict === '1'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700 ring-2 ring-emerald-600/10 ring-offset-1 font-bold shadow-sm'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <CheckCircle2 className={`h-5 w-5 mb-1 ${verdict === '1' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  <span className="text-sm font-bold">应该是「通过」</span>
+                  <span className="text-[10px] text-slate-400 mt-0.5">人工纠偏为通过</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerdict('0');
+                    setSuccess(false);
+                  }}
+                  className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
+                    verdict === '0'
+                      ? 'bg-rose-50 border-rose-200 text-rose-600 ring-2 ring-rose-500/10 ring-offset-1 font-bold shadow-sm'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <XCircle className={`h-5 w-5 mb-1 ${verdict === '0' ? 'text-rose-500' : 'text-slate-400'}`} />
+                  <span className="text-sm font-bold">应该是「不通过」</span>
+                  <span className="text-[10px] text-slate-400 mt-0.5">人工纠偏为不通过</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
