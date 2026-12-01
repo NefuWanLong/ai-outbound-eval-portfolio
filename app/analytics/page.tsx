@@ -525,9 +525,15 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
       setUpdatingName(false);
     }
   };
-  // 批次内 run：先按 Prompt 名排序，再按模型名
+  // 批次内 run：默认按「评测模型准确率」降序（未计算出准确率的排在最后），同准确率时再按 Prompt 名 / 版本 / 模型名
   const rows = useMemo(() => {
     return [...batch.runs].sort((a, b) => {
+      const aa = a.manualAccuracy;
+      const bb = b.manualAccuracy;
+      if (aa != null && bb != null && aa !== bb) return bb - aa;
+      // 只有一方有准确率：有值的排前面
+      if (aa != null && bb == null) return -1;
+      if (aa == null && bb != null) return 1;
       const p = comparePromptName(a.promptName, b.promptName);
       if (p !== 0) return p;
       // 同一 Prompt 单元内按版本号倒序（如 2.0 在 1.0 前）
