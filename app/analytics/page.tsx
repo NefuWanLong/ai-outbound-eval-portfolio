@@ -602,9 +602,9 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="relative flex flex-wrap md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4 w-full">
+      <div className="relative flex flex-wrap md:flex-nowrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-5 py-4 w-full">
         {/* Left Side */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 md:pr-4">
+        <div className="flex items-center gap-x-3 gap-y-1 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
@@ -646,7 +646,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
           </div>
         ) : (
           <div className="flex items-center gap-1.5 group/title">
-            <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-sm font-bold text-slate-900 hover:text-blue-600 transition text-left truncate max-w-[200px] lg:max-w-[300px]" title={batch.name || formatDate(batch.startedAt)}>
+            <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-sm font-bold text-slate-900 hover:text-blue-600 transition text-left truncate" title={batch.name || formatDate(batch.startedAt)}>
               {batch.name || formatDate(batch.startedAt)}
             </button>
             {batch.name ? (
@@ -664,21 +664,19 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
         <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-600">
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
-        {batch.datasetName ? <span className="text-xs text-slate-400 truncate max-w-[150px] lg:max-w-[250px]" title={batch.datasetName}>{batch.datasetName}</span> : null}
+        {batch.datasetName ? <span className="text-xs text-slate-400 truncate" title={batch.datasetName}>{batch.datasetName}</span> : null}
         </div>
-        {/* 执行人（居中） */}
-        <div className="hidden md:flex items-center justify-center min-w-0">
+        {/* 执行人与右侧操作按钮组 */}
+        <div className="ml-auto inline-flex flex-wrap md:flex-nowrap items-center gap-4 shrink-0">
           {creators.length > 0 ? (
-            <span className="inline-flex items-center gap-1 text-xs text-slate-400 min-w-0">
+            <span className="inline-flex items-center gap-1 text-xs text-slate-400">
               <UserRound className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate max-w-[120px] lg:max-w-[200px]">
+              <span className="truncate max-w-[150px] lg:max-w-[250px]">
                 {creators.join('、')}
               </span>
             </span>
           ) : null}
-        </div>
-        {/* 右侧操作按钮组 */}
-        <div className="ml-auto md:ml-0 md:justify-self-end inline-flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="inline-flex items-center gap-1.5 shrink-0">
           {isMatrix ? (
             <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
               <button
@@ -718,6 +716,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
             >
               <Trash2 className="h-3 w-3 shrink-0" />{deleting ? '删除中' : '删除'}
             </button>
+          </div>
         </div>
       </div>
       {collapsed ? null : view === 'case' ? (
