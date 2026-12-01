@@ -253,7 +253,7 @@ export default function AppendModal({
         caseIds: tab === 'case' ? Array.from(selectedCases) : [],
         models: tab === 'model' ? Array.from(selectedModels) : [],
         prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
-        baseRunId: (tab === 'prompt' || tab === 'model') ? baseRunId : undefined
+        baseRunId: (tab === 'model') ? baseRunId : undefined
       };
 
       const res = await fetch(`/api/run-batches/${batchKey}/append`, {
@@ -335,7 +335,7 @@ export default function AppendModal({
 
         {/* List Content */}
         <div className="flex-1 flex flex-col overflow-y-auto mt-4 border border-slate-100 rounded-lg min-h-[30vh]">
-          {(tab === 'prompt' || tab === 'model') && existingRuns.length > 0 && (
+          {(tab === 'model') && existingRuns.length > 0 && (
             <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 flex items-center justify-between">
               <div className="text-sm font-semibold text-blue-800">
                 请选择计算基准（即克隆哪个人工标注结果）：
@@ -351,6 +351,12 @@ export default function AppendModal({
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {(tab === 'prompt') && (
+            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 text-sm font-semibold text-blue-800">
+              批次内所有已评测过的模型都会在该 Prompt 版本上运行一遍：每个模型克隆自己已有的原始回复与人工标注结果，只重新执行评测，不重新生成回复。
             </div>
           )}
 
