@@ -460,12 +460,13 @@ function ResultBreakdown({ run }: { run: RunRow }) {
   if (total === 0) {
     return <div className="text-xs text-slate-400">该次运行没有可统计的评测明细。</div>;
   }
+  // 只展示五个判定码的一级分布；`/`、`!` 下的二级原因分类不再平铺（悬浮表头对应列仍可看原因明细）
   const segs = [
     { label: '1 · 通过', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
     { label: '0 · 不通过', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
     { label: '-1 · 无法判断', value: run.undecided, cls: 'bg-amber-400', text: 'text-amber-600' },
-    ...unscorableBreakdown(run),
-    ...runFailedBreakdown(run),
+    { label: '/ · 无法评测', value: run.unscorable, cls: 'bg-slate-400', text: 'text-slate-600' },
+    { label: '! · 运行失败', value: run.runFailed, cls: 'bg-violet-500', text: 'text-violet-700' },
   ].filter((s) => s.value > 0);
   return (
     <div className="flex flex-wrap items-start gap-5">
@@ -550,7 +551,8 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
   const toggleAll = () =>
     setExpanded(allOpen ? new Set() : new Set(rows.map((r) => r.runId)));
 
-  // 当切换到「按维度」视图时，默认展开任务的结果构成
+  // 「按维度」视图：默认展开第一个任务（第一条运行结果）的结果构成，
+  // 平铺展示它的全部一级问题分布（1 / 0 / -1 / / / !），不再嵌套二级原因分类
   useEffect(() => {
     if (view === 'dimension') {
       setExpanded(new Set(rows.length > 0 ? [rows[0].runId] : []));
@@ -811,7 +813,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
                       <td colSpan={12} className="px-5 py-4">
-                        <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（生成 → 评审两步评测的明细分布：1 / 0 / -1 / / / !）</div>
+                        <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（1 / 0 / -1 / / / !；`/` 与 `!` 的原因明细悬浮对应列表列可看）</div>
                         <ResultBreakdown run={r} />
                       </td>
                     </tr>
