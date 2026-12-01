@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, BarChart3, ChevronDown, ChevronRight, RefreshCcw, Pencil, Check, X, Plus } from 'lucide-react';
+import { ArrowLeft, BarChart3, ChevronDown, ChevronRight, RefreshCcw, Pencil, Check, X, Plus, Trash2 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select } from '@/components/Select';
 import { RunItemDetailView, SkippedBadge, VerdictBadge, InFlightBadge, isItemInFlight, itemVerdictCode, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
@@ -140,6 +140,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [rerunningAll, setRerunningAll] = useState(false);
   /** 单行重跑进行中的 case id 集合 */
   const [rerunningCaseIds, setRerunningCaseIds] = useState<Set<string>>(new Set());
+  const [deletingCaseIds, setDeletingCaseIds] = useState<Set<string>>(new Set());
   /** 批量重跑已发起、后台还在跑：期间自动轮询刷新（run 变回非 running 时停止） */
   const [watchingRerun, setWatchingRerun] = useState(false);
   /** 重跑结果的非阻塞行内提示（替代逐个 alert）：成功不打断，只提示警告/错误，6 秒自动消失 */
@@ -563,6 +564,25 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     }
   }} disabled={rerunningCaseIds.has(item.caseId) || isItemInFlight(item)} title={isItemInFlight(item) ? '该 case 正在运行中，等出结果后才能重跑' : '按本次运行的模型 / Prompt 配置重新评测该 case，覆盖原结果'} className="whitespace-nowrap rounded-lg border border-violet-200 px-3 py-1.5 text-xs font-semibold text-violet-700 transition-colors hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-60">
     {rerunningCaseIds.has(item.caseId) ? <><RefreshCcw className="mr-1 inline h-3 w-3 animate-spin" />重跑中…</> : isItemInFlight(item) ? '运行中' : '重新运行'}
+  </button>
+  <button onClick={async (event) => {
+    event.stopPropagation();
+    if (!confirm(`确定要从当前运行结果中删除 ${item.caseId} 吗？\n删除后上方统计指标将自动更新。`)) return;
+    const key = item.caseId;
+    if (deletingCaseIds.has(key)) return;
+    setDeletingCaseIds((prev) => new Set(prev).add(key));
+    try {
+      const res = await fetch(`/api/runs/${runId}/case/${item.caseId}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '删除失败');
+      loadDetail();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '删除失败');
+    } finally {
+      setDeletingCaseIds((prev) => { const next = new Set(prev); next.delete(key); return next; });
+    }
+  }} disabled={deletingCaseIds.has(item.caseId)} title="从当前结果中删除该 case（重算指标）" className="whitespace-nowrap rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60">
+    {deletingCaseIds.has(item.caseId) ? <><Trash2 className="mr-1 inline h-3 w-3 animate-pulse" />删除中…</> : <><Trash2 className="mr-1 inline h-3 w-3" />删除</>}
   </button>
 </div></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-12 text-center text-sm text-slate-400">没有符合筛选条件的 case 明细。</div>}</div>{filteredItems.length > 0 && <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><span>每页</span><Select value={String(pageSize)} onChange={(v) => setPageSize(Number(v))} size="sm" className="w-20" options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))} /><span>条</span></div><div className="flex items-center gap-3"><span>第 {currentPage} / {totalPages} 页</span><div className="flex items-center gap-1"><button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage <= 1} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">上一页</button><button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">下一页</button></div></div></div>}</>}</section><section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] space-y-5 overflow-auto p-5">{run && <RunItemDetailView item={selectedItem} run={run} runId={runId} onOverwrite={() => { loadDetail(); }} />}</div></div></div>}
       {run && (
