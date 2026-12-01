@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+  <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-x-3 border-b px-5 py-4 w-full">
+    <!-- Left -->
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+      <button class="shrink-0 text-slate-400">V</button>
+      <button class="shrink-0 text-blue-600">L</button>
+      <div class="flex items-center gap-1.5 min-w-0">
+        <button class="text-sm font-bold truncate">校验数据评测-不同模型的准确率11/26 10:43</button>
+      </div>
+      <span class="rounded-full bg-blue-50 px-2 py-0.5 text-xs shrink-0">矩阵批次 1P x 5M</span>
+      <span class="text-xs text-slate-400 truncate">校验数据评测-通写数据 02</span>
+    </div>
+
+    <!-- Center -->
+    <div class="flex items-center gap-1 text-xs text-slate-400 justify-center">
+      <span>User</span>
+    </div>
+
+    <!-- Right -->
+    <div class="flex items-center gap-1.5 justify-end">
+      <button class="px-2 py-1 text-xs border rounded">按维度</button>
+      <button class="px-2 py-1 text-xs border rounded">按 Case</button>
+      <button class="px-2 py-1 text-xs border rounded">追加评测</button>
+      <button class="px-2 py-1 text-xs border rounded">删除</button>
+    </div>
+  </div>
+</body>
+</html>

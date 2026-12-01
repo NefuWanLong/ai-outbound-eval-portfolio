@@ -1,16 +1,14 @@
 const fs = require('fs');
 let code = fs.readFileSync('app/analytics/page.tsx', 'utf-8');
 
-const oldSpan = `<span className="inline-flex items-center gap-1.5" title={\`登录名 \${r.createdBy}\`}>`;
-const newSpan = `<Tooltip content={\`登录名 \${r.createdBy}\`}>
-                          <span className="inline-flex items-center gap-1.5 cursor-default">`;
+const oldCreator = `<UserRound className="h-3.5 w-3.5 shrink-0" />
+            {creators.join('、')}
+          </span>`;
+const newCreator = `<UserRound className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate max-w-[120px] lg:max-w-[200px]">
+              {creators.join('、')}
+            </span>
+          </span>`;
 
-const oldEnd = `</span>
-                      ) : (`;
-const newEnd = `</span>
-                        </Tooltip>
-                      ) : (`;
-
-code = code.replace(oldSpan, newSpan);
-code = code.replace(oldEnd, newEnd);
+code = code.replace(oldCreator, newCreator);
 fs.writeFileSync('app/analytics/page.tsx', code);

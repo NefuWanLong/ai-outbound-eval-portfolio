@@ -644,7 +644,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
           </div>
         ) : (
           <div className="flex items-center gap-1.5 group/title">
-            <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-sm font-bold text-slate-900 hover:text-blue-600 transition">
+            <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-sm font-bold text-slate-900 hover:text-blue-600 transition text-left truncate max-w-[200px] lg:max-w-[300px]" title={batch.name || formatDate(batch.startedAt)}>
               {batch.name || formatDate(batch.startedAt)}
             </button>
             {batch.name ? (
@@ -662,7 +662,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
         <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-600">
           {isMatrix ? `矩阵批次 ${batch.promptCount}P × ${batch.modelCount}M` : '单次运行'}
         </span>
-        {batch.datasetName ? <span className="text-xs text-slate-400">{batch.datasetName}</span> : null}
+        {batch.datasetName ? <span className="text-xs text-slate-400 truncate max-w-[150px] lg:max-w-[250px]" title={batch.datasetName}>{batch.datasetName}</span> : null}
         {/* 执行人（灰）：绝对定位锚在头部 50% 处居中——每行左右内容宽度不同，flex/mx-auto
             会导致各行名字横向错位；固定锚点保证所有批次行严格垂直对齐。历史 run 无运行人时不展示 */}
         {creators.length > 0 ? (
@@ -671,7 +671,9 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
             
           >
             <UserRound className="h-3.5 w-3.5 shrink-0" />
-            {creators.join('、')}
+            <span className="truncate max-w-[120px] lg:max-w-[200px]">
+              {creators.join('、')}
+            </span>
           </span>
         ) : null}
         {/* 右侧操作按钮组 */}
