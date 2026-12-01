@@ -118,6 +118,28 @@ function accuracyTone(value: number | null | undefined) {
   return 'text-rose-600';
 }
 
+
+function Tooltip({ children, content, position = 'top' }: { children: React.ReactNode, content: React.ReactNode, position?: 'top' | 'top-right' }) {
+  if (!content) return <>{children}</>;
+  return (
+    <div className="group relative inline-flex items-center justify-center">
+      {children}
+      <div className={`pointer-events-none absolute z-50 w-max opacity-0 transition-opacity group-hover:opacity-100 ${
+        position === 'top' 
+          ? 'bottom-full left-1/2 -translate-x-1/2 mb-2' 
+          : 'bottom-full right-0 mb-2'
+      }`}>
+        <div className="rounded-lg bg-zinc-900 px-3 py-2 text-xs leading-relaxed text-white shadow-lg whitespace-pre-line text-left">
+          {content}
+        </div>
+        <div className={`absolute top-full border-4 border-transparent border-t-zinc-900 ${
+          position === 'top' ? 'left-1/2 -translate-x-1/2' : 'right-4'
+        }`} />
+      </div>
+    </div>
+  );
+}
+
 function AccuracyBar({ run }: { run: RunRow }) {
   const { accuracy, matched, mismatched, undecided, unscorable, runFailed } = run;
   const total = matched + mismatched + undecided + unscorable + runFailed;
@@ -129,7 +151,15 @@ function AccuracyBar({ run }: { run: RunRow }) {
   const tooltip = `1 · 通过: ${matched}\n0 · 不通过: ${mismatched}\n-1 · 无法判断: ${undecided}\n/ · 无法评测: ${unscorable}\n! · 运行失败: ${runFailed}`;
   
   return (
-    <div className="flex items-center gap-2 justify-end" title={tooltip}>
+    <div className="group relative flex items-center gap-2 justify-end">
+      {/* 纯 CSS 悬浮气泡 */}
+      <div className="pointer-events-none absolute bottom-full right-0 z-50 mb-2 w-max opacity-0 transition-opacity group-hover:opacity-100">
+        <div className="rounded-lg bg-zinc-900 px-3 py-2 text-xs leading-relaxed text-white shadow-lg whitespace-pre-line text-left">
+          {tooltip}
+        </div>
+        <div className="absolute right-6 top-full border-4 border-transparent border-t-zinc-900" />
+      </div>
+
       <div className="flex h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
         {matched > 0 && <div className="h-full bg-emerald-500" style={{ width: `${pct(matched)}%` }} />}
         {mismatched > 0 && <div className="h-full bg-rose-500" style={{ width: `${pct(mismatched)}%` }} />}
@@ -484,9 +514,16 @@ function ResultBreakdown({ run }: { run: RunRow }) {
   return (
     <div className="flex flex-wrap items-start gap-5">
       <div className="w-64">
-        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+        <div className="flex h-2.5 w-full rounded-full bg-slate-100">
           {segs.map((s) => (
-            <div key={s.label} className={s.cls} style={{ width: `${(s.value / total) * 100}%` }} title={`${s.label} ${s.value}`} />
+            <div key={s.label} className={`group relative ${s.cls} ${segs.length === 1 ? 'rounded-full' : ''} ${segs.length > 1 && s === segs[0] ? 'rounded-l-full' : ''} ${segs.length > 1 && s === segs[segs.length - 1] ? 'rounded-r-full' : ''}`} style={{ width: `${(s.value / total) * 100}%` }}>
+              <div className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 z-50 mb-2 w-max opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="rounded-lg bg-zinc-900 px-3 py-2 text-xs text-white shadow-lg">
+                  {s.label}: {s.value}
+                </div>
+                <div className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-zinc-900" />
+              </div>
+            </div>
           ))}
         </div>
         <div className="mt-2 text-xs text-slate-400">共 {total} 条评测明细</div>
@@ -585,16 +622,17 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="relative flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-5 py-4">
-        <button
-          type="button"
-          onClick={() => setCollapsed((v) => !v)}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? '展开该批次' : '收起该批次'}
-          title={collapsed ? '展开' : '收起'}
-          className="rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-        >
-          <ChevronDown className={`h-4 w-4 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
-        </button>
+        <Tooltip content={collapsed ? '展开' : '收起'}>
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? '展开该批次' : '收起该批次'}
+            className="rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+          >
+            <ChevronDown className={`h-4 w-4 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+          </button>
+        </Tooltip>
         <Layers className="h-4 w-4 text-blue-600" />
         {isEditing ? (
           <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -632,13 +670,14 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
             {batch.name ? (
               <span className="text-xs text-slate-400 font-normal">{formatDate(batch.startedAt)}</span>
             ) : null}
-            <button
-              onClick={(e) => { e.stopPropagation(); setIsEditing(true); }}
-              title="重命名"
-              className="opacity-0 group-hover/title:opacity-100 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
-            >
-              <Pencil className="h-3 w-3" />
-            </button>
+            <Tooltip content="重命名">
+              <button
+                onClick={(e) => { e.stopPropagation(); setIsEditing(true); }}
+                className="opacity-0 group-hover/title:opacity-100 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+            </Tooltip>
           </div>
         )}
         <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-600">
@@ -650,7 +689,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
         {creators.length > 0 ? (
           <span
             className="pointer-events-none absolute left-1/2 hidden -translate-x-1/2 items-center gap-1 text-xs text-slate-400 md:inline-flex"
-            title={`执行人：${creators.join('、')}`}
+            
           >
             <UserRound className="h-3.5 w-3.5 shrink-0" />
             {creators.join('、')}
@@ -682,21 +721,23 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
               </button>
             </div>
           ) : null}
-          <button
-            onClick={() => onAppendClick(batch)}
-            title="追加 Case、模型或 Prompt"
-            className="inline-flex flex-row items-center gap-0.5 whitespace-nowrap shrink-0 min-w-[85px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-          >
-            <Plus className="h-3 w-3 shrink-0" />追加评测
-          </button>
-          <button
-            onClick={onDelete}
-            disabled={deleting}
-            title="删除记录"
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 shrink-0"
-          >
-            <Trash2 className="h-3 w-3 shrink-0" />{deleting ? '删除中' : '删除'}
-          </button>
+          <Tooltip content="追加 Case、模型或 Prompt">
+            <button
+              onClick={() => onAppendClick(batch)}
+              className="inline-flex flex-row items-center gap-0.5 whitespace-nowrap shrink-0 min-w-[85px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+            >
+              <Plus className="h-3 w-3 shrink-0" />追加评测
+            </button>
+          </Tooltip>
+          <Tooltip content="删除整个批次记录">
+            <button
+              onClick={onDelete}
+              disabled={deleting}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 shrink-0"
+            >
+              <Trash2 className="h-3 w-3 shrink-0" />{deleting ? '删除中' : '删除'}
+            </button>
+          </Tooltip>
         </div>
       </div>
       {collapsed ? null : view === 'case' ? (
@@ -765,10 +806,12 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                     </td>
                     <td className="px-5 py-3">
                       {r.createdBy ? (
-                        <span className="inline-flex items-center gap-1.5" title={`登录名 ${r.createdBy}`}>
+                        <Tooltip content={`登录名 ${r.createdBy}`}>
+                          <span className="inline-flex items-center gap-1.5 cursor-default">
                           <UserRound className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                           <span className="font-medium text-slate-700">{r.creatorName || r.createdBy}</span>
                         </span>
+                        </Tooltip>
                       ) : (
                         <span className="text-slate-300">-</span>
                       )}
@@ -778,7 +821,13 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                     </td>
                     <td className="px-5 py-3 text-right">
                       {r.manualAccuracy !== null ? (
-                        <div className="flex items-center justify-end" title="评测模型判定准确率（已核验 cases 一致率）">
+                        <div className="group relative flex items-center justify-end">
+                          <div className="pointer-events-none absolute bottom-full right-0 z-50 mb-2 w-max opacity-0 transition-opacity group-hover:opacity-100">
+                            <div className="rounded-lg bg-zinc-900 px-3 py-2 text-xs text-white shadow-lg">
+                              评测模型判定准确率（已核验 cases 一致率）
+                            </div>
+                            <div className="absolute right-6 top-full border-4 border-transparent border-t-zinc-900" />
+                          </div>
                           <span className="rounded bg-blue-50 text-blue-600 font-semibold px-2 py-0.5 text-xs">{formatAccuracy(r.manualAccuracy)}</span>
                         </div>
                       ) : (
@@ -797,14 +846,15 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                           查看详情<ExternalLink className="h-3 w-3" />
                         </Link>
                         {/* 删除单条运行结果：只删这一行（run + 明细级联清掉），批次里其他结果不受影响 */}
-                        <button
-                          onClick={(e) => { e.stopPropagation(); onDeleteRun(r); }}
-                          disabled={deleting}
-                          title="删除这条运行结果"
-                          className="inline-flex items-center rounded-lg border border-rose-200 bg-white px-2 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
-                        >
-                          <Trash2 className={`h-3 w-3 ${deleting ? 'animate-pulse' : ''}`} />
-                        </button>
+                        <Tooltip content="删除这条运行结果" position="top-right">
+                          <button
+                            onClick={(e) => { e.stopPropagation(); onDeleteRun(r); }}
+                            disabled={deleting}
+                            className="inline-flex items-center rounded-lg border border-rose-200 bg-white px-2 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            <Trash2 className={`h-3 w-3 ${deleting ? 'animate-pulse' : ''}`} />
+                          </button>
+                        </Tooltip>
                       </div>
                     </td>
                   </tr>
