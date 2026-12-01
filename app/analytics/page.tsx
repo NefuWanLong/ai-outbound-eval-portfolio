@@ -551,13 +551,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
   const toggleAll = () =>
     setExpanded(allOpen ? new Set() : new Set(rows.map((r) => r.runId)));
 
-  // 「按维度」视图：默认展开第一个任务（第一条运行结果）的结果构成，
-  // 平铺展示它的全部一级问题分布（1 / 0 / -1 / / / !），不再嵌套二级原因分类
-  useEffect(() => {
-    if (view === 'dimension') {
-      setExpanded(new Set(rows.length > 0 ? [rows[0].runId] : []));
-    }
-  }, [view, rows]);
+  // 「按维度」「按 Case」视图统一行为：所有单条运行结果默认折叠，点击行才展开结果构成
 
   // 批次执行人：批次内所有 run 的运行人去重（历史 run 无运行人则不展示）
   const creators = useMemo(() => {
