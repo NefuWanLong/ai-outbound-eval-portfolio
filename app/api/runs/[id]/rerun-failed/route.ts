@@ -57,7 +57,7 @@ export async function POST(
   await query(
     `update jotl97ayswo1_evaluation_run_items
      set status = 'running', error_message = null
-     where id = any($1::text[])`,
+     where id = any($1::uuid[])`,
     [itemIds]
   );
   // 2) run 置回 running：复用进度轮询 / 统计口径；同时允许用户中途「停止运行」
