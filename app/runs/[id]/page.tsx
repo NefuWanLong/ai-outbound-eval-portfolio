@@ -136,6 +136,8 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [showAppendModal, setShowAppendModal] = useState(false);
   /** 批量重跑失败用例进行中（按 run 记，避免重复点击） */
   const [rerunningFailed, setRerunningFailed] = useState(false);
+  /** 整批重跑进行中（重新跑当前批次全部 case） */
+  const [rerunningAll, setRerunningAll] = useState(false);
   /** 单行重跑进行中的 case id 集合 */
   const [rerunningCaseIds, setRerunningCaseIds] = useState<Set<string>>(new Set());
   /** 批量重跑已发起、后台还在跑：期间自动轮询刷新（run 变回非 running 时停止） */
@@ -419,6 +421,36 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
       className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition"
     >
       <Plus className="h-4 w-4 shrink-0" />追加评测
+    </button>
+  )}
+  {run && !runIsRunning && (
+    <button
+      onClick={async () => {
+        if (rerunningAll || watchingRerun) return;
+        const total = items.length;
+        const skippedCount = items.filter((i) => i.status === 'skipped').length;
+        if (!confirm(`确定要重新运行当前批次的全部 ${total} 个 case 吗？\n\n会按本次运行的模型 / Prompt 配置重新评测并覆盖原结果（人工核验记录保留），在后台并发执行，页面会自动刷新进度。\n中途可随时点「强制停止」；${skippedCount > 0 ? `其中 ${skippedCount} 个「停止未执行」的 case 也会一起补跑。` : '数据不完整无法评测的 case 会保持原状态。'}\n整批耗时与正常跑批相当，请确认后继续。`)) return;
+        setRerunningAll(true);
+        try {
+          const res = await fetch(`/api/runs/${runId}/rerun-all`, { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || '整批重新运行失败');
+          // 接口是异步的：立即返回，后台继续跑；这里进入轮询模式
+          sawRunningRef.current = false;
+          setWatchingRerun(true);
+          loadDetail();
+        } catch (err) {
+          alert(err instanceof Error ? err.message : '整批重新运行失败');
+        } finally {
+          setRerunningAll(false);
+        }
+      }}
+      disabled={rerunningAll || watchingRerun}
+      title="把当前批次全部 case 按原配置重新评测并覆盖结果（人工核验保留；后台执行，页面自动刷新）"
+      className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm font-bold text-violet-700 hover:bg-violet-100 transition disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      <RefreshCcw className={`h-4 w-4 shrink-0 ${rerunningAll || watchingRerun ? 'animate-spin' : ''}`} />
+      {rerunningAll ? '正在发起…' : watchingRerun ? '批量重跑中…' : `重新跑当前批次（${items.length}）`}
     </button>
   )}
   {run && run.runFailedCases > 0 && (
