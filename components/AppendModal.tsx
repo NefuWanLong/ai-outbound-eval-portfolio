@@ -127,22 +127,18 @@ export default function AppendModal({
 
         const candidateCases = allCases.filter(c => !existingCaseSet.has(c.id));
         const candidateModels = allModels.filter(
-          m => !existingModelSet.has(m.id) && (m.category === 'both' || m.category === 'eval')
+          m => m.category === 'both' || m.category === 'eval'
         );
 
         const candidatePrompts: SelectablePrompt[] = [];
         for (const p of promptsData.prompts || []) {
           if (!p.versions || p.versions.length === 0) {
             const pKey = `${p.id}:`;
-            if (!existingPromptSet.has(pKey)) {
-              candidatePrompts.push({ id: pKey, promptId: p.id, promptName: p.name, versionId: '', versionName: '草稿' });
-            }
+            candidatePrompts.push({ id: pKey, promptId: p.id, promptName: p.name, versionId: '', versionName: '草稿' });
           } else {
             for (const v of p.versions) {
               const pKey = `${p.id}:${v.id}`;
-              if (!existingPromptSet.has(pKey)) {
-                candidatePrompts.push({ id: pKey, promptId: p.id, promptName: p.name, versionId: v.id, versionName: v.versionName });
-              }
+              candidatePrompts.push({ id: pKey, promptId: p.id, promptName: p.name, versionId: v.id, versionName: v.versionName });
             }
           }
         }

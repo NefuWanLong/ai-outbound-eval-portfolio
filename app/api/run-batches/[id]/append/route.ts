@@ -254,9 +254,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         : [];
 
       for (const newModel of models) {
-        // 检查当前批次是否已经有该模型的运行
-        const modelExists = runs.some((r) => String(r.model) === newModel && Number(r.item_count) > 0);
-        if (modelExists) continue;
+        // 允许重复追加同模型，所以不再拦截 modelExists
 
         // 3.1 创建新 Run
         const matrixBatchId = templateRun.matrix_batch_id ? String(templateRun.matrix_batch_id) : String(templateRun.id);
