@@ -56,6 +56,7 @@ export default function AppendModal({
   const [selectedCases, setSelectedCases] = useState<Set<string>>(new Set());
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set());
   const [selectedPrompts, setSelectedPrompts] = useState<Set<string>>(new Set());
+  const [selectedPromptModels, setSelectedPromptModels] = useState<Set<string>>(new Set());
   const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string }[]>([]);
   const [baseRunId, setBaseRunId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +68,7 @@ export default function AppendModal({
     setSelectedCases(new Set());
     setSelectedModels(new Set());
     setSelectedPrompts(new Set());
+    setSelectedPromptModels(new Set());
     setSearch('');
 
     async function loadData() {
@@ -121,6 +123,7 @@ export default function AppendModal({
         const existingCaseSet = new Set(finalExistingCases);
         const existingModelSet = new Set(finalExistingModels);
         const existingPromptSet = new Set(finalExistingPrompts);
+        setSelectedPromptModels(new Set(finalExistingModels));
 
         const candidateCases = allCases.filter(c => !existingCaseSet.has(c.id));
         const candidateModels = allModels.filter(
@@ -253,6 +256,7 @@ export default function AppendModal({
         caseIds: tab === 'case' ? Array.from(selectedCases) : [],
         models: tab === 'model' ? Array.from(selectedModels) : [],
         prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
+        promptModels: tab === 'prompt' ? Array.from(selectedPromptModels) : [],
         baseRunId: (tab === 'model') ? baseRunId : undefined
       };
 
@@ -355,8 +359,31 @@ export default function AppendModal({
           )}
 
           {(tab === 'prompt') && (
-            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 text-sm font-semibold text-blue-800">
-              批次内所有已评测过的模型都会在该 Prompt 版本上运行一遍：每个模型克隆自己已有的原始回复与人工标注结果，只重新执行评测，不重新生成回复。
+            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 text-sm flex flex-col gap-2">
+              <div className="font-semibold text-blue-800">
+                请选择需要重跑评测的模型：<span className="font-normal">新 Prompt 将复用这些模型的已有生成结果和人工标注。</span>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-1">
+                {Array.from(new Set([
+                  ...(existingModels || []),
+                  ...existingRuns.map(r => r.model)
+                ])).map(model => (
+                  <label key={model} className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded border border-blue-200 cursor-pointer hover:bg-blue-100 transition-colors shadow-sm">
+                    <input 
+                      type="checkbox" 
+                      className="rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
+                      checked={selectedPromptModels.has(model)}
+                      onChange={(e) => {
+                        const next = new Set(selectedPromptModels);
+                        if (e.target.checked) next.add(model);
+                        else next.delete(model);
+                        setSelectedPromptModels(next);
+                      }}
+                    />
+                    <span className="text-blue-900 font-medium">{model}</span>
+                  </label>
+                ))}
+              </div>
             </div>
           )}
 
@@ -523,7 +550,7 @@ export default function AppendModal({
               disabled={
                 submitting ||
                 loading ||
-                (tab === 'case' ? selectedCases.size === 0 : tab === 'model' ? selectedModels.size === 0 : selectedPrompts.size === 0)
+                (tab === 'case' ? selectedCases.size === 0 : tab === 'model' ? selectedModels.size === 0 : (selectedPrompts.size === 0 || selectedPromptModels.size === 0))
               }
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 transition disabled:opacity-55"
             >

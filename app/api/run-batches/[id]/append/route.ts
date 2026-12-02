@@ -93,6 +93,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String).filter((id: string) => id && id !== 'null') : [];
     const models = Array.isArray(body.models) ? body.models.map(String).filter((m: string) => m && m !== 'null') : [];
     const prompts = Array.isArray(body.prompts) ? body.prompts.map(String).filter(Boolean) : [];
+    const promptModels = Array.isArray(body.promptModels) ? body.promptModels.map(String).filter(Boolean) : [];
 
     if (caseIds.length === 0 && models.length === 0 && prompts.length === 0) {
       return NextResponse.json({ error: '请提供需要追加的内容' }, { status: 400 });
@@ -386,7 +387,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     // 4. 如果是追加 Prompts（裁判调优模式）
     if (prompts.length > 0) {
-      // 新 Prompt 版本要对批次内「所有已评测过的模型」各跑一遍，而不是只跑计算基准选中的那一个。
+      // 新 Prompt 版本要对批次内「选中的评测模型」各跑一遍，而不是只跑计算基准选中的那一个。
       // 每个新 Run 从对应模型自己的 Run 克隆明细：保留该模型已有的原始回复与人工标注，只重跑评测。
       // 同一模型可能有多个不同 Prompt 版本的 Run（model × prompt 矩阵），按模型去重，
       // 每个模型选一条明细最多的 Run 作为克隆来源（明细数相同取更早的，保证确定性）。
@@ -394,6 +395,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       for (const r of runs) {
         if (Number(r.item_count) <= 0) continue;
         const model = String(r.model);
+        if (promptModels.length > 0 && !promptModels.includes(model)) continue;
         const existing = modelRunsMap.get(model);
         if (!existing) {
           modelRunsMap.set(model, r);
