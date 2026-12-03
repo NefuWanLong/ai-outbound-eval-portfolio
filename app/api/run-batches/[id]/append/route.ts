@@ -45,42 +45,22 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     );
 
     // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况，并过滤掉没有用例数据的空 run）
-    //    带出 Prompt 名称与版本号：run 的 name 几乎总是空的，下拉选项必须靠「Prompt 名 + 版本」才能被认出来
     let existingRuns: any[] = [];
-    const runsSelect = `select r.id, r.name, r.model, r.started_at,
-      p.name as prompt_name, v.version_name
-      from jotl97ayswo1_evaluation_runs r
-      left join jotl97ayswo1_prompts p on p.id = r.prompt_id
-      left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
-      where coalesce(r.matrix_batch_id, r.id) = $1::uuid
-        and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0
-      order by r.started_at asc`;
     try {
-      const runs = await queryRows(runsSelect, [id]);
+      const runs = await queryRows(`select id, name, model, started_at from jotl97ayswo1_evaluation_runs r where coalesce(matrix_batch_id, id) = $1::uuid and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0 order by started_at asc`, [id]);
       existingRuns = runs.map(r => ({
         id: String(r.id),
         name: String(r.name || "未命名"),
         model: String(r.model),
-        promptName: r.prompt_name ? String(r.prompt_name) : null,
-        versionName: r.version_name ? String(r.version_name) : null,
         startedAt: r.started_at ? String(r.started_at) : null
       }));
     } catch (e: any) {
       if (e.message && e.message.includes('column "name" does not exist')) {
-        const runs = await queryRows(`select r.id, r.model, r.started_at,
-          p.name as prompt_name, v.version_name
-          from jotl97ayswo1_evaluation_runs r
-          left join jotl97ayswo1_prompts p on p.id = r.prompt_id
-          left join jotl97ayswo1_prompt_versions v on v.id = r.prompt_version_id
-          where coalesce(r.matrix_batch_id, r.id) = $1::uuid
-            and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0
-          order by r.started_at asc`, [id]);
+        const runs = await queryRows(`select id, model, started_at from jotl97ayswo1_evaluation_runs r where coalesce(matrix_batch_id, id) = $1::uuid and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0 order by started_at asc`, [id]);
         existingRuns = runs.map(r => ({
           id: String(r.id),
           name: "未命名",
           model: String(r.model),
-          promptName: r.prompt_name ? String(r.prompt_name) : null,
-          versionName: r.version_name ? String(r.version_name) : null,
           startedAt: r.started_at ? String(r.started_at) : null
         }));
       } else {

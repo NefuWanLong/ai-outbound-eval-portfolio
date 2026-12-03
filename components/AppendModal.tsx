@@ -57,7 +57,7 @@ export default function AppendModal({
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set());
   const [selectedPrompts, setSelectedPrompts] = useState<Set<string>>(new Set());
   const [selectedPromptModels, setSelectedPromptModels] = useState<Set<string>>(new Set());
-  const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string, promptName?: string | null, versionName?: string | null, startedAt?: string | null }[]>([]);
+  const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string, startedAt?: string | null }[]>([]);
   const [baseRunId, setBaseRunId] = useState<string>('');
   // 裁判调优模式：每个模型显式选择的计算基准（model -> 基准 run id；空 = 自动挑明细最多的运行）
   const [promptBaseByModel, setPromptBaseByModel] = useState<Record<string, string>>({});
@@ -196,18 +196,6 @@ export default function AppendModal({
 
   // 某个模型的全部历史运行（供「计算基准」下拉选择；同模型多个 Prompt 版本会产生多条）
   const runsOfModel = (model: string) => existingRuns.filter(r => r.model === model);
-
-  // 运行的可读标签：run 的 name 几乎总是空的，用「Prompt 名 + 版本」才能认出是哪次运行
-  // 例：「通用｜评审模板 2.0 · 11/26 11:34」；同一 Prompt+版本多次运行时再靠时间区分
-  const runLabel = (r: { name?: string | null, promptName?: string | null, versionName?: string | null, model?: string, startedAt?: string | null }) => {
-    const time = r.startedAt
-      ? new Date(r.startedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-      : '';
-    const pv = [r.promptName, r.versionName].filter(Boolean).join(' ');
-    if (r.name && r.name !== '未命名') return `${r.name} · ${time}`;
-    if (pv) return `${pv} · ${time}`;
-    return `${r.model || '运行'} · ${time}`;
-  };
 
   // 设置某个模型的计算基准（'' = 自动挑选）
   const setPromptBase = (model: string, runId: string) => {
@@ -383,7 +371,7 @@ export default function AppendModal({
               >
                 {existingRuns.map(r => (
                   <option key={r.id} value={r.id}>
-                    {runLabel(r)}
+                    {r.model} {r.name ? `(${r.name})` : ''}
                   </option>
                 ))}
               </select>
@@ -430,7 +418,7 @@ export default function AppendModal({
                             <option value="">自动（明细最多）</option>
                             {modelRuns.map(r => (
                               <option key={r.id} value={r.id}>
-                                {runLabel(r)}
+                                {r.name && r.name !== '未命名' ? `${r.name} · ` : ''}{r.startedAt ? new Date(r.startedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}
                               </option>
                             ))}
                           </select>
