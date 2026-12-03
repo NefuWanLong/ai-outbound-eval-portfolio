@@ -19,11 +19,6 @@ const SEVERITY_OPTIONS = [
 const IN_FLIGHT_FILTER = '__inflight__';
 /** 「未参与本次运行」：数据集里存在、但本次 run 没跑的 case（run 范围限定 / 数据集后来新增） */
 const UNPARTICIPATED_FILTER = '__unparticipated__';
-const MANUAL_FILTER_OPTIONS = [
-  { value: '', label: '全部核验状态' },
-  { value: 'verified', label: '已人工核验' },
-  { value: 'unverified', label: '未人工核验' },
-];
 const PAGE_SIZES = [20, 50, 100];
 /** run item 状态的中文文案（case_id 列下方的小字；原来直接显示英文 pending / completed） */
 const ITEM_STATUS_LABEL: Record<string, string> = {
@@ -299,6 +294,25 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   // 「运行中」筛选的条数（含排队）：给筛选项实时计数
   const inFlightTotal = items.filter((item) => isItemInFlight(item)).length;
 
+  // 人工核验「一致 / 不一致」的实时计数（口径与行内徽标一致：已核验且与评审判定码比较）
+  const manualMatchTotal = useMemo(
+    () => items.filter((item) => item.manualVerdictCode !== null && item.manualVerdictCode !== undefined && item.manualVerdictCode === itemVerdictCode(item)).length,
+    [items]
+  );
+  const manualMismatchTotal = useMemo(
+    () => items.filter((item) => item.manualVerdictCode !== null && item.manualVerdictCode !== undefined && item.manualVerdictCode !== itemVerdictCode(item)).length,
+    [items]
+  );
+
+  // 人工核验筛选下拉：带实时数量，与「结果」下拉风格一致
+  const manualFilterOptions = useMemo(() => [
+    { value: '', label: '全部核验状态' },
+    { value: 'verified', label: `已人工核验（${manualMatchTotal + manualMismatchTotal}）` },
+    { value: 'match', label: `核验一致（${manualMatchTotal}）` },
+    { value: 'mismatch', label: `核验不一致（${manualMismatchTotal}）` },
+    { value: 'unverified', label: '未人工核验' },
+  ], [manualMatchTotal, manualMismatchTotal]);
+
   // 结果筛选下拉：五态判定码 + 运行中 + 未参与本次运行（带实时数量，方便用户判断差异规模）
   const statusOptions = useMemo(() => [
     { value: '', label: '全部结果' },
@@ -314,11 +328,17 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     if (statusFilter && (item.status === 'skipped' || isItemInFlight(item) || itemVerdictCode(item) !== statusFilter)) return false;
     if (severityFilter && item.expectedLabel !== severityFilter && item.predictedLabel !== severityFilter) return false;
 
-    // 人工核验状态筛选
+    // 人工核验状态筛选（match/mismatch 口径与列表行「人工核验：一致/不一致」徽标一致：
+    // 已核验 = manualVerdictCode 非空；一致 = 核验结论与评审判定码相同）
     if (manualFilter === 'verified') {
       if (item.manualVerdictCode === null || item.manualVerdictCode === undefined) return false;
     } else if (manualFilter === 'unverified') {
       if (item.manualVerdictCode !== null && item.manualVerdictCode !== undefined) return false;
+    } else if (manualFilter === 'match' || manualFilter === 'mismatch') {
+      if (item.manualVerdictCode === null || item.manualVerdictCode === undefined) return false;
+      const isMatch = item.manualVerdictCode === itemVerdictCode(item);
+      if (manualFilter === 'match' && !isMatch) return false;
+      if (manualFilter === 'mismatch' && isMatch) return false;
     }
 
     // 问题类型筛选
@@ -505,7 +525,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">共 {showUnparticipated ? filteredUnparticipated.length : filteredItems.length} 条</span>
             <Select value={statusFilter} onChange={setStatusFilter} size="sm" className="w-44" placeholder="全部结果" options={statusOptions} />
             <Select value={severityFilter} onChange={setSeverityFilter} size="sm" className="w-32" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
-            <Select value={manualFilter} onChange={setManualFilter} size="sm" className="w-36" placeholder="全部核验状态" options={MANUAL_FILTER_OPTIONS} />
+            <Select value={manualFilter} onChange={setManualFilter} size="sm" className="w-36" placeholder="全部核验状态" options={manualFilterOptions} />
             <Select value={problemTypeFilter} onChange={setProblemTypeFilter} size="sm" className="w-48" placeholder="全部问题类型" options={problemTypeOptions} />
           </div></div>{showUnparticipated ? <>
           {/* 未参与本次运行视图：数据集差集列表，只读展示（这些 case 没有 run 明细，无结果/耗时/操作） */}
