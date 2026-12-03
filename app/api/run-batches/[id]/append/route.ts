@@ -47,19 +47,21 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况，并过滤掉没有用例数据的空 run）
     let existingRuns: any[] = [];
     try {
-      const runs = await queryRows(`select id, name, model from jotl97ayswo1_evaluation_runs r where coalesce(matrix_batch_id, id) = $1::uuid and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0 order by started_at asc`, [id]);
+      const runs = await queryRows(`select id, name, model, started_at from jotl97ayswo1_evaluation_runs r where coalesce(matrix_batch_id, id) = $1::uuid and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0 order by started_at asc`, [id]);
       existingRuns = runs.map(r => ({
         id: String(r.id),
         name: String(r.name || "未命名"),
-        model: String(r.model)
+        model: String(r.model),
+        startedAt: r.started_at ? String(r.started_at) : null
       }));
     } catch (e: any) {
       if (e.message && e.message.includes('column "name" does not exist')) {
-        const runs = await queryRows(`select id, model from jotl97ayswo1_evaluation_runs r where coalesce(matrix_batch_id, id) = $1::uuid and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0 order by started_at asc`, [id]);
+        const runs = await queryRows(`select id, model, started_at from jotl97ayswo1_evaluation_runs r where coalesce(matrix_batch_id, id) = $1::uuid and (select count(*) from jotl97ayswo1_evaluation_run_items i where i.run_id = r.id) > 0 order by started_at asc`, [id]);
         existingRuns = runs.map(r => ({
           id: String(r.id),
           name: "未命名",
-          model: String(r.model)
+          model: String(r.model),
+          startedAt: r.started_at ? String(r.started_at) : null
         }));
       } else {
         throw e;
@@ -392,13 +394,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (prompts.length > 0) {
       // 新 Prompt 版本要对批次内「选中的评测模型」各跑一遍，而不是只跑计算基准选中的那一个。
       // 每个新 Run 从对应模型自己的 Run 克隆明细：保留该模型已有的原始回复与人工标注，只重跑评测。
-      // 同一模型可能有多个不同 Prompt 版本的 Run（model × prompt 矩阵），按模型去重，
-      // 每个模型选一条明细最多的 Run 作为克隆来源（明细数相同取更早的，保证确定性）。
+      // 同一模型可能有多个不同 Prompt 版本的 Run（model × prompt 矩阵），按模型去重：
+      // 优先用用户显式指定的计算基准（promptBaseRunIds，裁判调优模式新增的选择），
+      // 没指定的模型自动挑明细最多的 Run 作为克隆来源（明细数相同取更早的，保证确定性）。
+      const promptBaseRunIds: string[] = Array.isArray(body.promptBaseRunIds)
+        ? body.promptBaseRunIds.map(String).filter(Boolean)
+        : [];
       const modelRunsMap = new Map<string, Record<string, unknown>>();
       for (const r of runs) {
         if (Number(r.item_count) <= 0) continue;
         const model = String(r.model);
         if (promptModels.length > 0 && !promptModels.includes(model)) continue;
+        // 用户显式为该模型指定的基准优先（同一模型选了多个基准时取第一个）
+        const explicitBase = promptBaseRunIds.find((rid) => String(r.id) === rid);
+        if (explicitBase) {
+          if (!modelRunsMap.has(model)) modelRunsMap.set(model, r);
+          continue;
+        }
         const existing = modelRunsMap.get(model);
         if (!existing) {
           modelRunsMap.set(model, r);

@@ -57,8 +57,10 @@ export default function AppendModal({
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set());
   const [selectedPrompts, setSelectedPrompts] = useState<Set<string>>(new Set());
   const [selectedPromptModels, setSelectedPromptModels] = useState<Set<string>>(new Set());
-  const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string }[]>([]);
+  const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string, startedAt?: string | null }[]>([]);
   const [baseRunId, setBaseRunId] = useState<string>('');
+  // 裁判调优模式：每个模型显式选择的计算基准（model -> 基准 run id；空 = 自动挑明细最多的运行）
+  const [promptBaseByModel, setPromptBaseByModel] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   // 加载候选数据
@@ -69,6 +71,7 @@ export default function AppendModal({
     setSelectedModels(new Set());
     setSelectedPrompts(new Set());
     setSelectedPromptModels(new Set());
+    setPromptBaseByModel({});
     setSearch('');
 
     async function loadData() {
@@ -185,6 +188,25 @@ export default function AppendModal({
     );
   }, [prompts, search]);
 
+  // 裁判调优模式：可重跑的模型列表（批次内已出现的模型去重）
+  const promptModelOptions = useMemo(
+    () => Array.from(new Set([...(existingModels || []), ...existingRuns.map(r => r.model)])),
+    [existingModels, existingRuns]
+  );
+
+  // 某个模型的全部历史运行（供「计算基准」下拉选择；同模型多个 Prompt 版本会产生多条）
+  const runsOfModel = (model: string) => existingRuns.filter(r => r.model === model);
+
+  // 设置某个模型的计算基准（'' = 自动挑选）
+  const setPromptBase = (model: string, runId: string) => {
+    setPromptBaseByModel(prev => {
+      const next = { ...prev };
+      if (runId) next[model] = runId;
+      else delete next[model];
+      return next;
+    });
+  };
+
   // 全选/反选 Cases
   const allCasesChecked = filteredCases.length > 0 && filteredCases.every(c => selectedCases.has(c.id));
   const toggleAllCases = () => {
@@ -253,7 +275,9 @@ export default function AppendModal({
         models: tab === 'model' ? Array.from(selectedModels) : [],
         prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
         promptModels: tab === 'prompt' ? Array.from(selectedPromptModels) : [],
-        baseRunId: (tab === 'model') ? baseRunId : undefined
+        baseRunId: (tab === 'model') ? baseRunId : undefined,
+        // 裁判调优模式：各模型显式选择的计算基准（克隆哪次运行的生成结果与人工标注）
+        promptBaseRunIds: tab === 'prompt' ? Object.values(promptBaseByModel).filter(Boolean) : undefined
       };
 
       const res = await fetch(`/api/run-batches/${batchKey}/append`, {
@@ -355,30 +379,54 @@ export default function AppendModal({
           )}
 
           {(tab === 'prompt') && (
-            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 text-sm flex flex-col gap-2">
+            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 text-sm flex flex-col gap-1">
               <div className="font-semibold text-blue-800">
                 请选择需要重跑评测的模型：<span className="font-normal">新 Prompt 将复用这些模型的已有生成结果和人工标注。</span>
               </div>
-              <div className="flex flex-wrap gap-2 mt-1">
-                {Array.from(new Set([
-                  ...(existingModels || []),
-                  ...existingRuns.map(r => r.model)
-                ])).map(model => (
-                  <label key={model} className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded border border-blue-200 cursor-pointer hover:bg-blue-100 transition-colors shadow-sm">
-                    <input 
-                      type="checkbox" 
-                      className="rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
-                      checked={selectedPromptModels.has(model)}
-                      onChange={(e) => {
-                        const next = new Set(selectedPromptModels);
-                        if (e.target.checked) next.add(model);
-                        else next.delete(model);
-                        setSelectedPromptModels(next);
-                      }}
-                    />
-                    <span className="text-blue-900 font-medium">{model}</span>
-                  </label>
-                ))}
+              <div className="flex flex-col gap-1.5 mt-1">
+                {promptModelOptions.length === 0 && (
+                  <div className="text-xs text-blue-700/70">该批次还没有任何已评测的模型。</div>
+                )}
+                {promptModelOptions.map(model => {
+                  const modelRuns = runsOfModel(model);
+                  const multi = modelRuns.length > 1;
+                  return (
+                    <div key={model} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded border border-blue-200 shadow-sm">
+                      <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
+                        <input
+                          type="checkbox"
+                          className="rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
+                          checked={selectedPromptModels.has(model)}
+                          onChange={(e) => {
+                            const next = new Set(selectedPromptModels);
+                            if (e.target.checked) next.add(model);
+                            else next.delete(model);
+                            setSelectedPromptModels(next);
+                          }}
+                        />
+                        <span className="text-blue-900 font-medium truncate">{model}</span>
+                      </label>
+                      {multi && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-xs text-blue-700/80">计算基准</span>
+                          <select
+                            value={promptBaseByModel[model] || ''}
+                            onChange={e => setPromptBase(model, e.target.value)}
+                            className="border border-blue-200 bg-white rounded-md text-xs px-1.5 py-1 outline-none focus:ring-2 focus:ring-blue-500 max-w-[190px] truncate"
+                            title="该模型在批次内有多次运行，选择克隆哪一次的生成结果与人工标注（默认自动挑明细最多的一次）"
+                          >
+                            <option value="">自动（明细最多）</option>
+                            {modelRuns.map(r => (
+                              <option key={r.id} value={r.id}>
+                                {r.name && r.name !== '未命名' ? `${r.name} · ` : ''}{r.startedAt ? new Date(r.startedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
