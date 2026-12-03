@@ -35,15 +35,6 @@ type SelectablePrompt = {
   versionName: string;
 };
 
-type ExistingRun = {
-  id: string;
-  name: string;
-  model: string;
-  promptName?: string | null;
-  versionName?: string | null;
-  startedAt?: string | null;
-};
-
 export default function AppendModal({
   open,
   onClose,
@@ -54,7 +45,7 @@ export default function AppendModal({
   existingPrompts,
   onSuccess
 }: AppendModalProps) {
-  const [tab, setTab] = useState<'case' | 'eval'>('case');
+  const [tab, setTab] = useState<'case' | 'model' | 'prompt'>('case');
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState('');
@@ -65,9 +56,11 @@ export default function AppendModal({
   const [selectedCases, setSelectedCases] = useState<Set<string>>(new Set());
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set());
   const [selectedPrompts, setSelectedPrompts] = useState<Set<string>>(new Set());
-  const [existingRuns, setExistingRuns] = useState<ExistingRun[]>([]);
-  // 计算基准：克隆哪次运行的生成结果与人工标注（模型 / Prompt 追加共用）
+  const [selectedPromptModels, setSelectedPromptModels] = useState<Set<string>>(new Set());
+  const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string, promptName?: string | null, versionName?: string | null, startedAt?: string | null }[]>([]);
   const [baseRunId, setBaseRunId] = useState<string>('');
+  // 裁判调优模式：每个模型显式选择的计算基准（model -> 基准 run id；空 = 自动挑明细最多的运行）
+  const [promptBaseByModel, setPromptBaseByModel] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   // 加载候选数据
@@ -77,6 +70,8 @@ export default function AppendModal({
     setSelectedCases(new Set());
     setSelectedModels(new Set());
     setSelectedPrompts(new Set());
+    setSelectedPromptModels(new Set());
+    setPromptBaseByModel({});
     setSearch('');
 
     async function loadData() {
@@ -97,12 +92,16 @@ export default function AppendModal({
         const promptsData = await promptsRes.json();
         if (!promptsRes.ok) throw new Error(promptsData.error || '加载 Prompt 列表失败');
 
-        // 4. 加载批次已有数据（计算基准下拉必须依赖 existingRuns，因此始终请求）
+        // 4. 加载已有数据（如果未直接传入）
         let finalExistingCases = existingCases;
         let finalExistingModels = existingModels;
         let finalExistingPrompts = existingPrompts;
 
-        if (batchKey && batchKey !== 'null') {
+        if (!finalExistingCases || !finalExistingModels || !finalExistingPrompts) {
+          if (!batchKey || batchKey === 'null') {
+            setLoading(false);
+            return; // 还在加载中，不发起无效的请求
+          }
           const appendInfoRes = await fetch(`/api/run-batches/${batchKey}/append`);
           const appendInfoData = await appendInfoRes.json();
           if (appendInfoRes.ok) {
@@ -123,8 +122,11 @@ export default function AppendModal({
         const allCases: CaseItem[] = Array.isArray(casesData.cases) ? casesData.cases : [];
         const allModels: AvailableModel[] = Array.isArray(modelsData.models) ? modelsData.models : [];
 
-        // 过滤：过滤掉已经存在于该批次中的 case；模型按类别过滤（同模型重复组合由后端去重）
+        // 过滤：过滤掉已经存在于该批次中的 case 与模型
         const existingCaseSet = new Set(finalExistingCases);
+        const existingModelSet = new Set(finalExistingModels);
+        const existingPromptSet = new Set(finalExistingPrompts);
+        setSelectedPromptModels(new Set(finalExistingModels));
 
         const candidateCases = allCases.filter(c => !existingCaseSet.has(c.id));
         const candidateModels = allModels.filter(
@@ -186,16 +188,35 @@ export default function AppendModal({
     );
   }, [prompts, search]);
 
+  // 裁判调优模式：可重跑的模型列表（批次内已出现的模型去重）
+  const promptModelOptions = useMemo(
+    () => Array.from(new Set([...(existingModels || []), ...existingRuns.map(r => r.model)])),
+    [existingModels, existingRuns]
+  );
+
+  // 某个模型的全部历史运行（供「计算基准」下拉选择；同模型多个 Prompt 版本会产生多条）
+  const runsOfModel = (model: string) => existingRuns.filter(r => r.model === model);
+
   // 运行的可读标签：run 的 name 几乎总是空的，用「Prompt 名 + 版本」才能认出是哪次运行
-  // 例：「通用｜评审模板 2.0 · doubao-seed... · 11/26 11:34」
-  const runLabel = (r: ExistingRun) => {
+  // 例：「通用｜评审模板 2.0 · 11/26 11:34」；同一 Prompt+版本多次运行时再靠时间区分
+  const runLabel = (r: { name?: string | null, promptName?: string | null, versionName?: string | null, model?: string, startedAt?: string | null }) => {
     const time = r.startedAt
       ? new Date(r.startedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
       : '';
     const pv = [r.promptName, r.versionName].filter(Boolean).join(' ');
     if (r.name && r.name !== '未命名') return `${r.name} · ${time}`;
-    if (pv) return `${pv} · ${r.model} · ${time}`;
-    return `${r.model} · ${time}`;
+    if (pv) return `${pv} · ${time}`;
+    return `${r.model || '运行'} · ${time}`;
+  };
+
+  // 设置某个模型的计算基准（'' = 自动挑选）
+  const setPromptBase = (model: string, runId: string) => {
+    setPromptBaseByModel(prev => {
+      const next = { ...prev };
+      if (runId) next[model] = runId;
+      else delete next[model];
+      return next;
+    });
   };
 
   // 全选/反选 Cases
@@ -263,11 +284,12 @@ export default function AppendModal({
     try {
       const payload = {
         caseIds: tab === 'case' ? Array.from(selectedCases) : [],
-        // 追加评测 tab：模型与 Prompt 均可多选（都选 = 模型 × Prompt 组合；不选 =
-        // 沿用计算基准 run 自己的模型 / Prompt 版本）
-        models: tab === 'eval' ? Array.from(selectedModels) : [],
-        prompts: tab === 'eval' ? Array.from(selectedPrompts) : [],
-        baseRunId: tab === 'eval' ? baseRunId : undefined
+        models: tab === 'model' ? Array.from(selectedModels) : [],
+        prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
+        promptModels: tab === 'prompt' ? Array.from(selectedPromptModels) : [],
+        baseRunId: (tab === 'model') ? baseRunId : undefined,
+        // 裁判调优模式：各模型显式选择的计算基准（克隆哪次运行的生成结果与人工标注）
+        promptBaseRunIds: tab === 'prompt' ? Object.values(promptBaseByModel).filter(Boolean) : undefined
       };
 
       const res = await fetch(`/api/run-batches/${batchKey}/append`, {
@@ -321,10 +343,17 @@ export default function AppendModal({
           </button>
           <button
             type="button"
-            onClick={() => { setTab('eval'); setSearch(''); }}
-            className={`px-4 py-2 text-sm font-bold border-b-2 transition-colors ${tab === 'eval' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+            onClick={() => { setTab('model'); setSearch(''); }}
+            className={`px-4 py-2 text-sm font-bold border-b-2 transition-colors ${tab === 'model' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
           >
-            追加评测模型 / Prompt
+            追加评测模型 (Judge)
+          </button>
+          <button
+            type="button"
+            onClick={() => { setTab('prompt'); setSearch(''); }}
+            className={`px-4 py-2 text-sm font-bold border-b-2 transition-colors ${tab === 'prompt' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+          >
+            裁判调优模式 (Prompt)
           </button>
         </div>
 
@@ -333,7 +362,7 @@ export default function AppendModal({
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
             type="text"
-            placeholder={tab === 'case' ? "搜索 Case ID 或标注备注..." : "搜索模型或 Prompt 名称 / 版本..."}
+            placeholder={tab === 'case' ? "搜索 Case ID 或标注备注..." : tab === 'model' ? "搜索模型名称或 ID..." : "搜索 Prompt 名称或版本..."}
             value={search}
             onChange={e => setSearch(e.target.value)}
             className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-10 pr-4 py-2 text-sm outline-none focus:border-blue-500 focus:bg-white transition"
@@ -342,16 +371,15 @@ export default function AppendModal({
 
         {/* List Content */}
         <div className="flex-1 flex flex-col overflow-y-auto mt-4 border border-slate-100 rounded-lg min-h-[30vh]">
-          {(tab === 'eval') && existingRuns.length > 0 && (
-            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 flex items-center justify-between gap-2">
+          {(tab === 'model') && existingRuns.length > 0 && (
+            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 flex items-center justify-between">
               <div className="text-sm font-semibold text-blue-800">
                 请选择计算基准（即克隆哪个人工标注结果）：
               </div>
               <select
                 value={baseRunId}
                 onChange={e => setBaseRunId(e.target.value)}
-                className="border border-blue-200 bg-white rounded-md text-sm px-2 py-1 outline-none focus:ring-2 focus:ring-blue-500 max-w-[260px] truncate"
-                title="新运行的生成结果与人工标注将克隆自所选运行；生成模型不会被重新调用"
+                className="border border-blue-200 bg-white rounded-md text-sm px-2 py-1 outline-none focus:ring-2 focus:ring-blue-500 max-w-[200px] truncate"
               >
                 {existingRuns.map(r => (
                   <option key={r.id} value={r.id}>
@@ -362,9 +390,56 @@ export default function AppendModal({
             </div>
           )}
 
-          {(tab === 'eval') && existingRuns.length > 0 && (
-            <div className="bg-slate-50 border-b border-slate-100 px-4 py-2 shrink-0 text-xs text-slate-500">
-              模型与 Prompt 都可不选：不选 = 沿用计算基准运行自己的模型 / Prompt 版本；都选 = 按「模型 × Prompt」组合追加。
+          {(tab === 'prompt') && (
+            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 text-sm flex flex-col gap-1">
+              <div className="font-semibold text-blue-800">
+                请选择需要重跑评测的模型：<span className="font-normal">新 Prompt 将复用这些模型的已有生成结果和人工标注。</span>
+              </div>
+              <div className="flex flex-col gap-1.5 mt-1">
+                {promptModelOptions.length === 0 && (
+                  <div className="text-xs text-blue-700/70">该批次还没有任何已评测的模型。</div>
+                )}
+                {promptModelOptions.map(model => {
+                  const modelRuns = runsOfModel(model);
+                  const multi = modelRuns.length > 1;
+                  return (
+                    <div key={model} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded border border-blue-200 shadow-sm">
+                      <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
+                        <input
+                          type="checkbox"
+                          className="rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
+                          checked={selectedPromptModels.has(model)}
+                          onChange={(e) => {
+                            const next = new Set(selectedPromptModels);
+                            if (e.target.checked) next.add(model);
+                            else next.delete(model);
+                            setSelectedPromptModels(next);
+                          }}
+                        />
+                        <span className="text-blue-900 font-medium truncate">{model}</span>
+                      </label>
+                      {multi && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-xs text-blue-700/80">计算基准</span>
+                          <select
+                            value={promptBaseByModel[model] || ''}
+                            onChange={e => setPromptBase(model, e.target.value)}
+                            className="border border-blue-200 bg-white rounded-md text-xs px-1.5 py-1 outline-none focus:ring-2 focus:ring-blue-500 max-w-[190px] truncate"
+                            title="该模型在批次内有多次运行，选择克隆哪一次的生成结果与人工标注（默认自动挑明细最多的一次）"
+                          >
+                            <option value="">自动（明细最多）</option>
+                            {modelRuns.map(r => (
+                              <option key={r.id} value={r.id}>
+                                {runLabel(r)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -418,74 +493,90 @@ export default function AppendModal({
                 </table>
               )}
             </div>
-          ) : (
-            <div className="flex-1 flex flex-col overflow-hidden">
-              {filteredModels.length === 0 && filteredPrompts.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-400">没有可选的追加模型或 Prompt</div>
+          ) : tab === 'model' ? (
+            <div className="flex-1 overflow-y-auto">
+              {filteredModels.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-400">没有可选的追加模型</div>
               ) : (
-                <div className="flex-1 overflow-y-auto">
-                  {/* 追加模型 */}
-                  <div className="px-3 py-2 text-xs font-bold text-slate-500 bg-slate-50/80 sticky top-0 border-b border-slate-100">
-                    追加评测模型（Judge）
-                  </div>
-                  {filteredModels.length === 0 ? (
-                    <div className="px-4 py-3 text-xs text-slate-400">没有可选的追加模型</div>
-                  ) : (
-                    <table className="w-full text-sm text-left">
-                      <tbody className="divide-y divide-slate-50">
-                        {filteredModels.map(m => (
-                          <tr
-                            key={m.id}
-                            onClick={() => toggleModel(m.id)}
-                            className={`cursor-pointer hover:bg-slate-50/60 transition-colors ${selectedModels.has(m.id) ? 'bg-blue-50/30' : ''}`}
-                          >
-                            <td className="w-10 p-2.5 text-center" onClick={e => e.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                checked={selectedModels.has(m.id)}
-                                onChange={() => toggleModel(m.id)}
-                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                              />
-                            </td>
-                            <td className="p-2.5 font-mono font-semibold text-slate-800">{m.id}</td>
-                            <td className="p-2.5 text-slate-600">{m.name}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-
-                  {/* 追加 Prompt */}
-                  <div className="px-3 py-2 text-xs font-bold text-slate-500 bg-slate-50/80 sticky top-0 border-b border-slate-100 mt-2">
-                    追加评审 Prompt 版本（裁判调优）
-                  </div>
-                  {filteredPrompts.length === 0 ? (
-                    <div className="px-4 py-3 text-xs text-slate-400">没有可选的追加 Prompt</div>
-                  ) : (
-                    <table className="w-full text-sm text-left">
-                      <tbody className="divide-y divide-slate-50">
-                        {filteredPrompts.map(p => (
-                          <tr
-                            key={p.id}
-                            onClick={() => togglePrompt(p.id)}
-                            className={`cursor-pointer hover:bg-slate-50/60 transition-colors ${selectedPrompts.has(p.id) ? 'bg-blue-50/30' : ''}`}
-                          >
-                            <td className="w-10 p-2.5 text-center" onClick={e => e.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                checked={selectedPrompts.has(p.id)}
-                                onChange={() => togglePrompt(p.id)}
-                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                              />
-                            </td>
-                            <td className="p-2.5 font-semibold text-slate-800">{p.promptName}</td>
-                            <td className="p-2.5 text-slate-600 font-mono text-xs">{p.versionName}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-slate-50 sticky top-0 border-b border-slate-100">
+                    <tr>
+                      <th className="w-10 p-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allModelsChecked}
+                          onChange={toggleAllModels}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                      </th>
+                      <th className="p-3 font-semibold text-slate-600">模型 ID</th>
+                      <th className="p-3 font-semibold text-slate-600">展示名</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-50">
+                    {filteredModels.map(m => (
+                      <tr
+                        key={m.id}
+                        onClick={() => toggleModel(m.id)}
+                        className={`cursor-pointer hover:bg-slate-50/60 transition-colors ${selectedModels.has(m.id) ? 'bg-blue-50/30' : ''}`}
+                      >
+                        <td className="p-3 text-center" onClick={e => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedModels.has(m.id)}
+                            onChange={() => toggleModel(m.id)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                        </td>
+                        <td className="p-3 font-mono font-semibold text-slate-800">{m.id}</td>
+                        <td className="p-3 text-slate-600">{m.name}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto">
+              {filteredPrompts.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-400">没有可选的追加 Prompt</div>
+              ) : (
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-slate-50 sticky top-0 border-b border-slate-100">
+                    <tr>
+                      <th className="w-10 p-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allPromptsChecked}
+                          onChange={toggleAllPrompts}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                      </th>
+                      <th className="p-3 font-semibold text-slate-600">Prompt 名称</th>
+                      <th className="p-3 font-semibold text-slate-600">版本</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-50">
+                    {filteredPrompts.map(p => (
+                      <tr
+                        key={p.id}
+                        onClick={() => togglePrompt(p.id)}
+                        className={`cursor-pointer hover:bg-slate-50/60 transition-colors ${selectedPrompts.has(p.id) ? 'bg-blue-50/30' : ''}`}
+                      >
+                        <td className="p-3 text-center" onClick={e => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedPrompts.has(p.id)}
+                            onChange={() => togglePrompt(p.id)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                        </td>
+                        <td className="p-3 font-semibold text-slate-800">{p.promptName}</td>
+                        <td className="p-3 text-slate-600 font-mono text-xs">{p.versionName}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
             </div>
           )}
@@ -496,7 +587,9 @@ export default function AppendModal({
           <div className="text-xs text-slate-400">
             {tab === 'case'
               ? `已选中 ${selectedCases.size} 个 Cases`
-              : `已选中 ${selectedModels.size} 个模型、${selectedPrompts.size} 个 Prompt`}
+              : tab === 'model'
+              ? `已选中 ${selectedModels.size} 个模型`
+              : `已选中 ${selectedPrompts.size} 个 Prompt`}
           </div>
           <div className="flex gap-2">
             <button
@@ -513,7 +606,7 @@ export default function AppendModal({
               disabled={
                 submitting ||
                 loading ||
-                (tab === 'case' ? selectedCases.size === 0 : (selectedModels.size === 0 && selectedPrompts.size === 0))
+                (tab === 'case' ? selectedCases.size === 0 : tab === 'model' ? selectedModels.size === 0 : (selectedPrompts.size === 0 || selectedPromptModels.size === 0))
               }
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 transition disabled:opacity-55"
             >
