@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { query, queryOne, queryRows } from '@/lib/db';
-import { guardMember } from '@/lib/current-user';
+import { guardMember, getCurrentMember } from '@/lib/current-user';
 import { processEvaluationRun, type GenerationCache } from '@/lib/run-utils';
 import {
   normalizeGeneratorFieldVisibility,
@@ -88,6 +88,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!uuidRegex.test(id)) {
       return NextResponse.json({ error: '无效的评测批次 ID' }, { status: 400 });
     }
+
+    // 实际操作人：追加产生的新 run 应记录「谁在点追加」，而不是沿用原 run 的创建人
+    //（否则 A 建批次、B 追加时，新 run 的运行人会错标成 A）
+    const actor = await getCurrentMember(request);
+    const actorId = actor?.userId || null;
 
     const body = await request.json();
     const caseIds = Array.isArray(body.caseIds) ? body.caseIds.map(String).filter((id: string) => id && id !== 'null') : [];
@@ -276,7 +281,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             templateRun.judge_field_visibility ? JSON.stringify(templateRun.judge_field_visibility) : null,
             templateRun.judge_input_max_chars,
             templateRun.use_generator,
-            templateRun.created_by,
+            actorId, // 运行人 = 实际执行追加的操作人（不是原 run 创建人）
             templateRun.run_scope,
             templateRun.concurrency,
             templateRun.retry_count,
@@ -359,7 +364,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           judgeInputMaxChars: normalizeJudgeInputMaxChars(templateRun.judge_input_max_chars),
           useGenerator: normalizeUseGenerator(templateRun.use_generator),
           systemPrompt,
-          createdBy: templateRun.created_by ? String(templateRun.created_by) : null,
+          createdBy: actorId, // 运行人 = 实际执行追加的操作人
           runScope: templateRun.run_scope as any,
           concurrency: Number(templateRun.concurrency),
           retryCount: Number(templateRun.retry_count),
@@ -497,7 +502,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               modelRun.judge_field_visibility ? JSON.stringify(modelRun.judge_field_visibility) : null,
               modelRun.judge_input_max_chars,
               modelRun.use_generator,
-              modelRun.created_by,
+              actorId, // 运行人 = 实际执行追加的操作人（不是原 run 创建人）
               modelRun.run_scope,
               modelRun.concurrency,
               modelRun.retry_count,
@@ -548,7 +553,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             judgeInputMaxChars: normalizeJudgeInputMaxChars(modelRun.judge_input_max_chars),
             useGenerator: normalizeUseGenerator(modelRun.use_generator),
             systemPrompt,
-            createdBy: modelRun.created_by ? String(modelRun.created_by) : null,
+            createdBy: actorId, // 运行人 = 实际执行追加的操作人
             runScope: modelRun.run_scope as any,
             concurrency: Number(modelRun.concurrency),
             retryCount: Number(modelRun.retry_count),
