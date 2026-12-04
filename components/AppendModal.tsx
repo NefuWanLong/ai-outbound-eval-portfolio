@@ -358,7 +358,7 @@ export default function AppendModal({
         </span>
       </button>
       {judgeVisibilityOpen && (
-        <div className="border-t border-blue-100 px-2.5 py-2">
+        <div className="max-h-56 overflow-y-auto border-t border-blue-100 px-2.5 py-2">
           {!judgeRequiredFieldsOk && (
             <div className="mb-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-700">
               「生成模型输入」「生成模型输出」为评测模型必选材料，请保持开启
@@ -475,7 +475,6 @@ export default function AppendModal({
                   该批次还没有设置基准运行，将自动使用明细最多的一次运行作为克隆来源；建议先在结果汇总里「设为基准」。
                 </div>
               )}
-              {judgeVisibilityConfig}
             </div>
           )}
 
@@ -519,7 +518,6 @@ export default function AppendModal({
                   </div>
                 ))}
               </div>
-              {judgeVisibilityConfig}
             </div>
           )}
 
@@ -661,6 +659,9 @@ export default function AppendModal({
             </div>
           )}
         </div>
+
+        {/* 评测模型输入配置（重选输入范围）：model / prompt 两标签页在列表下方独立展示，不挤占选择列表空间 */}
+        {!loading && (tab === 'model' || tab === 'prompt') && judgeVisibilityConfig}
 
         {/* Footer */}
         <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4">
