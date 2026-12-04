@@ -137,9 +137,9 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
     { label: '未通过', value: summary.problemCases, tone: 'text-rose-700', unit: '个' },
     { label: 'Case 通过率', value: formatPercent(passRate), tone: 'text-blue-700', unit: '' },
   ];
-  // 判定不通过中含 -1 无法判断 / 无法评测 / 运行失败 的 case 数：悬浮说明用
+  // 判定不通过中含「无法判断 / 无法评测 / 运行失败」的 case 数：悬浮说明用
   const withAbnormalHint =
-    summary.abnormalCases > 0 ? `其中 ${summary.abnormalCases} 个含 -1 无法判断 / / 无法评测 / ! 运行失败` : '';
+    summary.abnormalCases > 0 ? `其中 ${summary.abnormalCases} 个含 无法判断 / 无法评测 / 运行失败` : '';
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -198,11 +198,11 @@ function MatrixSummary({ summary, dimensions }: { summary: CaseMatrixData['summa
               <tr>
                 <th className="px-2 py-1.5">维度</th>
                 <th className="px-2 py-1.5 text-center">覆盖 case</th>
-                <th className="px-2 py-1.5 text-center">1 · 通过</th>
-                <th className="px-2 py-1.5 text-center">0 · 不通过</th>
-                <th className="px-2 py-1.5 text-center">-1 · 无法判断</th>
-                <th className="px-2 py-1.5 text-center">/ · 无法评测</th>
-                <th className="px-2 py-1.5 text-center">! · 运行失败</th>
+                <th className="px-2 py-1.5 text-center">通过</th>
+                <th className="px-2 py-1.5 text-center">不通过</th>
+                <th className="px-2 py-1.5 text-center">无法判断</th>
+                <th className="px-2 py-1.5 text-center">无法评测</th>
+                <th className="px-2 py-1.5 text-center">运行失败</th>
                 <th className="w-40 px-2 py-1.5">通过率</th>
               </tr>
             </thead>
@@ -565,7 +565,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                 return cell && cell.verdict !== '1';
               });
               // 非 1 / 非 0 的维度明细（-1 / / / !），用于悬浮提示与「未判定」标签
-              const abnormalBreakdown = `-1 无法判断 ${item.undecided} / / 无法评测 ${item.unscorable} / ! 运行失败 ${item.runFailed}`;
+              const abnormalBreakdown = `无法判断 ${item.undecided} / 无法评测 ${item.unscorable} / 运行失败 ${item.runFailed}`;
               return (
                 <React.Fragment key={item.caseId}>
                   <tr className={`align-top transition-colors ${isExpanded ? 'bg-blue-50/40' : 'hover:bg-slate-50/60'}`}>
@@ -615,21 +615,21 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
                           title={`该 case 跑的 ${coverage} 个维度全部判为 1（通过）`}
                           className="inline-block whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
                         >
-                          1 · 通过
+                          通过
                         </span>
                       ) : item.failed > 0 ? (
                         <span
                           title={`${problems} / ${coverage} 个维度非 1${item.undecided + item.unscorable + item.runFailed > 0 ? `（其中 ${abnormalBreakdown}）` : ''}${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim, multiModel)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
                           className="inline-block whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200"
                         >
-                          0 · 不通过
+                          不通过
                         </span>
                       ) : (
                         <span
                           title={`该 case 的 ${coverage} 个维度都未给出有效判定（${abnormalBreakdown}）${problemDims.length ? `\n${problemDims.map((dim) => `#${dim.index} ${dimensionLabel(dim, multiModel)} = ${item.cells[dim.runId].verdict}`).join('\n')}` : ''}`}
                           className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${item.runFailed > 0 && item.undecided === 0 && item.unscorable === 0 ? 'bg-violet-50 text-violet-700 ring-violet-200' : 'bg-amber-50 text-amber-700 ring-amber-200'}`}
                         >
-                          {item.unscorable > 0 && item.undecided === 0 && item.runFailed === 0 ? '/ · 无法评测' : item.runFailed > 0 && item.undecided === 0 && item.unscorable === 0 ? '! · 运行失败' : '-1 · 无法判断'}
+                          {item.unscorable > 0 && item.undecided === 0 && item.runFailed === 0 ? '无法评测' : item.runFailed > 0 && item.undecided === 0 && item.unscorable === 0 ? '运行失败' : '无法判断'}
                         </span>
                       )}
                     </td>
@@ -652,7 +652,7 @@ export function CaseDimensionMatrix({ batchKey, datasetId, promptId, model, only
       </div>
 
       <p className="text-[11px] leading-4 text-slate-400">
-        行 = 单个 case；列 #N = 一个维度（见上方图例）。判定码：<b>1</b> 通过 / <b>0</b> 不通过 / <b>-1</b> 无法判断（信息不足）/ <b>/</b> 无法评测（评审按标准判定不可评测 / 无可评对象）/ <b>!</b> 运行失败（模型调用失败 / 评审无输出 / 解析失败），-1、/ 与 ! 不计入通过率。点击行展开该 case 在各维度的判定与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度为 1 =「通过」，任一维度为 0 =「不通过」，其余情况按 -1 无法判断 / / 无法评测 / ! 运行失败 展示。
+        行 = 单个 case；列 #N = 一个维度（见上方图例）。判定码：<b>1</b> 通过 / <b>0</b> 不通过 / <b>-1</b> 无法判断（信息不足）/ <b>/</b> 无法评测（评审按标准判定不可评测 / 无可评对象）/ <b>!</b> 运行失败（模型调用失败 / 评审无输出 / 解析失败），-1、/ 与 ! 不计入通过率。点击行展开该 case 在各维度的判定与评审原因，点击单元格查看该维度详情。最后一列给出总体结论：全部维度为 1 =「通过」，任一维度为 0 =「不通过」，其余情况按 无法判断 / 无法评测 / 运行失败 展示。
       </p>
 
       {activeCase ? (

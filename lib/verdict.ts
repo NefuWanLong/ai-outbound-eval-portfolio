@@ -203,8 +203,8 @@ export function verdictCodeLabel(code: VerdictCode | null | undefined): string {
   return VERDICT_META[code].label;
 }
 
-/** 带判定码前缀的完整标签：`1 · 通过` */
+/** 展示文案（无符号前缀）：`通过` / `不通过` / `无法判断` / `无法评测` / `运行失败` */
 export function verdictCodeFullLabel(code: VerdictCode | null | undefined): string {
   if (!code) return '未运行';
-  return `${code} · ${VERDICT_META[code].label}`;
+  return VERDICT_META[code].label;
 }

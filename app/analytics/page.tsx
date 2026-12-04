@@ -137,7 +137,7 @@ function AccuracyBar({ run }: { run: RunRow }) {
   }
   
   const pct = (val: number) => (val / total) * 100;
-  const tooltip = `1 · 通过: ${matched}\n0 · 不通过: ${mismatched}\n-1 · 无法判断: ${undecided}\n/ · 无法评测: ${unscorable}\n! · 运行失败: ${runFailed}`;
+  const tooltip = `通过: ${matched}\n不通过: ${mismatched}\n无法判断: ${undecided}\n无法评测: ${unscorable}\n运行失败: ${runFailed}`;
   
   return (
     <div className="group relative flex items-center gap-2 justify-end">
@@ -512,11 +512,11 @@ function ResultBreakdown({ run }: { run: RunRow }) {
   }
   // 只展示五个判定码的一级分布；`/`、`!` 下的二级原因分类不再平铺（悬浮表头对应列仍可看原因明细）
   const segs = [
-    { label: '1 · 通过', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
-    { label: '0 · 不通过', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
-    { label: '-1 · 无法判断', value: run.undecided, cls: 'bg-amber-400', text: 'text-amber-600' },
-    { label: '/ · 无法评测', value: run.unscorable, cls: 'bg-slate-400', text: 'text-slate-600' },
-    { label: '! · 运行失败', value: run.runFailed, cls: 'bg-violet-500', text: 'text-violet-700' },
+    { label: '通过', value: run.matched, cls: 'bg-emerald-500', text: 'text-emerald-600' },
+    { label: '不通过', value: run.mismatched, cls: 'bg-rose-500', text: 'text-rose-600' },
+    { label: '无法判断', value: run.undecided, cls: 'bg-amber-400', text: 'text-amber-600' },
+    { label: '无法评测', value: run.unscorable, cls: 'bg-slate-400', text: 'text-slate-600' },
+    { label: '运行失败', value: run.runFailed, cls: 'bg-violet-500', text: 'text-violet-700' },
   ].filter((s) => s.value > 0);
   return (
     <div className="flex flex-wrap items-start gap-5">

@@ -119,7 +119,8 @@ export function VerdictIcon({ code, className = 'h-3 w-3' }: { code: VerdictCode
 }
 
 /**
- * 五态判定徽标：`1 · 通过` / `0 · 不通过` / `-1 · 无法判断` / `/ · 无法评测` / `! · 运行失败`
+ * 五态判定徽标：`通过` / `不通过` / `无法判断` / `无法评测` / `运行失败`
+ * （判定码语义保留在悬浮提示与 icon 中，展示上不再带符号前缀，保持页面干净）
  * 统一从 lib/verdict.ts 取文案与配色，避免各处各写一套标签。
  */
 export function VerdictBadge({ code, withCode = true }: { code: VerdictCode | null | undefined; withCode?: boolean }) {
@@ -131,7 +132,7 @@ export function VerdictBadge({ code, withCode = true }: { code: VerdictCode | nu
       className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${meta.badge}`}
     >
       <VerdictIcon code={resolved} />
-      {withCode ? `${resolved} · ${meta.label}` : meta.label}
+      {meta.label}
     </span>
   );
 }
