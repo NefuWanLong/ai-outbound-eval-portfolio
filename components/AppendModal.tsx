@@ -81,7 +81,9 @@ export default function AppendModal({
   // 评测模型输入内容范围（重跑评测时可重选，修正此前配置有误的输入范围；
   // 生成模型结果照常克隆，不受影响）。model / prompt 两标签页共用同一份配置。
   const [judgeVisibility, setJudgeVisibility] = useState<JudgeFieldVisibility>(DEFAULT_JUDGE_FIELD_VISIBILITY);
-  const [judgeVisibilityOpen, setJudgeVisibilityOpen] = useState(true);
+  // 默认收起：展开态的 10 行开关约 300px，会把弹窗内选择列表 / 底部按钮挤出 85vh 可视区；
+  // 折叠条上常驻显示当前开启模块摘要，需要调整时再展开
+  const [judgeVisibilityOpen, setJudgeVisibilityOpen] = useState(false);
 
   // 加载候选数据
   useEffect(() => {
@@ -456,8 +458,8 @@ export default function AppendModal({
           />
         </div>
 
-        {/* List Content */}
-        <div className="flex-1 flex flex-col overflow-y-auto mt-4 border border-slate-100 rounded-lg min-h-[30vh]">
+        {/* List Content：min-h-0 允许被压缩，保证配置区展开时 Footer 也不会被挤出弹窗 */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto mt-4 border border-slate-100 rounded-lg">
           {(tab === 'model') && existingRuns.length > 0 && (
             <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 text-sm flex flex-col gap-1">
               <div className="font-semibold text-blue-800">
@@ -660,11 +662,15 @@ export default function AppendModal({
           )}
         </div>
 
-        {/* 评测模型输入配置（重选输入范围）：model / prompt 两标签页在列表下方独立展示，不挤占选择列表空间 */}
-        {!loading && (tab === 'model' || tab === 'prompt') && judgeVisibilityConfig}
+        {/* 评测模型输入配置（重选输入范围）：model / prompt 两标签页在列表下方独立展示；shrink-0 保证自身不被压缩、Footer 恒在弹窗内 */}
+        {!loading && (tab === 'model' || tab === 'prompt') && (
+          <div className="shrink-0">
+            {judgeVisibilityConfig}
+          </div>
+        )}
 
         {/* Footer */}
-        <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4">
+        <div className="mt-6 flex shrink-0 items-center justify-between border-t border-slate-100 pt-4">
           <div className="text-xs text-slate-400">
             {tab === 'case'
               ? `已选中 ${selectedCases.size} 个 Cases`
