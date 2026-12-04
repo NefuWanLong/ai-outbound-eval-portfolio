@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus, Anchor, Loader2 } from 'lucide-react';
+import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus, Pin, Loader2 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
@@ -837,7 +837,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                           className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 border border-emerald-200"
                           title="基准运行：追加评测（Judge / 裁判调优）将克隆本次运行的生成结果与人工标注"
                         >
-                          <Anchor className="h-3 w-3" />基准
+                          <Pin className="h-3 w-3" />基准
                         </span>
                       ) : (
                         <button
@@ -846,7 +846,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                           title="设为基准：追加评测（Judge / 裁判调优）将克隆本次运行的生成结果与人工标注，生成模型不会被重新调用"
                           className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-500 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50"
                         >
-                          {settingBaseline === r.runId ? <Loader2 className="h-3 w-3 animate-spin" /> : <Anchor className="h-3 w-3" />}
+                          {settingBaseline === r.runId ? <Loader2 className="h-3 w-3 animate-spin" /> : <Pin className="h-3 w-3" />}
                           设为基准
                         </button>
                       )}
