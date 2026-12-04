@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { query, queryOne, queryRows } from '@/lib/db';
 import { guardMember, getCurrentMember } from '@/lib/current-user';
-import { processEvaluationRun, type GenerationCache } from '@/lib/run-utils';
+import { processEvaluationRun, validateJudgeFieldVisibility, type GenerationCache } from '@/lib/run-utils';
 import {
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
   normalizeJudgeInputMaxChars,
-  normalizeUseGenerator
+  normalizeUseGenerator,
+  type JudgeFieldVisibility
 } from '@/lib/prompt-eval-types';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -47,7 +48,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况，并过滤掉没有用例数据的空 run）
     //    带出 Prompt 名称与版本号：run 的 name 几乎总是空的，下拉选项必须靠「Prompt 名 + 版本」才能被认出来
     let existingRuns: any[] = [];
-    const runsSelect = `select r.id, r.name, r.model, r.started_at, r.is_baseline,
+    const runsSelect = `select r.id, r.name, r.model, r.started_at, r.is_baseline, r.judge_field_visibility,
       p.name as prompt_name, v.version_name
       from jotl97ayswo1_evaluation_runs r
       left join jotl97ayswo1_prompts p on p.id = r.prompt_id
@@ -64,11 +65,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         promptName: r.prompt_name ? String(r.prompt_name) : null,
         versionName: r.version_name ? String(r.version_name) : null,
         isBaseline: r.is_baseline === true,
+        judgeFieldVisibility: normalizeJudgeFieldVisibility(r.judge_field_visibility),
         startedAt: r.started_at ? String(r.started_at) : null
       }));
     } catch (e: any) {
       if (e.message && e.message.includes('column "name" does not exist')) {
-        const runs = await queryRows(`select r.id, r.model, r.started_at, r.is_baseline,
+        const runs = await queryRows(`select r.id, r.model, r.started_at, r.is_baseline, r.judge_field_visibility,
           p.name as prompt_name, v.version_name
           from jotl97ayswo1_evaluation_runs r
           left join jotl97ayswo1_prompts p on p.id = r.prompt_id
@@ -83,6 +85,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
           promptName: r.prompt_name ? String(r.prompt_name) : null,
           versionName: r.version_name ? String(r.version_name) : null,
           isBaseline: r.is_baseline === true,
+          judgeFieldVisibility: normalizeJudgeFieldVisibility(r.judge_field_visibility),
           startedAt: r.started_at ? String(r.started_at) : null
         }));
       } else {
@@ -124,6 +127,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const prompts = Array.isArray(body.prompts) ? body.prompts.map(String).filter(Boolean) : [];
     const promptModels = Array.isArray(body.promptModels) ? body.promptModels.map(String).filter(Boolean) : [];
 
+    // 评测模型输入内容范围（judge_field_visibility）：追加评测时允许重选，
+    // 修正此前配置有误的输入范围（生成模型结果仍照常克隆，不受影响）。
+    // 仅 models / prompts 分支消费；缺省或非法字段时回退克隆来源 run 的原配置（兼容旧前端）。
+    const submittedJudgeVisibility = body.judgeFieldVisibility != null && typeof body.judgeFieldVisibility === 'object'
+      ? normalizeJudgeFieldVisibility(body.judgeFieldVisibility)
+      : null;
+
     if (caseIds.length === 0 && models.length === 0 && prompts.length === 0) {
       return NextResponse.json({ error: '请提供需要追加的内容' }, { status: 400 });
     }
@@ -145,6 +155,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     let templateRun = runs.find((r) => r.is_baseline === true && Number(r.item_count) > 0)
       || runs.find((r) => Number(r.item_count) > 0)
       || runs[0];
+
+    // 评测模型输入内容范围校验（与新建运行同规则）：messages/userPrompt 至少开一个，
+    // 经过生成模型时 generatorOutput（唯一评判对象）必须开启
+    if (submittedJudgeVisibility) {
+      const visibilityError = validateJudgeFieldVisibility(
+        submittedJudgeVisibility,
+        normalizeUseGenerator((templateRun as Record<string, unknown>).use_generator)
+      );
+      if (visibilityError) {
+        return NextResponse.json({ error: visibilityError }, { status: 400 });
+      }
+    }
+
+    /** models / prompts 分支共用：本次追加实际生效的评测输入可见性（未提交则克隆来源原配置） */
+    const resolveJudgeVisibility = (source: Record<string, unknown>): JudgeFieldVisibility =>
+      submittedJudgeVisibility ?? normalizeJudgeFieldVisibility(source.judge_field_visibility);
 
     // 2. 如果是追加 Cases
     if (caseIds.length > 0) {
@@ -285,6 +311,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       for (const newModel of models) {
         // 允许重复追加同模型，所以不再拦截 modelExists
 
+        // 本次生效的评测输入可见性：前端提交了就用提交值（重选输入范围），否则克隆基准 run 原配置
+        const effectiveJudgeVisibility = resolveJudgeVisibility(templateRun as Record<string, unknown>);
+
         // 3.1 创建新 Run
         const matrixBatchId = templateRun.matrix_batch_id ? String(templateRun.matrix_batch_id) : String(templateRun.id);
         const newRun = await queryOne<Record<string, unknown>>(
@@ -302,7 +331,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             templateRun.generator_prompt_id,
             templateRun.generator_prompt_version_id,
             templateRun.generator_field_visibility ? JSON.stringify(templateRun.generator_field_visibility) : null,
-            templateRun.judge_field_visibility ? JSON.stringify(templateRun.judge_field_visibility) : null,
+            JSON.stringify(effectiveJudgeVisibility),
             templateRun.judge_input_max_chars,
             templateRun.use_generator,
             actorId, // 运行人 = 实际执行追加的操作人（不是原 run 创建人）
@@ -384,7 +413,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           generatorPromptVersionId: templateRun.generator_prompt_version_id ? String(templateRun.generator_prompt_version_id) : null,
           generatorSystemPrompt,
           generatorFieldVisibility: normalizeGeneratorFieldVisibility(templateRun.generator_field_visibility),
-          judgeFieldVisibility: normalizeJudgeFieldVisibility(templateRun.judge_field_visibility),
+          judgeFieldVisibility: effectiveJudgeVisibility,
           judgeInputMaxChars: normalizeJudgeInputMaxChars(templateRun.judge_input_max_chars),
           useGenerator: normalizeUseGenerator(templateRun.use_generator),
           systemPrompt,
@@ -501,6 +530,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
           const matrixBatchId = cloneSource.matrix_batch_id ? String(cloneSource.matrix_batch_id) : cloneSourceId;
 
+          // 本次生效的评测输入可见性：前端提交了就用提交值（重选输入范围），否则克隆基准 run 原配置
+          const effectiveJudgeVisibility = resolveJudgeVisibility(cloneSource);
+
           // 4.1 创建新 Run：评测模型 = targetModel，生成配置全部沿用基准 run
           const newRun = await queryOne<Record<string, unknown>>(
             `insert into jotl97ayswo1_evaluation_runs
@@ -517,7 +549,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               cloneSource.generator_prompt_id,
               cloneSource.generator_prompt_version_id,
               cloneSource.generator_field_visibility ? JSON.stringify(cloneSource.generator_field_visibility) : null,
-              cloneSource.judge_field_visibility ? JSON.stringify(cloneSource.judge_field_visibility) : null,
+              JSON.stringify(effectiveJudgeVisibility),
               cloneSource.judge_input_max_chars,
               cloneSource.use_generator,
               actorId, // 运行人 = 实际执行追加的操作人（不是原 run 创建人）
@@ -567,7 +599,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             generatorPromptVersionId: cloneSource.generator_prompt_version_id ? String(cloneSource.generator_prompt_version_id) : null,
             generatorSystemPrompt,
             generatorFieldVisibility: normalizeGeneratorFieldVisibility(cloneSource.generator_field_visibility),
-            judgeFieldVisibility: normalizeJudgeFieldVisibility(cloneSource.judge_field_visibility),
+            judgeFieldVisibility: effectiveJudgeVisibility,
             judgeInputMaxChars: normalizeJudgeInputMaxChars(cloneSource.judge_input_max_chars),
             useGenerator: normalizeUseGenerator(cloneSource.use_generator),
             systemPrompt,

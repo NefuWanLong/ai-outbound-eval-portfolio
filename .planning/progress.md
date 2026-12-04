@@ -24,3 +24,22 @@
 
 ### 待线上生效
 - 重新发布（migrations 平台会自动应用到线上库）
+
+## 2026-12-04 会话（追加评测支持重选评测模型输入内容）
+
+### 已完成
+1. append GET（app/api/run-batches/[id]/append/route.ts）：existingRuns 每项带出 judgeFieldVisibility（normalize 后）
+2. append POST：解析 body.judgeFieldVisibility（缺省/非法回退克隆来源原配置，兼容旧前端）；
+   validateJudgeFieldVisibility 同新建运行规则校验（messages/userPrompt 至少一个 + generatorOutput 恒开）；
+   models / prompts 两分支的落库列与 RunInput 均用 resolveJudgeVisibility 生效值
+3. AppendModal.tsx：
+   - 新增 judgeVisibility state + 可折叠「评测模型输入配置」区（10 个开关、敏感标签、评判对象恒开置灰、一键重置、
+     收起态展示当前开启模块摘要），嵌入 model / prompt 两标签页提示条底部
+   - 打开弹窗后回显基准 run（无基准则首个 run）的当前配置作为起点
+   - payload 在 model/prompt 分支携带 judgeFieldVisibility（case 分支不带）
+   - 提交按钮校验 messages/userPrompt 至少开一个
+4. 顺手修复历史遗留 build 阻断：app/api/debug/judge-input-update/route.ts 漏 import queryOne
+
+### 验证
+- dev-server.log / rum-events.log 无新增错误（日志中的 analytics Syntax Error 为历史遗留，文件与 HEAD 一致、tsc 无错、页面 200）
+- pnpm run build ✓（3.0s，type check 通过）

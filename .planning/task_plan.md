@@ -1,41 +1,36 @@
-# 任务：旗标图标 + 结果置顶（按用户隔离）
+# 任务：追加评测支持重选评测模型输入内容（judgeFieldVisibility）
 
 ## 用户需求
-1. 基准图标从图钉(Pin)换成旗标(Flag) —— ✅ 已完成
-2. ~~结果展示界面每个结果增加置顶功能~~ → 【修正】用户澄清：置顶对象是「汇总结果集」（批次汇总卡片），不是单条 run
-3. 置顶按用户隔离：不同用户可以设置不同置顶，互不冲突
+评测模型输入的内容配置范围之前可能配置有误。追加评测（跑评测模型）时保留生成模型的结果，
+但允许重新选择评测模型的输入内容范围（如之前配的是「【输入（仅供参考）】【当前错的输出】」，
+后续可能要改成其他组合）。在追加评测功能里加这个配置模块。
 
-## 设计决策（v2：批次级置顶，替代早期 run 级方案）
-- 置顶对象 = 结果汇总页的批次汇总卡片（结果集，batch_key = coalesce(matrix_batch_id, run id)）
-- 持久化：`evaluation_batch_pins (batch_key, user_id)` 唯一约束；早期 run 级表 `evaluation_run_pins` 已由 migration 20261204140000 drop 退场
-- 排序：置顶的批次卡片排到列表最前，其余保持时间倒序；批次表格内 run 排序恢复原样（准确率降序）
-- API：POST/GET /api/run-batches/[id]/pin（切换置顶，服务端 getCurrentMember 取当前用户，不接受指定他人）
-- analytics API：按当前登录人查 pins 集合，Batch 带 isPinned，服务端排序置顶优先
-- 图标：Pin（图钉）= 批次置顶；Flag（旗标）= 基准运行，互不冲突
-- ⚠️ 置顶数据存数据库（跨设备持久 + 按用户隔离），不用 localStorage
+## 现状分析
+- 评测输入内容范围 = `judge_field_visibility`（JSONB，10 个开关）+ `judge_input_max_chars`，随 Run 落库
+- 追加评测（AppendModal：追加评测模型 Judge / 裁判调优 Prompt 两标签页）克隆基准 run 的生成结果，
+  但 `judge_field_visibility` 等配置一律原样克隆基准 run —— 用户无法修正错误的输入范围配置
+- workbench 页已有同款 UI（JUDGE_FIELD_VISIBILITY_META 开关列表 + VisibilitySwitch），可参考样式
+- `lib/prompt-eval-types.ts` 的类型/常量/normalize 是纯模块，客户端组件可直接 import
 
-## Phase 1: 调查（complete）
-- [x] 页面结构：analytics/page.tsx → BatchCard → 按维度表格 rows（展开列后是 Prompt/模型/…/基准/操作）
-- [x] 身份：lib/current-user.ts getCurrentMember → member.userId（登录名）
-- [x] analytics API：guardMember 只返回 Response，需改用 getCurrentMember/requireMember 拿 userId
+## 设计决策
+- **UI**：AppendModal 的 model / prompt 两标签页顶部提示条内加「评测模型输入配置」折叠区，
+  列出 10 个模块开关（含敏感标签、评判对象恒开置灰）+ 一键重置；默认展开为基准 run 当前配置
+- **基准当前配置回显**：append GET 的 existingRuns 元素带出 `judgeFieldVisibility`
+  （SQL 多带一列 r.judge_field_visibility；前后端类型定义同步）
+- **payload**：新增 `judgeFieldVisibility`（仅在 model / prompt 分支随请求发送）
+- **后端**：POST 的 models / prompts 两分支，body 合法时用提交值覆盖 `judge_field_visibility`
+  落库列与 RunInput（非法/缺省回退克隆基准 run 原配置，兼容旧前端）；judge_input_max_chars 不动
+- 不改 use_generator / generator_field_visibility / 生成结果克隆逻辑
 
-## Phase 2: 数据库迁移（complete）
-- [x] supabase/migrations/20261204130000_add_run_pins.sql（pk(run_id, user_id) + on delete cascade）
-- [x] dev 库执行成功 + 同步 full-schema.sql
+## Phase 1: 后端 append 路由（pending）
+- [ ] GET：existingRuns 带 judgeFieldVisibility
+- [ ] POST：解析 body.judgeFieldVisibility，models / prompts 两分支合法时覆盖落库 + RunInput
 
-## Phase 3: API（complete）
-- [x] app/api/runs/[id]/pin/route.ts：POST 切换置顶（delete→insert 原子切换，按当前用户）、GET 查询
-- [x] app/api/analytics/route.ts：exists 子查询按 member.userId 带出 isPinned
+## Phase 2: 前端 AppendModal（pending）
+- [ ] 引入 JUDGE_FIELD_VISIBILITY_META / normalize，新增折叠配置区（两标签页共用）
+- [ ] 打开弹窗后用基准 run（无基准则明细最多 run）的配置初始化
+- [ ] payload 在 model / prompt 分支携带 judgeFieldVisibility
 
-## Phase 4: 前端（complete）
-- [x] RunRow 加 isPinned；rows 排序置顶优先 + localPins 本地覆盖（即时生效）
-- [x] 表头新增「置顶」列（展开列后）；行内图钉按钮（实心蓝=已置顶/灰=未置顶/加载中旋转）
-- [x] Prompt 名旁「置顶」小徽标 + 置顶行浅蓝高亮；展开行 colSpan 8→9
-
-## Phase 5: 自检（complete）
-- [x] dev 编译 200、RUM 无错误、build ✓（修复过 localPins 声明顺序）
-- [x] 数据库端到端验证：wanlongbj/wuzhiting 两用户各自置顶互不影响、取消隔离、清理无残留
-
-## 备注
-- 置顶按钮图标用 Pin（图钉），与基准 Flag（旗标）区分
-- run 删除时 pins 随外键级联清理，无需特殊处理
+## Phase 3: 自检（pending）
+- [ ] dev 日志 / RUM 无新增错误
+- [ ] pnpm run build 通过

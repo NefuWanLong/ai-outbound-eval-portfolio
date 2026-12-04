@@ -1,7 +1,13 @@
 'use client';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { X, Loader2, Search } from 'lucide-react';
+import { X, Loader2, Search, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
+import {
+  DEFAULT_JUDGE_FIELD_VISIBILITY,
+  JUDGE_FIELD_VISIBILITY_META,
+  normalizeJudgeFieldVisibility,
+  type JudgeFieldVisibility,
+} from '@/lib/prompt-eval-types';
 
 interface AppendModalProps {
   open: boolean;
@@ -25,6 +31,17 @@ type CaseItem = {
   sampleId: string;
   labelComment: string | null;
   expectedBehavior: string | null;
+};
+
+type ExistingRun = {
+  id: string;
+  name: string;
+  model: string;
+  promptName?: string | null;
+  versionName?: string | null;
+  isBaseline?: boolean;
+  judgeFieldVisibility?: JudgeFieldVisibility;
+  startedAt?: string | null;
 };
 
 type SelectablePrompt = {
@@ -57,8 +74,13 @@ export default function AppendModal({
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set());
   const [selectedPrompts, setSelectedPrompts] = useState<Set<string>>(new Set());
   const [selectedPromptModels, setSelectedPromptModels] = useState<Set<string>>(new Set());
-  const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string, promptName?: string | null, versionName?: string | null, isBaseline?: boolean, startedAt?: string | null }[]>([]);
+  const [existingRuns, setExistingRuns] = useState<ExistingRun[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  // 评测模型输入内容范围（重跑评测时可重选，修正此前配置有误的输入范围；
+  // 生成模型结果照常克隆，不受影响）。model / prompt 两标签页共用同一份配置。
+  const [judgeVisibility, setJudgeVisibility] = useState<JudgeFieldVisibility>(DEFAULT_JUDGE_FIELD_VISIBILITY);
+  const [judgeVisibilityOpen, setJudgeVisibilityOpen] = useState(true);
 
   // 加载候选数据
   useEffect(() => {
@@ -107,6 +129,12 @@ export default function AppendModal({
             if (appendInfoData.existingRuns) {
               setExistingRuns(appendInfoData.existingRuns);
               // 克隆来源一律 = 批次基准运行（结果汇总里「设为基准」的那次），不再支持自定义选择
+              // 回显克隆来源当前生效的评测输入配置，作为重选的起点
+              const runs: ExistingRun[] = appendInfoData.existingRuns || [];
+              const source = runs.find((r) => r.isBaseline) || runs[0];
+              if (source?.judgeFieldVisibility) {
+                setJudgeVisibility(normalizeJudgeFieldVisibility(source.judgeFieldVisibility));
+              }
             }
           } else {
             throw new Error(appendInfoData.error || '加载已有测试数据失败');
@@ -203,6 +231,14 @@ export default function AppendModal({
   // 克隆来源一律 = 批次基准运行（结果汇总里「设为基准」的那次）；不可自定义选择
   const baselineRun = existingRuns.find(r => r.isBaseline) || null;
 
+  // 「历史对话」「用户输入」至少开一个（否则参考输入为空、只能盲评输出）；
+  // 「生成模型输出」= 评判对象恒开（克隆生成结果重跑评测，必有第一步输出）
+  const judgeMessagesUserPromptOk = judgeVisibility.messages || judgeVisibility.userPrompt;
+  const judgeVisibilitySummary = () => {
+    const on = JUDGE_FIELD_VISIBILITY_META.filter((m) => judgeVisibility[m.key]).map((m) => m.label);
+    return on.length > 0 ? on.join('、') : '无';
+  };
+
   // 全选/反选 Cases
   const allCasesChecked = filteredCases.length > 0 && filteredCases.every(c => selectedCases.has(c.id));
   const toggleAllCases = () => {
@@ -270,7 +306,9 @@ export default function AppendModal({
         caseIds: tab === 'case' ? Array.from(selectedCases) : [],
         models: tab === 'model' ? Array.from(selectedModels) : [],
         prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
-        promptModels: tab === 'prompt' ? Array.from(selectedPromptModels) : []
+        promptModels: tab === 'prompt' ? Array.from(selectedPromptModels) : [],
+        // 重跑评测（追加模型 / 裁判调优）时重选的评测模型输入内容范围；追加 Case 不涉及
+        judgeFieldVisibility: tab === 'case' ? undefined : judgeVisibility
         // 克隆来源不再由前端指定：一律由后端取批次基准运行（is_baseline=true）
       };
 
@@ -292,6 +330,69 @@ export default function AppendModal({
   };
 
   if (!open) return null;
+
+  /** 评测模型输入配置（重选输入范围）：model / prompt 两标签页共用 */
+  const judgeVisibilityConfig = (
+    <div className="mt-2 rounded-md border border-blue-200 bg-white">
+      <button
+        type="button"
+        onClick={() => setJudgeVisibilityOpen((v) => !v)}
+        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left"
+      >
+        {judgeVisibilityOpen ? <ChevronDown className="h-3.5 w-3.5 text-blue-600" /> : <ChevronRight className="h-3.5 w-3.5 text-blue-600" />}
+        <span className="text-xs font-bold text-slate-700">评测模型输入配置</span>
+        <span className="min-w-0 flex-1 truncate text-[10px] text-slate-400" title={judgeVisibilitySummary()}>
+          {judgeVisibilitySummary()}
+        </span>
+        <span
+          role="button"
+          tabIndex={0}
+          onClick={(e) => { e.stopPropagation(); setJudgeVisibility(DEFAULT_JUDGE_FIELD_VISIBILITY); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); setJudgeVisibility(DEFAULT_JUDGE_FIELD_VISIBILITY); } }}
+          className="shrink-0 rounded px-1 py-0.5 text-[10px] font-bold text-slate-400 hover:bg-slate-50 hover:text-blue-600 transition inline-flex items-center gap-0.5"
+        >
+          <RotateCcw className="h-3 w-3" />重置
+        </span>
+      </button>
+      {judgeVisibilityOpen && (
+        <div className="border-t border-blue-100 px-2.5 py-2">
+          {!judgeMessagesUserPromptOk && (
+            <div className="mb-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-700">
+              「历史对话」「用户输入」至少开启一个，否则评测模型只能盲评输出
+            </div>
+          )}
+          <div className="space-y-0.5">
+            {JUDGE_FIELD_VISIBILITY_META.map((meta) => {
+              // 「生成模型输出」= 唯一评判对象（克隆生成结果重跑，恒开不可关）
+              const toggleDisabled = meta.key === 'generatorOutput';
+              return (
+                <div key={meta.key} className={`flex items-center gap-2 rounded px-1 py-0.5 ${toggleDisabled ? 'opacity-60' : 'hover:bg-slate-50'}`}>
+                  <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
+                  {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
+                  {meta.key === 'generatorOutput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">评判对象</span>}
+                  <span className="min-w-0 flex-1 truncate text-[10px] text-slate-400" title={meta.hint}>{meta.hint}</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={judgeVisibility[meta.key]}
+                    aria-label={`${meta.label}对评测模型${judgeVisibility[meta.key] ? '可见' : '隐藏'}`}
+                    disabled={toggleDisabled}
+                    onClick={() => setJudgeVisibility((cur) => ({ ...cur, [meta.key]: !cur[meta.key] }))}
+                    className={`relative h-4.5 w-8 shrink-0 rounded-full transition-colors ${judgeVisibility[meta.key] || toggleDisabled ? 'bg-blue-600' : 'bg-slate-300'} ${toggleDisabled ? 'cursor-not-allowed' : ''}`}
+                  >
+                    <span className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-all ${judgeVisibility[meta.key] || toggleDisabled ? 'left-4' : 'left-0.5'}`} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-1.5 text-[10px] leading-4 text-slate-400">
+            开启的模块将作为「输入（仅供参考）」放进评测输入；<b className="text-slate-500">生成模型输出</b>为唯一评判对象恒定包含。生成模型结果照常克隆，不会被重新生成。
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 animate-fade-in">
@@ -370,6 +471,7 @@ export default function AppendModal({
                   该批次还没有设置基准运行，将自动使用明细最多的一次运行作为克隆来源；建议先在结果汇总里「设为基准」。
                 </div>
               )}
+              {judgeVisibilityConfig}
             </div>
           )}
 
@@ -413,6 +515,7 @@ export default function AppendModal({
                   </div>
                 ))}
               </div>
+              {judgeVisibilityConfig}
             </div>
           )}
 
@@ -579,7 +682,9 @@ export default function AppendModal({
               disabled={
                 submitting ||
                 loading ||
-                (tab === 'case' ? selectedCases.size === 0 : tab === 'model' ? selectedModels.size === 0 : (selectedPrompts.size === 0 || selectedPromptModels.size === 0))
+                (tab === 'case' ? selectedCases.size === 0 : tab === 'model' ? selectedModels.size === 0 : (selectedPrompts.size === 0 || selectedPromptModels.size === 0)) ||
+                // 评测输入配置：「历史对话」「用户输入」至少开一个
+                (tab !== 'case' && !judgeMessagesUserPromptOk)
               }
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 transition disabled:opacity-55"
             >
