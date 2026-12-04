@@ -38,6 +38,24 @@ export async function GET(request: Request) {
 
   const action = url.searchParams.get('action') || 'info';
   const task = (url.searchParams.get('task') || '').trim();
+
+  // ── action=list：按时间倒序列出最近的批次名（用于确认线上真实存储的名称后再按名操作）──
+  if (action === 'list') {
+    const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+    const batches = await queryRows<Record<string, unknown>>(
+      `select coalesce(matrix_batch_id::text, id::text) as batch_key,
+              min(started_at) as batch_start,
+              string_agg(distinct coalesce(name, '(unnamed)'), ' | ') as names,
+              count(*) as run_count
+       from jotl97ayswo1_evaluation_runs
+       group by 1
+       order by batch_start desc
+       limit $1`,
+      [limit]
+    );
+    return NextResponse.json({ success: true, action, batches });
+  }
+
   if (!task) {
     return NextResponse.json({ error: '缺少 task 参数（任务/批次名）' }, { status: 400 });
   }
