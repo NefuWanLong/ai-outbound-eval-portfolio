@@ -120,24 +120,25 @@ export function describeGeneratorFieldVisibility(visibility: GeneratorFieldVisib
 // ── 评测模型（第二步 judge）输入可见字段开关 ──
 // case 各模块对第二步评测模型的输入是否可见。模型输出（generator_output）= 唯一评判对象，
 // 恒定包含、不进开关。评测模型的必选材料是「生成模型输入 + 生成模型输出」；
-// 「历史对话」「用户输入」等其余模块均为可选参考，默认关闭。
+// 标注参考模块（当前错的输出、期望输出、问题类型、严重程度、标注备注、轮次备注）默认开启，
+// 「历史对话」「用户输入」默认关闭。
 
 export interface JudgeFieldVisibility {
   /** 历史对话 messages（可选参考，默认隐藏） */
   messages: boolean;
   /** 用户输入 target_turn.user_prompt（可选参考，默认隐藏） */
   userPrompt: boolean;
-  /** 当前错的输出 target_turn.original_text（默认隐藏） */
+  /** 当前错的输出 target_turn.original_text（默认开启） */
   originalText: boolean;
-  /** 期望输出 expected_behavior（默认隐藏） */
+  /** 期望输出 expected_behavior（默认开启） */
   expectedBehavior: boolean;
-  /** 问题类型 problem_types（默认隐藏） */
+  /** 问题类型 problem_types（默认开启） */
   problemTypes: boolean;
-  /** 严重程度 severity（默认隐藏） */
+  /** 严重程度 severity（默认开启） */
   severity: boolean;
-  /** 标注备注 label_comment（默认隐藏） */
+  /** 标注备注 label_comment（默认开启） */
   labelComment: boolean;
-  /** 目标轮备注 target_turn.note（默认隐藏） */
+  /** 目标轮备注 target_turn.note（默认开启） */
   note: boolean;
   /** 生成模型输入（第一步生成模型收到的完整输入；评审判据，必选） */
   generatorInput: boolean;
@@ -145,16 +146,16 @@ export interface JudgeFieldVisibility {
   generatorOutput: boolean;
 }
 
-/** 默认可见性：评测模型只看「生成模型输入 + 生成模型输出」，其余参考模块默认关闭 */
+/** 默认可见性：必选材料（生成模型输入/输出）+ 全部标注参考模块默认开启；「历史对话」「用户输入」默认关闭 */
 export const DEFAULT_JUDGE_FIELD_VISIBILITY: JudgeFieldVisibility = {
   messages: false,
   userPrompt: false,
-  originalText: false,
-  expectedBehavior: false,
-  problemTypes: false,
-  severity: false,
-  labelComment: false,
-  note: false,
+  originalText: true,
+  expectedBehavior: true,
+  problemTypes: true,
+  severity: true,
+  labelComment: true,
+  note: true,
   generatorInput: true,
   generatorOutput: true,
 };
@@ -191,6 +192,26 @@ export function normalizeJudgeFieldVisibility(input: unknown): JudgeFieldVisibil
  */
 export function enforceJudgeRequiredFields(visibility: JudgeFieldVisibility): JudgeFieldVisibility {
   return { ...visibility, generatorInput: true, generatorOutput: true };
+}
+
+/**
+ * 旧默认配置识别：2026-12 之前落库/保存的旧默认是「只开生成模型输入/输出」，
+ * 与新默认（标注参考模块全开）只在这 6 个开关上有差异。用户当时没有主动定制
+ * （恰好等于旧默认）时，升级到新默认值；有任何差异视为用户主动选择，原样保留。
+ */
+export function upgradeLegacyJudgeVisibility(visibility: JudgeFieldVisibility): JudgeFieldVisibility {
+  const legacy: JudgeFieldVisibility = {
+    ...DEFAULT_JUDGE_FIELD_VISIBILITY,
+    originalText: false,
+    expectedBehavior: false,
+    problemTypes: false,
+    severity: false,
+    labelComment: false,
+    note: false,
+  };
+  const isLegacyDefault = (Object.keys(legacy) as Array<keyof JudgeFieldVisibility>)
+    .every((key) => visibility[key] === legacy[key]);
+  return isLegacyDefault ? { ...DEFAULT_JUDGE_FIELD_VISIBILITY } : visibility;
 }
 
 /** 汇总可见/隐藏模块名，用于展示 */

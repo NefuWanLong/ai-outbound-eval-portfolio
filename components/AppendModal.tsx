@@ -7,6 +7,7 @@ import {
   JUDGE_FIELD_VISIBILITY_META,
   enforceJudgeRequiredFields,
   normalizeJudgeFieldVisibility,
+  upgradeLegacyJudgeVisibility,
   type JudgeFieldVisibility,
 } from '@/lib/prompt-eval-types';
 
@@ -136,8 +137,13 @@ export default function AppendModal({
               const runs: ExistingRun[] = appendInfoData.existingRuns || [];
               const source = runs.find((r) => r.isBaseline) || runs[0];
               if (source?.judgeFieldVisibility) {
-                // 必选材料（生成模型输入/输出）归真：老 run 可能存的是旧规则的 false
-                setJudgeVisibility(enforceJudgeRequiredFields(normalizeJudgeFieldVisibility(source.judgeFieldVisibility)));
+                // 必选材料（生成模型输入/输出）归真；旧默认（标注参考全关）识别升级为新默认，
+                // 用户主动定制过的配置原样保留
+                setJudgeVisibility(
+                  enforceJudgeRequiredFields(
+                    upgradeLegacyJudgeVisibility(normalizeJudgeFieldVisibility(source.judgeFieldVisibility))
+                  )
+                );
               }
             }
           } else {
@@ -393,7 +399,7 @@ export default function AppendModal({
             })}
           </div>
           <div className="mt-1.5 text-[10px] leading-4 text-slate-400">
-            开启的模块将作为「输入（仅供参考）」放进评测输入；<b className="text-slate-500">生成模型输入</b>与<b className="text-slate-500">生成模型输出</b>为评测模型必选材料恒定包含（前者是评审判据，后者是唯一评判对象），「历史对话」「用户输入」等其余模块按需选配。生成模型结果照常克隆，不会被重新生成。
+            开启的模块将作为「输入（仅供参考）」放进评测输入；<b className="text-slate-500">生成模型输入</b>与<b className="text-slate-500">生成模型输出</b>为评测模型必选材料恒定包含（前者是评审判据，后者是唯一评判对象）；标注参考模块（当前错的输出、期望输出、问题类型、严重程度、标注备注、轮次备注）默认开启，「历史对话」「用户输入」默认关闭、按需选配。生成模型结果照常克隆，不会被重新生成。
           </div>
         </div>
       )}

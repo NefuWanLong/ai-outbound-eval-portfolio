@@ -19,6 +19,7 @@ import {
   normalizeJudgeFieldVisibility,
   normalizeJudgeInputMaxChars,
   normalizeUseGenerator,
+  upgradeLegacyJudgeVisibility,
   type GeneratorFieldVisibility,
   type JudgeFieldVisibility,
 } from '@/lib/prompt-eval-types';
@@ -547,8 +548,9 @@ export default function WorkbenchPage() {
     if (prefs.generatorModel) setGeneratorModel(prefs.generatorModel);
     if (prefs.generatorPromptId) setGeneratorPromptId(prefs.generatorPromptId);
     if (prefs.generatorFieldVisibility) setGeneratorFieldVisibility(normalizeGeneratorFieldVisibility(prefs.generatorFieldVisibility));
-    // 必选材料（生成模型输入/输出）归真：旧偏好可能存的是旧规则（generatorInput=false），UI 已锁死必开
-    if (prefs.judgeFieldVisibility) setJudgeFieldVisibility(enforceJudgeRequiredFields(normalizeJudgeFieldVisibility(prefs.judgeFieldVisibility)));
+    // 必选材料（生成模型输入/输出）归真 + 旧默认（标注参考全关）识别升级为新默认；
+    // 用户主动定制过的偏好原样保留
+    if (prefs.judgeFieldVisibility) setJudgeFieldVisibility(enforceJudgeRequiredFields(upgradeLegacyJudgeVisibility(normalizeJudgeFieldVisibility(prefs.judgeFieldVisibility))));
     if (prefs.judgeInputMaxChars !== undefined) setJudgeInputMaxChars(normalizeJudgeInputMaxChars(prefs.judgeInputMaxChars));
     if (prefs.useGenerator !== undefined) setUseGenerator(normalizeUseGenerator(prefs.useGenerator));
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
@@ -2042,7 +2044,7 @@ export default function WorkbenchPage() {
                         />
                       </label>
                       <RuleHint>
-                        <b className="text-slate-500">待评输出</b>（经过生成模型 = 生成模型输出；不经过 = case 错误轮次输出）为唯一评判对象，恒定包含；开启的模块作为「输入参考」放进评测输入。<b className="text-slate-500">生成模型输入</b>＝第一步生成模型收到的完整输入，与<b className="text-slate-500">生成模型输出</b>同为评测模型必选材料（恒开）；「历史对话」「用户输入」等其余模块为可选参考，按需选配。输入超长时先截参考区、保留评判对象完整，并加截断标记；留空 = 不限制长度。
+                        <b className="text-slate-500">待评输出</b>（经过生成模型 = 生成模型输出；不经过 = case 错误轮次输出）为唯一评判对象，恒定包含；开启的模块作为「输入参考」放进评测输入。<b className="text-slate-500">生成模型输入</b>＝第一步生成模型收到的完整输入，与<b className="text-slate-500">生成模型输出</b>同为评测模型必选材料（恒开）；<b className="text-slate-500">标注参考模块</b>（当前错的输出、期望输出、问题类型、严重程度、标注备注、轮次备注）默认开启，「历史对话」「用户输入」默认关闭、按需选配。输入超长时先截参考区、保留评判对象完整，并加截断标记；留空 = 不限制长度。
                       </RuleHint>
                     </div>
                   </ConfigSection>
