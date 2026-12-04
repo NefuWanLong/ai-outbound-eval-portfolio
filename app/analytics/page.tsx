@@ -663,6 +663,15 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
     }
   };
 
+  // 操作列是 sticky 固定列（横向滚动时钉在右侧），背景必须不透明才能遮住底下滚过的内容；
+  // 颜色还必须与行的实际底色一致，否则置顶卡片/展开行上会显出一条颜色不一样的竖条：
+  // - 普通卡片：行 hover = slate-50/60 叠白 → #FBFCFD；展开行 = blue-50/30 叠白 → #FAFCFF
+  // - 置顶卡片底色 = sky-50/40 叠在页面 slate-100 上 → 等效不透明色 #F1F7FB；
+  //   其行 hover = slate-50/60 叠置顶底 → #F5F9FC；展开行 = blue-50/30 叠置顶底 → #F0F7FC
+  const stickyBgBase = batch.isPinned ? 'bg-[#F1F7FB]' : 'bg-white';
+  const stickyBgHover = batch.isPinned ? 'group-hover:bg-[#F5F9FC]' : 'group-hover:bg-[#FBFCFD]';
+  const stickyBgExpanded = batch.isPinned ? 'bg-[#F0F7FC]' : 'bg-[#FAFCFF]';
+
   return (
     <section className={`rounded-xl border shadow-sm ${batch.isPinned ? 'border-sky-300 bg-sky-50/40' : 'border-slate-200 bg-white'}`}>
       <div className="relative flex flex-wrap md:flex-nowrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-5 py-4 w-full">
@@ -833,7 +842,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
               <th className="px-5 py-3 text-right">评测模型准确率</th>
               <th className="px-5 py-3 text-right">评测次数</th>
               <th className="px-5 py-3 text-center" title="基准运行 = 追加评测（Judge / 裁判调优）统一克隆它的生成数据与人工标注">基准</th>
-              <th className="sticky right-0 bg-white px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10">操作</th>
+              <th className={`sticky right-0 px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10 ${stickyBgBase}`}>操作</th>
             </tr>
           </thead>
           <tbody className="text-xs text-slate-700">
@@ -914,7 +923,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                         </button>
                       )}
                     </td>
-                    <td className={`sticky right-0 px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10 ${isOpen ? 'bg-blue-50' : 'bg-white group-hover:bg-slate-50'}`}>
+                    <td className={`sticky right-0 px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10 ${isOpen ? stickyBgExpanded : `${stickyBgBase} ${stickyBgHover}`}`}>
                       <div className="inline-flex items-center justify-end gap-1.5 w-full">
                         <Link
                           href={`/runs/${r.runId}`}
