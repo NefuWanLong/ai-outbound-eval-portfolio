@@ -12,12 +12,13 @@ export type ModelSettingsSnapshot = {
   disabledModels: unknown;
   modelCategories: unknown;
   modelDisplayNames: unknown;
+  discoveredModelsRemoved: unknown;
   apiEndpoints: unknown;
 };
 
 export async function loadModelSettingsSnapshot(): Promise<ModelSettingsSnapshot> {
   const row = await queryOne<Record<string, unknown>>(
-    `select base_url, api_key, custom_models, disabled_models, model_categories, model_display_names, api_endpoints
+    `select base_url, api_key, custom_models, disabled_models, model_categories, model_display_names, discovered_models_removed, api_endpoints
        from jotl97ayswo1_model_settings where key = 'default'`
   );
   return {
@@ -27,6 +28,7 @@ export async function loadModelSettingsSnapshot(): Promise<ModelSettingsSnapshot
     disabledModels: row?.disabled_models ?? [],
     modelCategories: row?.model_categories ?? {},
     modelDisplayNames: row?.model_display_names ?? {},
+    discoveredModelsRemoved: row?.discovered_models_removed ?? {},
     apiEndpoints: row?.api_endpoints ?? [],
   };
 }
@@ -40,7 +42,8 @@ export async function restoreModelSettingsSnapshot(snap: ModelSettingsSnapshot):
          disabled_models = coalesce($4::jsonb, '[]'::jsonb),
          model_categories = coalesce($5::jsonb, '{}'::jsonb),
          model_display_names = coalesce($6::jsonb, '{}'::jsonb),
-         api_endpoints = coalesce($7::jsonb, '[]'::jsonb),
+         discovered_models_removed = coalesce($7::jsonb, '{}'::jsonb),
+         api_endpoints = coalesce($8::jsonb, '[]'::jsonb),
          updated_at = now()
      where key = 'default'`,
     [
@@ -50,6 +53,7 @@ export async function restoreModelSettingsSnapshot(snap: ModelSettingsSnapshot):
       JSON.stringify(snap.disabledModels ?? []),
       JSON.stringify(snap.modelCategories ?? {}),
       JSON.stringify(snap.modelDisplayNames ?? {}),
+      JSON.stringify(snap.discoveredModelsRemoved ?? {}),
       JSON.stringify(snap.apiEndpoints ?? []),
     ]
   );

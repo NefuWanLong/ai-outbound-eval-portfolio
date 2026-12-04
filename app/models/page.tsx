@@ -59,6 +59,8 @@ type Settings = {
   modelCategories: Record<string, ModelCategory>;
   /** 模型 ID → 自定义展示名（主要覆盖自动发现模型） */
   modelDisplayNames: Record<string, string>;
+  /** 已移除的自动发现模型 ID（合并列表时跳过；手动清单不受影响） */
+  discoveredModelsRemoved: string[];
 };
 
 const MODEL_CATEGORY_OPTIONS = [
@@ -149,6 +151,7 @@ export default function ModelsConfigPage() {
         disabledModels: Array.isArray(data.disabledModels) ? data.disabledModels : [],
         modelCategories: data.modelCategories || {},
         modelDisplayNames: data.modelDisplayNames || {},
+        discoveredModelsRemoved: Array.isArray(data.discoveredModelsRemoved) ? data.discoveredModelsRemoved : [],
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : '读取模型配置失败');
@@ -209,6 +212,7 @@ export default function ModelsConfigPage() {
       disabledModels: Array.isArray(data.disabledModels) ? (data.disabledModels as string[]) : [],
       modelCategories: (data.modelCategories as Record<string, ModelCategory>) || {},
       modelDisplayNames: (data.modelDisplayNames as Record<string, string>) || {},
+      discoveredModelsRemoved: Array.isArray(data.discoveredModelsRemoved) ? (data.discoveredModelsRemoved as string[]) : [],
     });
   }
 
@@ -456,6 +460,38 @@ export default function ModelsConfigPage() {
     }
   }
 
+  /**
+   * 移除自动发现模型：存进持久化排除清单（discoveredModelsRemoved）——
+   * 自动发现模型是读取时从网关聚合的，不落库，不加排除清单的话下次拉取又会回来。
+   * 只影响自动发现路径；手动清单里的同名模型不受影响。移除后可在表格下方的「已移除」区恢复。
+   */
+  async function removeDiscoveredModel(modelId: string) {
+    const ok = await saveSettings(
+      { discoveredModelsRemoved: { [modelId]: true } },
+      `已移除自动发现模型 ${modelId}（接入点仍会返回它，但不再出现在列表和模型下拉中）`,
+      `rm-model:${modelId}`
+    );
+    if (ok) await loadModels(true);
+  }
+
+  /** 统一移除入口：手动模型走原路径（清手动清单），自动发现模型走排除清单 */
+  function removeModel(item: ModelRow) {
+    if (manualOwnerOf(item.id)) {
+      return removeManualModel(item.id);
+    }
+    return removeDiscoveredModel(item.id);
+  }
+
+  /** 恢复已移除的自动发现模型：从排除清单摘掉，重新参与自动发现 */
+  async function restoreRemovedModel(modelId: string) {
+    const ok = await saveSettings(
+      { discoveredModelsRemovedUnset: [modelId] },
+      `已恢复自动发现模型 ${modelId}`,
+      `restore-model:${modelId}`
+    );
+    if (ok) await loadModels(true);
+  }
+
   async function setModelCategory(id: string, category: ModelCategory) {
     // 分类为合并语义：只提交当前这一条；both = 取消分类（从 map 中移除该 key）
     const payload: Record<string, unknown> =
@@ -648,17 +684,15 @@ export default function ModelsConfigPage() {
                   </td>
                   <td className="px-3 py-2.5 text-right">
                     <div className="inline-flex items-center justify-end gap-1.5">
-                      {owner && (
-                        <button
-                          onClick={() => removeManualModel(item.id)}
-                          disabled={!canEdit}
-                          className={smallBtnCls}
-                          title="从手动清单移除（不会影响接入点本身）"
-                        >
-                          {savingKey === `rm-model:${item.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                          移除
-                        </button>
-                      )}
+                      <button
+                        onClick={() => removeModel(item)}
+                        disabled={!canEdit}
+                        className={smallBtnCls}
+                        title={owner ? '从手动清单移除（不会影响接入点本身）' : '移除自动发现模型（持久化排除，不再出现在列表中；可恢复）'}
+                      >
+                        {savingKey === `rm-model:${item.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                        移除
+                      </button>
                       <button
                         onClick={() => toggleDisabled(item.id)}
                         disabled={!canEdit}
@@ -1118,6 +1152,37 @@ export default function ModelsConfigPage() {
                       renderModelTable(evalModels)
                     )}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* 已移除的自动发现模型：恢复入口（排除清单持久化，不在这里手动加回的话永远不出现） */}
+            {(settings?.discoveredModelsRemoved.length ?? 0) > 0 && (
+              <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
+                <div className="mb-2.5 text-xs font-bold text-slate-500">
+                  已移除的自动发现模型（接入点仍会返回它们，但不再出现在列表和各步骤的模型下拉中）
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {settings!.discoveredModelsRemoved.map((id) => (
+                    <span
+                      key={id}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-600"
+                    >
+                      <span className="font-mono text-[11px]">{id}</span>
+                      <button
+                        onClick={() => restoreRemovedModel(id)}
+                        disabled={!canEdit}
+                        className="rounded p-0.5 text-blue-600 transition-colors hover:bg-blue-50 disabled:opacity-50"
+                        title="恢复该模型（重新参与自动发现）"
+                      >
+                        {savingKey === `restore-model:${id}` ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Eye className="h-3 w-3" />
+                        )}
+                      </button>
+                    </span>
+                  ))}
                 </div>
               </div>
             )}

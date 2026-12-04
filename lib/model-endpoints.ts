@@ -432,6 +432,10 @@ export interface UpsertModelSettingsParams {
   modelDisplayNames?: Record<string, unknown> | null;
   /** 删除这些 key 的展示名覆盖（回退为模型 ID 推断名） */
   modelDisplayNamesUnset?: string[] | null;
+  /** 合并语义：移除自动发现模型 { "model-xxx": true }（合并列表时跳过；手动清单不受影响） */
+  discoveredModelsRemoved?: Record<string, unknown> | null;
+  /** 恢复这些已移除的自动发现模型（删除排除清单中的 key，重新参与自动发现） */
+  discoveredModelsRemovedUnset?: string[] | null;
 }
 
 /**

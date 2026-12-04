@@ -149,6 +149,8 @@ export type ModelApiSettings = {
   modelCategories: Record<string, ModelCategory>;
   /** 模型 ID → 自定义展示名（主要是自动发现模型；手动模型同名也生效）。缺省按 ID 推断 */
   modelDisplayNames: Record<string, string>;
+  /** 已移除的自动发现模型 ID 集合：合并列表时跳过（手动清单不受影响） */
+  discoveredModelsRemoved: Set<string>;
 };
 
 const SETTINGS_CACHE_TTL_MS = 30_000;
@@ -180,6 +182,17 @@ function parseModelDisplayNames(value: unknown): Record<string, string> {
   return result;
 }
 
+/** 已移除的自动发现模型排除清单：值为真的 key 视为已移除 */
+function parseDiscoveredModelsRemoved(value: unknown): Set<string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return new Set();
+  const result = new Set<string>();
+  for (const [id, removed] of Object.entries(value as Record<string, unknown>)) {
+    const key = String(id).trim();
+    if (key && removed === true) result.add(key);
+  }
+  return result;
+}
+
 /** 把 DB 行解析成生效配置：接入点列表见 endpointsFromRow（api_endpoints 非空取它，否则旧列投影） */
 export function settingsFromRow(row: Record<string, unknown> | null | undefined): ModelApiSettings {
   const endpoints = endpointsFromRow(row);
@@ -192,6 +205,7 @@ export function settingsFromRow(row: Record<string, unknown> | null | undefined)
     disabledModels: parseDisabledModels(row?.disabled_models),
     modelCategories: parseModelCategories(row?.model_categories),
     modelDisplayNames: parseModelDisplayNames(row?.model_display_names),
+    discoveredModelsRemoved: parseDiscoveredModelsRemoved(row?.discovered_models_removed),
   };
 }
 
@@ -202,7 +216,7 @@ async function loadModelApiSettings(force = false): Promise<ModelApiSettings> {
   let value: ModelApiSettings;
   try {
     const row = await queryOne<Record<string, unknown>>(
-      `select base_url, api_key, custom_models, disabled_models, model_categories, model_display_names, api_endpoints
+      `select base_url, api_key, custom_models, disabled_models, model_categories, model_display_names, discovered_models_removed, api_endpoints
          from jotl97ayswo1_model_settings where key = 'default'`
     );
     value = settingsFromRow(row);
@@ -476,6 +490,9 @@ export async function listAvailableModels(force = false, includeDisabled = false
   const categories = settings.modelCategories;
   // 管理员自定义展示名（主要给自动发现模型用；手动模型同名也生效）
   const displayNames = settings.modelDisplayNames;
+  // 已移除的自动发现模型：发现路径直接跳过（网关还会返回它们，但不再展示/可用）；
+  // 手动清单里的同名模型不受影响——管理员显式添加视为恢复使用
+  const removedDiscovered = settings.discoveredModelsRemoved;
 
   const fresh = !force && modelsCache && Date.now() - modelsCache.at < MODELS_CACHE_TTL_MS;
   const byEndpoint = new Map<string, { models: AvailableModel[]; error: EndpointModelsError | null }>();
@@ -522,7 +539,7 @@ export async function listAvailableModels(force = false, includeDisabled = false
   }
   for (const endpoint of settings.endpoints) {
     for (const item of byEndpoint.get(endpoint.id)?.models ?? []) {
-      if (!mergedMap.has(item.id)) {
+      if (!mergedMap.has(item.id) && !removedDiscovered.has(item.id)) {
         mergedMap.set(item.id, { ...item, name: displayNames[item.id]?.trim() || item.name });
       }
     }

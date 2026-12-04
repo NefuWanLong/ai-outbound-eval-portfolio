@@ -39,6 +39,17 @@ function normalizeModelDisplayNames(value: unknown): Record<string, string> {
   return result;
 }
 
+/** 已移除自动发现模型入参归一化：{ "model-id": true }（值恒存 true） */
+function normalizeDiscoveredModelsRemoved(value: unknown): Record<string, true> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, true> = {};
+  for (const [id, removed] of Object.entries(value as Record<string, unknown>)) {
+    const key = String(id).trim();
+    if (key && removed !== false) result[key] = true;
+  }
+  return result;
+}
+
 /** 接入点对外形态：apiKey 永远脱敏，不下发明文 */
 type PublicEndpoint = {
   id: string;
@@ -109,6 +120,7 @@ async function publicSettings() {
     disabledModels: effective.disabledModels,
     modelCategories: effective.modelCategories,
     modelDisplayNames: effective.modelDisplayNames,
+    discoveredModelsRemoved: Array.from(effective.discoveredModelsRemoved),
   };
 }
 
@@ -240,6 +252,11 @@ export async function PUT(request: Request) {
   const modelDisplayNamesUnset = Array.isArray(body.modelDisplayNamesUnset)
     ? body.modelDisplayNamesUnset.map((item: unknown) => String(item).trim()).filter(Boolean)
     : undefined;
+  // 移除自动发现模型：不传 = 保持不变；传对象 = 合入（{ "model-id": true }）；恢复用 discoveredModelsRemovedUnset
+  const discoveredModelsRemoved = body.discoveredModelsRemoved !== undefined ? normalizeDiscoveredModelsRemoved(body.discoveredModelsRemoved) : undefined;
+  const discoveredModelsRemovedUnset = Array.isArray(body.discoveredModelsRemovedUnset)
+    ? body.discoveredModelsRemovedUnset.map((item: unknown) => String(item).trim()).filter(Boolean)
+    : undefined;
 
   if (baseUrl !== undefined && !baseUrl) {
     return NextResponse.json({ error: 'API 地址不能为空' }, { status: 400 });
@@ -273,6 +290,17 @@ export async function PUT(request: Request) {
       }
     }
   }
+  if (body.discoveredModelsRemoved !== undefined) {
+    if (!body.discoveredModelsRemoved || typeof body.discoveredModelsRemoved !== 'object' || Array.isArray(body.discoveredModelsRemoved)) {
+      return NextResponse.json({ error: '已移除模型须为对象：{ "model-id": true }' }, { status: 400 });
+    }
+    for (const [id, removed] of Object.entries(body.discoveredModelsRemoved as Record<string, unknown>)) {
+      if (!String(id).trim()) return NextResponse.json({ error: '已移除模型的模型 ID 不能为空' }, { status: 400 });
+      if (removed != null && typeof removed !== 'boolean') {
+        return NextResponse.json({ error: `模型 ${id} 的移除标记必须是布尔值` }, { status: 400 });
+      }
+    }
+  }
 
   try {
     // 写入层见 lib/model-settings-store.ts：单事务 + 行锁内合并，不依赖前端先读全量再拼——
@@ -291,6 +319,8 @@ export async function PUT(request: Request) {
       modelCategoriesUnset,
       modelDisplayNames,
       modelDisplayNamesUnset,
+      discoveredModelsRemoved,
+      discoveredModelsRemovedUnset,
     });
     resetModelGatewayCache();
 
