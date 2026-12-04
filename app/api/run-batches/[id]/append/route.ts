@@ -8,6 +8,7 @@ import {
   normalizeJudgeFieldVisibility,
   normalizeJudgeInputMaxChars,
   normalizeUseGenerator,
+  upgradeLegacyJudgeVisibility,
   type JudgeFieldVisibility
 } from '@/lib/prompt-eval-types';
 
@@ -169,12 +170,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     // 本次实际生效的评测输入可见性：优先用前端提交值（重选输入范围）；
-    // 未提交则回退克隆来源 run 的原配置，并把必选材料（生成模型输入/输出）归真——
-    // 老 run 落库的可能还是旧规则（generatorInput=false），直接克隆会过不了必选校验
+    // 未提交则回退克隆来源 run 的原配置——必选材料归真 + 旧默认识别升级
+    // （老 run 落库的还是历史版默认：一代「历史对话+用户输入开」/ 二代「标注参考全关」，
+    // 直接克隆既过不了必选校验、也和新默认口径不一致）
     const resolveJudgeVisibility = (source: Record<string, unknown>): JudgeFieldVisibility =>
       submittedJudgeVisibility
         ? enforceJudgeRequiredFields(submittedJudgeVisibility)
-        : enforceJudgeRequiredFields(normalizeJudgeFieldVisibility(source.judge_field_visibility));
+        : enforceJudgeRequiredFields(upgradeLegacyJudgeVisibility(normalizeJudgeFieldVisibility(source.judge_field_visibility)));
 
     // 2. 如果是追加 Cases
     if (caseIds.length > 0) {

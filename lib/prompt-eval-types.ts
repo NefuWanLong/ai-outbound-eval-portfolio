@@ -195,22 +195,44 @@ export function enforceJudgeRequiredFields(visibility: JudgeFieldVisibility): Ju
 }
 
 /**
- * 旧默认配置识别：2026-12 之前落库/保存的旧默认是「只开生成模型输入/输出」，
- * 与新默认（标注参考模块全开）只在这 6 个开关上有差异。用户当时没有主动定制
- * （恰好等于旧默认）时，升级到新默认值；有任何差异视为用户主动选择，原样保留。
+ * 旧默认配置识别升级：历史上默认值经历两代，凡是「恰好等于任一代旧默认」
+ * （说明用户当时没有主动定制）的落库配置 / 本地偏好，回显时统一升级为当前新默认；
+ * 有任何差异视为用户主动选择，原样保留。
+ *  - 一代旧默认（~2026-11-27）：历史对话 + 用户输入开启，标注参考与生成模型输入全关
+ *  - 二代旧默认（2026-12-04 早）：只开生成模型输入/输出，标注参考全关
+ *  - 新默认（当前）：除「历史对话」「用户输入」外全开
  */
 export function upgradeLegacyJudgeVisibility(visibility: JudgeFieldVisibility): JudgeFieldVisibility {
-  const legacy: JudgeFieldVisibility = {
-    ...DEFAULT_JUDGE_FIELD_VISIBILITY,
-    originalText: false,
-    expectedBehavior: false,
-    problemTypes: false,
-    severity: false,
-    labelComment: false,
-    note: false,
-  };
-  const isLegacyDefault = (Object.keys(legacy) as Array<keyof JudgeFieldVisibility>)
-    .every((key) => visibility[key] === legacy[key]);
+  const legacyDefaults: JudgeFieldVisibility[] = [
+    // 一代旧默认：历史对话 + 用户输入开，其余全关（generatorOutput 恒开）
+    {
+      messages: true,
+      userPrompt: true,
+      originalText: false,
+      expectedBehavior: false,
+      problemTypes: false,
+      severity: false,
+      labelComment: false,
+      note: false,
+      generatorInput: false,
+      generatorOutput: true,
+    },
+    // 二代旧默认：只开生成模型输入/输出
+    {
+      messages: false,
+      userPrompt: false,
+      originalText: false,
+      expectedBehavior: false,
+      problemTypes: false,
+      severity: false,
+      labelComment: false,
+      note: false,
+      generatorInput: true,
+      generatorOutput: true,
+    },
+  ];
+  const keys = Object.keys(DEFAULT_JUDGE_FIELD_VISIBILITY) as Array<keyof JudgeFieldVisibility>;
+  const isLegacyDefault = legacyDefaults.some((legacy) => keys.every((key) => visibility[key] === legacy[key]));
   return isLegacyDefault ? { ...DEFAULT_JUDGE_FIELD_VISIBILITY } : visibility;
 }
 
