@@ -77,7 +77,26 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     `select * from jotl97ayswo1_cases where ${conditions.join(' and ')} order by sample_id asc, version_no desc`,
     values
   );
-  return NextResponse.json({ cases: rows.map((row) => mapCase(row, includeDetail)) });
+
+  // 问题类型去重全集：来自该数据集全部 case 实际存储的 problem_types（不受当前筛选影响），
+  // 并附带每个类型的 case 数量。字典表可能滞后于标注数据（case 里存在字典外的自由文本类型），
+  // 筛选项必须以实际数据为准。
+  const ptRows = await queryRows<{ pt: string; n: string }>(
+    `select pt, count(*)::text as n
+     from jotl97ayswo1_cases c, unnest(c.problem_types) as pt
+     where c.dataset_id = $1
+     group by pt`,
+    [id]
+  );
+  const problemTypeCounts: Record<string, number> = {};
+  for (const r of ptRows) {
+    if (r.pt) problemTypeCounts[r.pt] = Number(r.n) || 0;
+  }
+
+  return NextResponse.json({
+    cases: rows.map((row) => mapCase(row, includeDetail)),
+    problemTypeCounts,
+  });
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {

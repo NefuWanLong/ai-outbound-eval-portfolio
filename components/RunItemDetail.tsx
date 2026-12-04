@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Ban, Check, CheckCircle2, CircleHelp, Copy, Play, RefreshCcw, ServerCrash, Sparkles, Upload, XCircle } from 'lucide-react';
+import { Ban, Check, CheckCircle2, CircleHelp, Copy, Info, MessagesSquare, Play, RefreshCcw, ServerCrash, Sparkles, Target, Upload, XCircle } from 'lucide-react';
 import { serializeYamlSample } from '@/lib/case-utils';
 import { JUDGE_VERDICT_CODES, RUN_FAILED_REASON_META, UNSCORABLE_REASON_META, VERDICT_META, matchedToCode, isDecisiveCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
 import { Select } from '@/components/Select';
@@ -324,6 +324,38 @@ function CopyButton({ text, label = '复制', className = '' }: { text: string; 
   </button>;
 }
 
+/** 区块头：图标 + 标题 + 右侧徽标区（Case 详情内各 section 统一用，保持视觉一致） */
+function CaseSectionHeader({ icon, title, subtitle, right }: { icon: React.ReactNode; title: string; subtitle?: string; right?: React.ReactNode }) {
+  return <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+    <div className="flex min-w-0 items-center gap-2">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">{icon}</span>
+      <div className="min-w-0">
+        <h3 className="text-sm font-bold leading-tight text-slate-900">{title}</h3>
+        {subtitle && <p className="mt-0.5 text-xs leading-tight text-slate-400">{subtitle}</p>}
+      </div>
+    </div>
+    {right && <div className="flex flex-wrap items-center justify-end gap-1.5">{right}</div>}
+  </div>;
+}
+
+/** 内容块（灰底卡片）：label + 正文，Case 详情里的信息块统一用它 */
+function CaseInfoBlock({ label, tone = 'slate', children }: { label: string; tone?: 'slate' | 'violet' | 'emerald' | 'blue' | 'rose'; children: React.ReactNode }) {
+  const toneCls = tone === 'violet' ? 'bg-violet-50/70'
+    : tone === 'emerald' ? 'bg-emerald-50/70'
+    : tone === 'blue' ? 'bg-blue-50/70'
+    : tone === 'rose' ? 'bg-rose-50/70'
+    : 'bg-slate-50';
+  const labelCls = tone === 'violet' ? 'text-violet-700'
+    : tone === 'emerald' ? 'text-emerald-700'
+    : tone === 'blue' ? 'text-blue-700'
+    : tone === 'rose' ? 'text-rose-700'
+    : 'text-slate-500';
+  return <div className={`rounded-lg ${toneCls} px-3 py-2 text-sm`}>
+    <div className={`mb-1 text-[11px] font-bold ${labelCls}`}>{label}</div>
+    <div className="whitespace-pre-wrap break-words leading-5 text-slate-800">{children}</div>
+  </div>;
+}
+
 /** 单 case 的完整详情：基础信息 + 评测内容 + 目标轮次 + 对话上下文 + YAML */
 export function CaseConversation({ item, useGenerator = true }: { item: RunItemDetailData; useGenerator?: boolean }) {
   const messages = getMessages(item.messages);
@@ -334,148 +366,158 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
     if (String(messages[i].role || 'user').toLowerCase() !== 'assistant') { lastUserInput = messageText(messages[i].content).trim(); break; }
   }
   if (!lastUserInput && targetTurn?.user_prompt) lastUserInput = String(targetTurn.user_prompt).trim();
-  return <div className="space-y-5">
+  const inFlight = isItemInFlight(item);
+  const verdictCode = itemVerdictCode(item);
+  const manualCode = item.manualVerdictCode;
+  return <div className="space-y-3">
     <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div><h3 className="font-bold">Case 基础信息</h3><p className="text-xs text-slate-500">case 的 id、标注问题与评测结果。</p></div>
+      <CaseSectionHeader
+        icon={<Info className="h-4 w-4" />}
+        title="Case 基础信息"
+        subtitle="标注问题与评测结论"
+        right={<ItemResultBadge item={item} />}
+      />
+      <div className="grid gap-2 text-sm md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-[11px] font-bold text-slate-500">标注问题类型</div><div className="mt-1 whitespace-pre-wrap break-words font-bold leading-5">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
+        <div className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-[11px] font-bold text-slate-500">id</div><div className="mt-1 flex items-center gap-1.5 font-mono font-bold leading-5"><span className="truncate" title={item.caseId}>{item.caseId}</span><CopyButton text={item.caseId} label="复制" className="!px-1.5 !py-0.5" /></div></div>
       </div>
-      <div className="grid gap-3 text-sm md:grid-cols-3">
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">id</div><div className="mt-1 font-mono font-bold">{item.caseId}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">标注问题类型</div><div className="mt-1 whitespace-pre-wrap break-words font-bold">{item.problemTypes && item.problemTypes.length > 0 ? item.problemTypes.join('、') : '-'}</div></div>
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">结果</div><div className="mt-1"><ItemResultBadge item={item} /></div></div>
-      </div>
-      <div className="mt-3 rounded-xl bg-violet-50 p-3 text-sm">
-        <div className="mb-1 text-xs font-bold text-violet-700">标注问题描述</div>
-        <div className="whitespace-pre-wrap break-words text-slate-800">{item.labelComment || '-'}</div>
-      </div>
-      {item.expectedBehavior && <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-emerald-700">期望行为</div><div className="whitespace-pre-wrap text-slate-800">{item.expectedBehavior}</div></div>}
+      <div className="mt-2"><CaseInfoBlock label="标注问题描述" tone="violet">{item.labelComment || '-'}</CaseInfoBlock></div>
+      {item.expectedBehavior && <div className="mt-2"><CaseInfoBlock label="期望行为" tone="emerald">{item.expectedBehavior}</CaseInfoBlock></div>}
     </section>
 
     <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <h3 className="mb-3 font-bold">{useGenerator ? '两步评测：模型生成与评审' : '直接评测：case 错误输出（未经过生成模型）'}</h3>
-      {lastUserInput && (
-        <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
-          <div className="mb-1 text-xs font-bold text-slate-500">最后一轮输入（模型要回应的用户话术）</div>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans leading-6 text-slate-800">{lastUserInput}</pre>
-        </div>
-      )}
-      <div className="grid gap-4 xl:grid-cols-2">
-        <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-sm shadow-sm">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="text-xs font-bold uppercase tracking-wide text-blue-700">{useGenerator ? '第一步 · 生成模型输出' : '生成模型（已跳过）'}</div>
-            <Badge tone="blue">Generator</Badge>
-          </div>
-          <div className="max-h-80 overflow-auto rounded-lg border border-blue-100 bg-white p-3 leading-6 text-slate-800">
-            <pre className="whitespace-pre-wrap break-words font-sans">{useGenerator ? (item.generatorOutput || item.rawModelOutput || item.errorMessage || '-') : '（未经过生成模型；本次直接用 case 错误轮次输出 original_text 作为唯一评判对象）'}</pre>
-          </div>
-          {useGenerator && item.generatorMatched !== null && item.generatorMatched !== undefined && (
-            <div className="mt-2 text-xs text-slate-500">与 original_text 文本比对：{item.generatorMatched ? '一致' : '不一致'}（仅参考，不参与判定）</div>
-          )}
-        </div>
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm shadow-sm">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="text-xs font-bold uppercase tracking-wide text-emerald-700">原始文本（original_text）{!useGenerator && <span className="ml-1 rounded bg-emerald-100 px-1 text-[9px] text-emerald-700">本次评判对象</span>}</div>
-            <Badge tone="green">Original</Badge>
-          </div>
-          <div className="max-h-80 overflow-auto rounded-lg border border-emerald-100 bg-white p-3 leading-6 text-slate-800">
-            <pre className="whitespace-pre-wrap break-words font-sans">{item.originalText || '-'}</pre>
-          </div>
-        </div>
-      </div>
-      <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50/40 p-4 text-sm shadow-sm">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="text-xs font-bold uppercase tracking-wide text-violet-700">第二步 · Prompt + 评测模型评审（只评输出，输入仅参考）</div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <ItemResultBadge item={item} />
-            {!isItemInFlight(item) && item.status !== 'skipped' && item.matchedBy !== 'manual' && itemVerdictCode(item) === '/' && <UnscorableReasonBadge reason={item.unscorableReason} />}
-            {!isItemInFlight(item) && item.status !== 'skipped' && itemVerdictCode(item) === '!' && <RunFailedReasonBadge reason={item.runFailedReason} />}
+      <CaseSectionHeader
+        icon={<Target className="h-4 w-4" />}
+        title={useGenerator ? '两步评测：模型生成与评审' : '直接评测：case 错误输出（未经过生成模型）'}
+        subtitle={useGenerator ? '第一步生成 → 第二步评审，判定原因在评审输出末尾' : '未经过生成模型，直接以 case 错误轮次输出为评判对象'}
+        right={
+          <>
             {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
             {item.matchedBy === 'judge' && <Badge tone="blue">评审结论判定</Badge>}
             {item.matchedBy === 'manual' && <Badge tone="green">人工核验纠偏</Badge>}
-            <Badge tone="purple">Judge</Badge>
+            {!inFlight && item.status !== 'skipped' && item.matchedBy !== 'manual' && verdictCode === '/' && <UnscorableReasonBadge reason={item.unscorableReason} />}
+            {!inFlight && item.status !== 'skipped' && verdictCode === '!' && <RunFailedReasonBadge reason={item.runFailedReason} />}
+          </>
+        }
+      />
+      {lastUserInput && (
+        <div className="mb-2"><CaseInfoBlock label="最后一轮输入（模型要回应的用户话术）">{lastUserInput}</CaseInfoBlock></div>
+      )}
+      <div className="grid gap-2 xl:grid-cols-2">
+        <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-3 text-sm">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-blue-700">{useGenerator ? '第一步 · 生成模型输出' : '生成模型（已跳过）'}</div>
+            <Badge tone="blue">Generator</Badge>
           </div>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-blue-100/70 bg-white p-2.5 text-[13px] leading-5 text-slate-800">{useGenerator ? (item.generatorOutput || item.rawModelOutput || item.errorMessage || '-') : '（未经过生成模型；本次直接用 case 错误轮次输出 original_text 作为唯一评判对象）'}</pre>
+          {useGenerator && item.generatorMatched !== null && item.generatorMatched !== undefined && (
+            <div className="mt-1.5 text-[11px] text-slate-500">与 original_text 文本比对：{item.generatorMatched ? '一致' : '不一致'}（仅参考，不参与判定）</div>
+          )}
         </div>
-        {item.judgeInput && (
-          <div className="mb-3">
-            <div className="mb-1.5 text-xs font-bold text-violet-700">评测模型输入（第二步收到的用户消息）</div>
-            <div className="max-h-64 overflow-auto rounded-lg border border-violet-100 bg-white p-3 leading-6 text-slate-800">
-              <pre className="whitespace-pre-wrap break-words font-sans">{item.judgeInput}</pre>
-            </div>
+        <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 p-3 text-sm">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-700">原始文本（original_text）{!useGenerator && <span className="ml-1 rounded bg-emerald-100 px-1 text-[9px] text-emerald-700">本次评判对象</span>}</div>
+            <Badge tone="green">Original</Badge>
           </div>
-        )}
-        <div>
-          <div className="mb-1.5 text-xs font-bold text-violet-700">评测模型输出</div>
-          <div className="max-h-72 overflow-auto rounded-lg border border-violet-100 bg-white p-3 leading-6 text-slate-800">
-            <pre className="whitespace-pre-wrap break-words font-sans">{
-              item.judgeOutput ||
-              (isItemInFlight(item)
-                ? (item.status === 'pending' ? '（排队中：该 case 还未开始评测，没有评审输出）' : '（运行中：模型正在处理该 case，评审输出尚未返回）')
-                : item.status === 'skipped'
-                ? '（停止运行：该 case 未执行，没有判定）'
-                : itemVerdictCode(item) === '!'
-                  ? `（评测没有跑通 · ! 运行失败：${RUN_FAILED_REASON_META[item.runFailedReason ?? 'parse_failed'].label}${item.errorMessage ? `｜${item.errorMessage}` : ''}）`
-                  : itemVerdictCode(item) === '/'
-                    ? '（评审模型没有返回任何内容；评判对象为空，没有可评的内容，判定为「/ 无法评测 · 无可评对象」）'
-                    : '（本次无第二步评审输出）')
-            }</pre>
-          </div>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-emerald-100/70 bg-white p-2.5 text-[13px] leading-5 text-slate-800">{item.originalText || '-'}</pre>
         </div>
       </div>
-      <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs" open={false}>
+      <div className="mt-2 rounded-lg border border-violet-100 bg-violet-50/40 p-3 text-sm">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-violet-700">第二步 · Prompt + 评测模型评审</div>
+          <Badge tone="purple">Judge</Badge>
+        </div>
+        {item.judgeInput && (
+          <details className="mb-2 rounded-md border border-violet-100/70 bg-white p-2 text-xs">
+            <summary className="cursor-pointer select-none font-semibold text-slate-500">评测模型输入（第二步收到的用户消息）</summary>
+            <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words font-sans leading-5 text-slate-700">{item.judgeInput}</pre>
+          </details>
+        )}
+        <div>
+          <div className="mb-1.5 text-[11px] font-bold text-violet-700">评测模型输出{item.judgeReason && <span className="ml-1 font-normal text-slate-400">（判定原因见输出末尾摘要）</span>}</div>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-violet-100/70 bg-white p-2.5 text-[13px] leading-5 text-slate-800">{
+            item.judgeOutput ||
+            (inFlight
+              ? (item.status === 'pending' ? '（排队中：该 case 还未开始评测，没有评审输出）' : '（运行中：模型正在处理该 case，评审输出尚未返回）')
+              : item.status === 'skipped'
+              ? '（停止运行：该 case 未执行，没有判定）'
+              : verdictCode === '!'
+                ? `（评测没有跑通 · ! 运行失败：${RUN_FAILED_REASON_META[item.runFailedReason ?? 'parse_failed'].label}${item.errorMessage ? `｜${item.errorMessage}` : ''}）`
+                : verdictCode === '/'
+                  ? '（评审模型没有返回任何内容；评判对象为空，没有可评的内容，判定为「/ 无法评测 · 无可评对象」）'
+                  : '（本次无第二步评审输出）')
+          }</pre>
+        </div>
+        {item.judgeReason && (
+          <div className="mt-2"><CaseInfoBlock label="判定原因（judge_reason）" tone="violet">{item.judgeReason}</CaseInfoBlock></div>
+        )}
+      </div>
+      <details className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs" open={false}>
         <summary className="flex cursor-pointer items-center justify-between gap-3 font-bold text-slate-700">
           <span>查看 / 复制完整 case（YAML，与 evalset.yaml 同构）</span>
           <CopyButton text={buildSampleYaml(item)} label="复制 YAML" />
         </summary>
-        <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-slate-700">{buildSampleYaml(item)}</pre>
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-slate-700">{buildSampleYaml(item)}</pre>
       </details>
     </section>
 
     {targetTurn && (
       <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-bold">目标轮次（target_turn）</h3>
-          <div className="flex items-center gap-2">
-            <ItemResultBadge item={item} />
-            {!isItemInFlight(item) && item.status !== 'skipped' && (item.manualVerdictCode !== null && item.manualVerdictCode !== undefined ? (
-              item.manualVerdictCode === itemVerdictCode(item) ? (
-                <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">人工核验：一致</span>
+        <CaseSectionHeader
+          icon={<Target className="h-4 w-4" />}
+          title="目标轮次（target_turn）"
+          subtitle="标注时定位的问题轮次与当时的对话内容"
+          right={
+            <>
+              <ItemResultBadge item={item} />
+              {!inFlight && item.status !== 'skipped' && (manualCode !== null && manualCode !== undefined ? (
+                manualCode === verdictCode ? (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">人工核验：一致</span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-0.5 text-xs font-bold text-rose-700 ring-1 ring-rose-200">人工核验：不一致</span>
+                )
               ) : (
-                <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-0.5 text-xs font-bold text-rose-700 ring-1 ring-rose-200">人工核验：不一致</span>
-              )
-            ) : (
-              <Badge tone="blue">仅评审判定</Badge>
-            ))}
-          </div>
+                <Badge tone="blue">仅评审判定</Badge>
+              ))}
+            </>
+          }
+        />
+        <div className="grid gap-2 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-[11px] font-bold text-slate-500">轮次</div><div className="mt-1 font-bold leading-5">{String(targetTurn.turn ?? '-')}</div></div>
+          <div className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-[11px] font-bold text-slate-500">角色</div><div className="mt-1 font-bold leading-5">{String(targetTurn.role ?? '-')}</div></div>
         </div>
-        <div className="grid gap-3 text-sm md:grid-cols-2">
-          <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">轮次</div><div className="mt-1 font-bold">{String(targetTurn.turn ?? '-')}</div></div>
-          <div className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">角色</div><div className="mt-1 font-bold">{String(targetTurn.role ?? '-')}</div></div>
+        <div className="mt-2 space-y-2">
+          {targetTurn.user_prompt ? <CaseInfoBlock label="用户提示（user_prompt）" tone="blue">{String(targetTurn.user_prompt)}</CaseInfoBlock> : null}
+          <CaseInfoBlock label="原始回复（original_text）" tone="emerald">{String(targetTurn.original_text ?? item.originalText ?? '') || '-'}</CaseInfoBlock>
+          <CaseInfoBlock
+            label={useGenerator ? '新的回复（生成模型输出）' : '新的回复（取 case 错误轮次输出）'}
+            tone={verdictCode === '0' ? 'rose' : verdictCode === '1' ? 'emerald' : 'blue'}
+          >
+            {useGenerator ? (item.generatorOutput || item.rawModelOutput || item.errorMessage || '-') : (item.originalText || '-')}
+          </CaseInfoBlock>
+          <CaseInfoBlock
+            label="判定码与判别原因"
+            tone="violet"
+          >
+            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+              <ItemResultBadge item={item} withCode={false} />
+              {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
+            </div>
+            <div>{inFlight ? (item.status === 'pending' ? '（排队中：该 case 还未开始评测，没有判定）' : '（运行中：模型正在处理该 case，判定尚未返回）') : item.status === 'skipped' ? '（用户停止运行，该 case 未发起模型调用，没有判定）' : (item.judgeReason || (item.judgeOutput ? '（评审输出里未解析到明确的判别原因，完整输出见上方「两步评测」）' : '（本次无评审输出）'))}</div>
+          </CaseInfoBlock>
+          {targetTurn.note ? <CaseInfoBlock label="备注（note）">{String(targetTurn.note)}</CaseInfoBlock> : null}
         </div>
-        {targetTurn.user_prompt ? <div className="mt-3 rounded-xl bg-blue-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-blue-700">用户提示（user_prompt）</div><div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.user_prompt)}</div></div> : null}
-        <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm">
-          <div className="mb-1 text-xs font-bold text-emerald-700">原始回复（original_text）</div>
-          <div className="whitespace-pre-wrap text-slate-800">{String(targetTurn.original_text ?? item.originalText ?? '') || '-'}</div>
-        </div>
-        <div className={`mt-3 rounded-xl p-3 text-sm ${itemVerdictCode(item) === '0' ? 'bg-rose-50' : itemVerdictCode(item) === '1' ? 'bg-emerald-50' : 'bg-blue-50'}`}>
-          <div className={`mb-1 text-xs font-bold ${itemVerdictCode(item) === '0' ? 'text-rose-700' : itemVerdictCode(item) === '1' ? 'text-emerald-700' : 'text-blue-700'}`}>{useGenerator ? '新的回复（生成模型输出）' : '新的回复（取 case 错误轮次输出）'}</div>
-          <div className="whitespace-pre-wrap text-slate-800">{useGenerator ? (item.generatorOutput || item.rawModelOutput || item.errorMessage || '-') : (item.originalText || '-')}</div>
-        </div>
-        <div className="mt-3 rounded-xl bg-violet-50 p-3 text-sm">
-          <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-bold text-violet-700">
-            判定码与判别原因
-            <ItemResultBadge item={item} withCode={false} />
-            {typeof item.judgeScore === 'number' && <Badge tone="purple">score {item.judgeScore}</Badge>}
-          </div>
-          <div className="whitespace-pre-wrap text-slate-800">{isItemInFlight(item) ? (item.status === 'pending' ? '（排队中：该 case 还未开始评测，没有判定）' : '（运行中：模型正在处理该 case，判定尚未返回）') : item.status === 'skipped' ? '（用户停止运行，该 case 未发起模型调用，没有判定）' : (item.judgeReason || (item.judgeOutput ? '（评审输出里未解析到明确的判别原因，完整输出见上方「两步评测」）' : '（本次无评审输出）'))}</div>
-        </div>
-        {targetTurn.note ? <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm"><div className="mb-1 text-xs font-bold text-slate-500">备注（note）</div><div className="whitespace-pre-wrap text-slate-700">{String(targetTurn.note)}</div></div> : null}
       </section>
     )}
 
     <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <h3 className="mb-3 font-bold">对话上下文</h3>
+      <CaseSectionHeader
+        icon={<MessagesSquare className="h-4 w-4" />}
+        title="对话上下文"
+        subtitle={`${messages.length} 条消息 · AI 轮次居左 / 用户轮次居右`}
+      />
       <div className="space-y-2">
-        {messages.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有对话消息。</div>}
+        {messages.length === 0 && <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">这个 case 没有对话消息。</div>}
         {messages.map((message, index) => {
           const meta = roleMeta(message, 'input');
           const isAI = String(message.role || 'user').toLowerCase() === 'assistant';
@@ -661,15 +703,8 @@ function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run:
     }
   }
 
-  return <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
-    <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3.5">
-      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Sparkles className="h-4 w-4" /></span>
-      <div>
-        <h3 className="text-sm font-semibold text-slate-900">重新测试此 case</h3>
-        <p className="text-xs text-slate-400">选择 Prompt 与模型，结果直接展示在下方。</p>
-      </div>
-    </div>
-    <div className="grid gap-3 px-5 py-4 sm:grid-cols-2 xl:grid-cols-4">
+  return <>
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <div>
         <label className="mb-1.5 block text-xs font-medium text-slate-400">生成模型的 Prompt（可选）</label>
         <Select value={generatorPromptId} onChange={setGeneratorPromptId} placeholder="不使用" options={[{ value: '', label: '不使用' }, ...prompts.map((p) => ({ value: p.id, label: `${p.unitName} / ${p.versionName}` }))]} />
@@ -687,8 +722,8 @@ function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run:
         <Select value={model} onChange={setModel} placeholder={model || '加载中...'} options={availableModels.filter((item) => (item.category || 'both') === 'both' || item.category === 'eval').map((item) => ({ value: item.id, label: `${item.name}（${item.id}）` }))} />
       </div>
     </div>
-    {error && <div className="mx-5 mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</div>}
-    <div className="flex items-center gap-3 border-t border-slate-100 px-5 py-3.5">
+    {error && <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{error}</div>}
+    <div className="mt-3 flex items-center gap-3">
       <button onClick={submit} disabled={submitting} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">
         {submitting ? <><RefreshCcw className="h-4 w-4 animate-spin" />正在测试...</> : <><Play className="h-4 w-4" />开始测试</>}
       </button>
@@ -707,11 +742,11 @@ function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run:
         onOverwrite={overwrite}
       />
     )}
-  </section>;
+  </>;
 }
 
 function RetestRunning() {
-  return <div className="border-t border-slate-100 px-5 py-6 text-center">
+  return <div className="mt-3 rounded-lg bg-slate-50 px-4 py-5 text-center">
     <div className="inline-flex items-center gap-2 text-sm font-medium text-slate-500"><RefreshCcw className="h-4 w-4 animate-spin text-blue-500" />模型正在生成结果，请稍候...</div>
   </div>;
 }
@@ -726,7 +761,7 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
   overwriteError?: string;
   onOverwrite?: () => void;
 }) {
-  return <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4">
+  return <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">本次结果</span>
       <VerdictBadge code={itemVerdictCode(item)} />
@@ -871,8 +906,9 @@ export function ManualVerdictPanel({ item, runId, onUpdate, onSaveAndNext }: { i
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
             <Sparkles className="h-4 w-4 text-blue-500" />
             人工核验与纠偏
+            <span className="font-normal text-xs text-slate-400">AI 评审判定：{aiCode === '1' ? '通过' : aiCode === '0' ? '不通过' : aiCode === '/' ? '无法评测' : aiCode === '!' ? '运行失败' : '待定'}</span>
           </h3>
-          <p className="text-xs text-slate-500 mt-0.5">可以手动核验该 Case 的最终判定码（作为黄金标准），用来评估评测 Prompt 判定准确率。</p>
+          <p className="text-xs text-slate-500 mt-0.5">人工结论将作为黄金标准同步给批次内全部模型，用于纠偏通过率与评测准确率。</p>
         </div>
         {item.matchedBy === 'manual' && (
           <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/10">
@@ -881,10 +917,10 @@ export function ManualVerdictPanel({ item, runId, onUpdate, onSaveAndNext }: { i
         )}
       </div>
 
-      <div className="space-y-4">
+      <div className="space-y-3">
         <div>
           <label className="block text-xs font-bold text-slate-500 mb-2">核查模型评测结论是否正确</label>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2">
             {isDecisiveCode(aiCode) ? (
               <>
                 <button
@@ -1035,10 +1071,22 @@ export function ManualVerdictPanel({ item, runId, onUpdate, onSaveAndNext }: { i
 export function RunItemDetailView({ item, run, runId, onOverwrite, onSaveAndNext }: { item: RunItemDetailData; run: RunSummary; runId?: string; onOverwrite?: (item: RunItemDetailData) => void; onSaveAndNext?: () => void }) {
   // 还在排队 / 运行中的 case 没有结果：不能人工核验，也不该同时发起「重新测试」（会和后台 worker 抢同一行）
   const inFlight = isItemInFlight(item);
-  return <div className="space-y-5">
-    {!inFlight && <RetestPanel caseId={item.caseId} run={run} runId={runId} onOverwrite={onOverwrite} />}
+  // 阅读动线：先看标注与结论（基础信息）→ 直接核验（人工核验面板）→ 再看评测过程细节（两步评测/目标轮次/对话上下文）；
+  // 「重新测试」是低频工具动作，折叠到底部不干扰核验主流程。
+  return <div className="space-y-3">
     {!inFlight && <ManualVerdictPanel item={item} runId={runId} onUpdate={onOverwrite} onSaveAndNext={onSaveAndNext} />}
     <CaseConversation item={item} useGenerator={run.useGenerator !== false} />
+    {!inFlight && (
+      <details className="group rounded-xl border border-slate-200 bg-white">
+        <summary className="flex cursor-pointer select-none items-center gap-2 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">
+          <RefreshCcw className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-180" />
+          重新测试此 case（低频工具：单独跑一次生成 + 评测，不影响当前结果）
+        </summary>
+        <div className="border-t border-slate-100 p-4">
+          <RetestPanel caseId={item.caseId} run={run} runId={runId} onOverwrite={onOverwrite} />
+        </div>
+      </details>
+    )}
   </div>;
 }
 

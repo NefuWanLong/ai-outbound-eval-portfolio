@@ -395,6 +395,8 @@ export default function WorkbenchPage() {
   const [search, setSearch] = useState('');
   const [problemTypeFilter, setProblemTypeFilter] = useState('');
   const [problemTypesDict, setProblemTypesDict] = useState<ProblemTypeDict[]>([]);
+  /** 当前数据集内 case 实际出现的问题类型 → 数量（筛选下拉以此为准，字典可能滞后于标注数据） */
+  const [problemTypeCounts, setProblemTypeCounts] = useState<Record<string, number>>({});
   const [severityFilter, setSeverityFilter] = useState('');
   const [casePageSize, setCasePageSize] = useState(20);
   const [casePage, setCasePage] = useState(1);
@@ -517,6 +519,8 @@ export default function WorkbenchPage() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '加载 Case 失败');
     setCases(data.cases || []);
+    // 问题类型去重全集 + 数量（后端基于该数据集全部 case 统计，不受当前筛选影响）→ 供筛选下拉使用
+    setProblemTypeCounts((data.problemTypeCounts || {}) as Record<string, number>);
     setSelectedCaseIds([]);
   }
 
@@ -639,6 +643,27 @@ export default function WorkbenchPage() {
       .then((d) => setProblemTypesDict(Array.isArray(d.problemTypes) ? d.problemTypes : []))
       .catch(() => {});
   }, []);
+
+  // 问题类型筛选下拉：以当前数据集 case 实际出现的问题类型去重全集为准（带数量），
+  // 字典可能滞后于标注数据（case 里存在字典外的自由文本类型，如「模型幻觉」），
+  // 只按字典渲染会漏掉这部分 case 导致筛不出来。
+  // 排序：字典内的按 sortOrder，字典外的追加在后面（label 加「(未入字典)」提示）。
+  const problemTypeFilterOptions = useMemo(() => {
+    const dictOrder = new Map(problemTypesDict.map((pt) => [pt.display, pt.sortOrder]));
+    const entries = Object.entries(problemTypeCounts);
+    const inDict = entries
+      .filter(([t]) => dictOrder.has(t))
+      .sort((a, b) => (dictOrder.get(a[0]) ?? 0) - (dictOrder.get(b[0]) ?? 0));
+    const extra = entries
+      .filter(([t]) => !dictOrder.has(t))
+      .sort((a, b) => a[0].localeCompare(b[0], 'zh'));
+    const toOption = ([t, n]: [string, number]) => ({ value: t, label: `${t}（${n}）` });
+    return [
+      { value: '', label: '全部问题类型' },
+      ...inDict.map(toOption),
+      ...extra.map(([t, n]) => ({ value: t, label: `${t}（${n}·未入字典）` })),
+    ];
+  }, [problemTypesDict, problemTypeCounts]);
 
   useEffect(() => {
     if (!prefsReady) return;
@@ -2123,7 +2148,7 @@ export default function WorkbenchPage() {
                 {/* 筛选栏：只作用于本 Case List，不改变 Dataset 选择 */}
                 <div className="mb-4 mt-3 grid gap-2 lg:grid-cols-[1fr_180px_180px]">
                   <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"><Search className="h-4 w-4 shrink-0 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadCases().catch((err) => setMessage(err.message)); }} placeholder="搜索 sample_id / 描述（回车生效）" className="w-full bg-transparent text-sm outline-none" /></div>
-                  <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-full" placeholder="全部问题类型" options={[{ value: '', label: '全部问题类型' }, ...problemTypesDict.map((pt) => ({ value: pt.display, label: pt.display }))]} />
+                  <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-full" placeholder="全部问题类型" options={problemTypeFilterOptions} />
                   <Select value={severityFilter} onChange={setSeverityFilter} className="w-full" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
                 </div>
                 <div className="thin-scrollbar max-h-[70vh] overflow-auto rounded-xl border border-slate-200">
