@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus, Pin, Loader2 } from 'lucide-react';
+import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus, Flag, Pin, Loader2 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
@@ -56,6 +56,8 @@ type RunRow = {
   manualAccuracy: number | null;
   /** 批次基准运行：追加评测（Judge / 裁判调优）统一克隆它的生成数据与人工标注 */
   isBaseline?: boolean;
+  /** 当前登录用户是否置顶了这条结果（个人偏好，按用户隔离，互不冲突） */
+  isPinned?: boolean;
   startedAt: string | null;
   finishedAt: string | null;
 };
@@ -558,24 +560,34 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
       setUpdatingName(false);
     }
   };
-  // 批次内 run：默认按「评测模型准确率」降序（未计算出准确率的排在最后），同准确率时再按 Prompt 名 / 版本 / 模型名
+  // 置顶切换后的本地覆盖值（runId -> pinned）：请求成功后立即生效，服务端刷新前接管排序与徽标
+  const [localPins, setLocalPins] = useState<Map<string, boolean>>(new Map());
+  // 批次内 run：置顶的排最前（置顶是当前用户的个人偏好），其余按「评测模型准确率」降序
+  //（未计算出准确率的排在最后），同准确率时再按 Prompt 名 / 版本 / 模型名。
+  // localPins：置顶切换后的本地覆盖值（服务端刷新前即时生效）。
   const rows = useMemo(() => {
-    return [...batch.runs].sort((a, b) => {
-      const aa = a.manualAccuracy;
-      const bb = b.manualAccuracy;
-      if (aa != null && bb != null && aa !== bb) return bb - aa;
-      // 只有一方有准确率：有值的排前面
-      if (aa != null && bb == null) return -1;
-      if (aa == null && bb != null) return 1;
-      const p = comparePromptName(a.promptName, b.promptName);
-      if (p !== 0) return p;
-      // 同一 Prompt 单元内按版本号倒序（如 2.0 在 1.0 前）
-      const va = promptVersionValue(a.versionName || '');
-      const vb = promptVersionValue(b.versionName || '');
-      if (va !== vb) return vb - va;
-      return a.model.localeCompare(b.model);
-    });
-  }, [batch.runs]);
+    return [...batch.runs]
+      .map((r) => (localPins.has(r.runId) ? { ...r, isPinned: localPins.get(r.runId) } : r))
+      .sort((a, b) => {
+        // 置顶优先：当前用户置顶的 run 永远排在未置顶的之前
+        const pa = a.isPinned ? 0 : 1;
+        const pb = b.isPinned ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        const aa = a.manualAccuracy;
+        const bb = b.manualAccuracy;
+        if (aa != null && bb != null && aa !== bb) return bb - aa;
+        // 只有一方有准确率：有值的排前面
+        if (aa != null && bb == null) return -1;
+        if (aa == null && bb != null) return 1;
+        const p = comparePromptName(a.promptName, b.promptName);
+        if (p !== 0) return p;
+        // 同一 Prompt 单元内按版本号倒序（如 2.0 在 1.0 前）
+        const va = promptVersionValue(a.versionName || '');
+        const vb = promptVersionValue(b.versionName || '');
+        if (va !== vb) return vb - va;
+        return a.model.localeCompare(b.model);
+      });
+  }, [batch.runs, localPins]);
   // 单条运行结果默认折叠：列表只保留一行摘要，点开某条才展开它的结果构成
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const toggle = (runId: string) =>
@@ -620,6 +632,28 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
       alert(err instanceof Error ? err.message : '设置基准失败');
     } finally {
       setSettingBaseline('');
+    }
+  };
+
+  // 「置顶」：当前用户把这行结果钉在批次表格最前（个人偏好，按用户隔离，互不冲突）。
+  // 请求成功后写入本地覆盖表，排序与徽标立即生效；下次 load() 会带回服务端权威值。
+  const [pinning, setPinning] = useState('');
+  const handleTogglePin = async (run: RunRow) => {
+    if (pinning) return;
+    setPinning(run.runId);
+    try {
+      const res = await fetch(`/api/runs/${run.runId}/pin`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '置顶失败');
+      setLocalPins((prev) => {
+        const next = new Map(prev);
+        next.set(run.runId, !!data.pinned);
+        return next;
+      });
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '置顶失败');
+    } finally {
+      setPinning('');
     }
   };
 
@@ -763,6 +797,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
           <thead>
             <tr className="border-b border-slate-100 text-left text-xs font-semibold uppercase tracking-wide text-slate-400">
               <th className="w-8 px-2 py-3" />
+              <th className="w-10 px-1 py-3 text-center" title="置顶：当前用户个人偏好，把这条结果钉在最前（不同用户的置顶互不冲突）">置顶</th>
               <th className="px-5 py-3">Prompt</th>
               <th className="px-5 py-3">模型</th>
               <th className="px-5 py-3">运行人</th>
@@ -780,7 +815,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                 <React.Fragment key={r.runId}>
                   <tr
                     onClick={() => toggle(r.runId)}
-                    className={`group cursor-pointer border-b border-slate-50 last:border-0 ${isOpen ? 'bg-blue-50/30' : 'hover:bg-slate-50/60'}`}
+                    className={`group cursor-pointer border-b border-slate-50 last:border-0 ${isOpen ? 'bg-blue-50/30' : r.isPinned ? 'bg-sky-50/60 hover:bg-sky-50' : 'hover:bg-slate-50/60'}`}
                   >
                     <td className="px-2 py-3 text-center">
                       <button
@@ -792,8 +827,34 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                         {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                       </button>
                     </td>
+                    {/* 置顶列：个人偏好，按用户隔离。已置顶 = 蓝色实心图钉，未置顶 = 灰色（hover 显蓝色） */}
+                    <td className="px-1 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        onClick={() => handleTogglePin(r)}
+                        disabled={pinning !== ''}
+                        title={r.isPinned ? '取消置顶（仅影响你自己的视图）' : '置顶：把这条结果钉在列表最前（仅影响你自己的视图，其他用户不受影响）'}
+                        className={`rounded-md p-1.5 transition disabled:opacity-50 ${
+                          r.isPinned
+                            ? 'bg-sky-100 text-sky-600 hover:bg-sky-200'
+                            : 'text-slate-300 hover:bg-sky-50 hover:text-sky-600'
+                        }`}
+                        aria-pressed={!!r.isPinned}
+                        aria-label={r.isPinned ? '取消置顶' : '置顶'}
+                      >
+                        {pinning === r.runId ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Pin className={`h-3.5 w-3.5 ${r.isPinned ? 'fill-current' : ''}`} />
+                        )}
+                      </button>
+                    </td>
                     <td className="px-5 py-3">
-                      <div className="font-semibold text-slate-900">{r.promptName}</div>
+                      <div className="flex items-center gap-2">
+                        <div className="font-semibold text-slate-900">{r.promptName}</div>
+                        {r.isPinned ? (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-700">置顶</span>
+                        ) : null}
+                      </div>
                       {(r.versionName || r.groupName) ? <div className="text-xs text-slate-400">{[r.versionName, r.groupName].filter(Boolean).join(' · ')}</div> : null}
                     </td>
                     <td className="px-5 py-3">
@@ -837,7 +898,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                           className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 border border-emerald-200"
                           title="基准运行：追加评测（Judge / 裁判调优）将克隆本次运行的生成结果与人工标注"
                         >
-                          <Pin className="h-3 w-3" />基准
+                          <Flag className="h-3 w-3" />基准
                         </span>
                       ) : (
                         <button
@@ -846,7 +907,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                           title="设为基准：追加评测（Judge / 裁判调优）将克隆本次运行的生成结果与人工标注，生成模型不会被重新调用"
                           className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-500 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50"
                         >
-                          {settingBaseline === r.runId ? <Loader2 className="h-3 w-3 animate-spin" /> : <Pin className="h-3 w-3" />}
+                          {settingBaseline === r.runId ? <Loader2 className="h-3 w-3 animate-spin" /> : <Flag className="h-3 w-3" />}
                           设为基准
                         </button>
                       )}
@@ -875,7 +936,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                   {isOpen ? (
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
-                      <td colSpan={8} className="px-5 py-4">
+                      <td colSpan={9} className="px-5 py-4">
                         <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（1 / 0 / -1 / / / !；`/` 与 `!` 的原因明细悬浮对应列表列可看）</div>
                         <ResultBreakdown run={r} />
                       </td>

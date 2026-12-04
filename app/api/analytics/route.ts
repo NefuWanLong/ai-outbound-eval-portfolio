@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
-import { guardMember } from '@/lib/current-user';
+import { getCurrentMember, guardMember } from '@/lib/current-user';
 import { summarizeRunItems } from '@/lib/run-utils';
 
 function accuracy(matched: number, mismatched: number): number | null {
@@ -16,6 +16,10 @@ function accuracy(matched: number, mismatched: number): number | null {
 export async function GET(request: Request) {
   const denied = await guardMember(request);
   if (denied) return denied;
+
+  // 当前登录人：置顶（pins）是个人视图偏好，isPinned 只按「当前用户自己」的置顶计算，
+  // 不同用户各自的置顶互不冲突、互不影响。
+  const member = await getCurrentMember(request);
 
   const { searchParams } = new URL(request.url);
   const datasetId = searchParams.get('datasetId');
@@ -62,6 +66,10 @@ export async function GET(request: Request) {
               r.created_by,
               m.display_name as creator_display_name,
               r.is_baseline,
+              exists(
+                select 1 from jotl97ayswo1_evaluation_run_pins p
+                where p.run_id = r.id and p.user_id = $${params.length + 1}
+              ) as is_pinned,
               r.started_at,
               r.finished_at
        from jotl97ayswo1_evaluation_runs r
@@ -72,7 +80,7 @@ export async function GET(request: Request) {
        left join jotl97ayswo1_members m on m.user_id = r.created_by
        where ${conditions.join(' and ')}
        order by r.started_at desc, r.id desc`,
-      params
+      [...params, member?.userId ?? '']
     );
 
     // 判定分布不用 runs 表里存的存量计数，而是按当前解析口径从明细重算：
@@ -136,6 +144,8 @@ export async function GET(request: Request) {
       manualAccuracy: number | null;
       /** 批次基准运行：追加评测克隆它的生成数据与人工标注 */
       isBaseline: boolean;
+      /** 当前登录用户是否置顶了这条结果（个人偏好，按用户隔离） */
+      isPinned: boolean;
       startedAt: string | null;
       finishedAt: string | null;
     };
@@ -205,6 +215,7 @@ export async function GET(request: Request) {
         manualMismatched: stats.manualMismatchedCases,
         manualAccuracy: stats.manualAccuracy,
         isBaseline: row.is_baseline === true,
+        isPinned: row.is_pinned === true,
         startedAt: row.started_at ? String(row.started_at) : null,
         finishedAt: row.finished_at ? String(row.finished_at) : null,
       });

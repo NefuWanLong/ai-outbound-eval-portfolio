@@ -1,60 +1,41 @@
-# 任务：批次基准运行（设为基准）——统一裁判调优 / 追加评测的生成数据来源
+# 任务：旗标图标 + 结果置顶（按用户隔离）
 
-## 用户需求（原始）
-1. 裁判调优模式 (Prompt) 重跑已有模型时，**不需要重跑自己已有的那套生成模型数据**
-2. 在「按维度」表格框选位置（评测次数与操作列之间）加一个**「设为基准」按钮**
-3. 所有的裁判调优、追加评测**直接调用基准的生成模型数据**
+## 用户需求
+1. 基准图标从图钉(Pin)换成旗标(Flag) —— ✅ 已完成
+2. 结果展示界面每个结果增加置顶功能
+3. 置顶按用户隔离：不同用户可以设置不同置顶，互不冲突
 
 ## 设计决策
-- 基准是**批次级**的：每个批次（matrix_batch_id）可以指定一个 run 作为基准
-- 持久化：`evaluation_runs.is_baseline boolean`（批次内唯一基准，切换 = 事务内先清后设）
-- 前端「按维度」每行操作列前加「设为基准」按钮 + 已是基准时显示「基准」徽标
-- AppendModal：
-  - Judge 页：全局计算基准下拉默认选中批次基准 run（保留可手动切换）
-  - Prompt 页（裁判调优）：**移除每模型基准下拉**，改为顶部显示「将克隆基准运行：xxx」；
-    后端不再按模型克隆各自数据，**统一克隆基准 run 的生成结果 + 人工标注**
-- append 路由：Prompt 分支的 modelRunsMap 逻辑替换为「批次基准 run」（显式传的 promptBaseRunIds 兼容保留，但前端不再发）
+- 置顶对象 = 结果汇总「按维度」表格里的单条运行结果（run 行），与「设为基准」同层
+- 持久化：新表 `evaluation_run_pins (run_id, user_id)` 唯一约束；置顶是个人视图偏好，不同用户各自独立
+- 排序：置顶的 run 在批次表格内排到最前，其余保持现有排序（准确率降序等）
+- API：POST /api/runs/[id]/pin（切换置顶，服务端 getCurrentMember 取当前用户）
+- analytics API：带出当前用户的 isPinned（exists 子查询按当前登录人）
+- 图标：Pin（图钉）用于置顶（基准已改用 Flag 旗标，不冲突）；置顶行加浅色高亮
+- ⚠️ 置顶数据存数据库（跨设备持久 + 按用户隔离），不用 localStorage
 
 ## Phase 1: 调查（complete）
-- [x] 按维度表格：app/analytics/page.tsx BatchCard，行 key=r.runId，操作列在最后
-- [x] analytics API：app/api/analytics/route.ts 需带 is_baseline
-- [x] append 路由：app/api/run-batches/[id]/append/route.ts
-- [x] AppendModal：components/AppendModal.tsx
-- [x] schema：full-schema.sql L166 evaluation_runs（需加 is_baseline）
+- [x] 页面结构：analytics/page.tsx → BatchCard → 按维度表格 rows（展开列后是 Prompt/模型/…/基准/操作）
+- [x] 身份：lib/current-user.ts getCurrentMember → member.userId（登录名）
+- [x] analytics API：guardMember 只返回 Response，需改用 getCurrentMember/requireMember 拿 userId
 
-## Phase 2: 数据库迁移（status: in_progress）
-- [ ] supabase/migrations/20261204120000_add_run_baseline.sql：`alter table ... add column if not exists is_baseline boolean not null default false`
-- [ ] 执行迁移（node pg 直连 .env.local USER_POSTGRESQL_URL）
-- [ ] 同步 full-schema.sql（is_baseline 列）
+## Phase 2: 数据库迁移（complete）
+- [x] supabase/migrations/20261204130000_add_run_pins.sql（pk(run_id, user_id) + on delete cascade）
+- [x] dev 库执行成功 + 同步 full-schema.sql
 
-## Phase 3: 基准 API（pending）
-- [ ] 新建 app/api/run-batches/[id]/baseline/route.ts：
-  - POST { runId }：事务内 `update ... set is_baseline = (id = $runId) where coalesce(matrix_batch_id,id)=$batch`
-  - GET：返回当前基准 runId
-  - guardMember 鉴权；校验 runId 属于该批次
+## Phase 3: API（complete）
+- [x] app/api/runs/[id]/pin/route.ts：POST 切换置顶（delete→insert 原子切换，按当前用户）、GET 查询
+- [x] app/api/analytics/route.ts：exists 子查询按 member.userId 带出 isPinned
 
-## Phase 4: 后端克隆逻辑（pending）
-- [ ] analytics/route.ts：select 带 r.is_baseline，RunRow 输出 isBaseline
-- [ ] append 路由 POST：
-  - Prompt 分支：克隆来源 = baseRunId(显式) > 批次 is_baseline=true 的 run > 明细最多的 run；
-    明细克隆统一用该基准 run 的 items（不再按模型分）
-  - models 分支不变（已用 baseRunId）
+## Phase 4: 前端（complete）
+- [x] RunRow 加 isPinned；rows 排序置顶优先 + localPins 本地覆盖（即时生效）
+- [x] 表头新增「置顶」列（展开列后）；行内图钉按钮（实心蓝=已置顶/灰=未置顶/加载中旋转）
+- [x] Prompt 名旁「置顶」小徽标 + 置顶行浅蓝高亮；展开行 colSpan 8→9
 
-## Phase 5: 前端（pending）
-- [ ] analytics/page.tsx RunRow 类型 +isBaseline；按维度表格「评测次数」列后加一列（框选位置）：
-  - 非基准行：「设为基准」按钮（点击调 baseline API → 刷新）
-  - 基准行：「基准」徽标
-- [ ] AppendModal：
-  - Judge 页：默认选基准 run（existingRuns 里 isBaseline）
-  - Prompt 页：移除每模型下拉，顶部说明「统一克隆基准运行的生成数据」；payload 不再发 promptBaseRunIds
-  - GET append 接口 existingRuns 带 isBaseline
+## Phase 5: 自检（complete）
+- [x] dev 编译 200、RUM 无错误、build ✓（修复过 localPins 声明顺序）
+- [x] 数据库端到端验证：wanlongbj/wuzhiting 两用户各自置顶互不影响、取消隔离、清理无残留
 
-## Phase 6: 自检（pending）
-- [ ] dev-server.log 无新增报错；触发编译
-- [ ] rum-events.log 无新增运行时错误
-- [ ] pnpm run build 0 error
-
-## 发现 / 备注
-- dev 库迁移直接跑；线上库由平台部署时自动应用 migrations（按账本），无需手动
-- run 删除时如果是基准 run：is_baseline 随行删除自然消失，批次无基准 → 回退「明细最多」默认逻辑，无需特殊处理
-- AppendModal Prompt 页仍保留「选择需要重跑的模型」多选（哪些模型要用新 Prompt 跑）
+## 备注
+- 置顶按钮图标用 Pin（图钉），与基准 Flag（旗标）区分
+- run 删除时 pins 随外键级联清理，无需特殊处理

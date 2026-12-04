@@ -244,6 +244,18 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   created_at timestamptz not null default now()
 );
 
+-- 按用户隔离的置顶运行结果（结果汇总页置顶是个人偏好，互不冲突）
+-- 与 supabase/migrations/20261204130000_add_run_pins.sql 一致
+create table if not exists jotl97ayswo1_evaluation_run_pins (
+  run_id uuid not null references jotl97ayswo1_evaluation_runs(id) on delete cascade,
+  user_id text not null,
+  created_at timestamptz not null default now(),
+  primary key (run_id, user_id)
+);
+
+create index if not exists idx_jotl97ayswo1_run_pins_user
+  on jotl97ayswo1_evaluation_run_pins (user_id);
+
 -- 幂等升级：两步评测模型拆分（已有库补列；新库上为 no-op）
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_model text;
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_prompt_id uuid references jotl97ayswo1_prompts(id) on delete set null;
