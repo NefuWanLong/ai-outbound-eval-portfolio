@@ -58,7 +58,6 @@ export default function AppendModal({
   const [selectedPrompts, setSelectedPrompts] = useState<Set<string>>(new Set());
   const [selectedPromptModels, setSelectedPromptModels] = useState<Set<string>>(new Set());
   const [existingRuns, setExistingRuns] = useState<{ id: string, name: string, model: string, promptName?: string | null, versionName?: string | null, isBaseline?: boolean, startedAt?: string | null }[]>([]);
-  const [baseRunId, setBaseRunId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
   // 加载候选数据
@@ -107,13 +106,7 @@ export default function AppendModal({
             finalExistingPrompts = finalExistingPrompts || appendInfoData.existingPrompts || [];
             if (appendInfoData.existingRuns) {
               setExistingRuns(appendInfoData.existingRuns);
-              // 计算基准默认 = 批次基准运行（用户在结果汇总「设为基准」的 run）；没有基准时回退第一个
-              const baseline = appendInfoData.existingRuns.find((r: { isBaseline?: boolean }) => r.isBaseline);
-              if (baseline) {
-                setBaseRunId(baseline.id);
-              } else if (appendInfoData.existingRuns.length > 0) {
-                setBaseRunId(appendInfoData.existingRuns[0].id);
-              }
+              // 克隆来源一律 = 批次基准运行（结果汇总里「设为基准」的那次），不再支持自定义选择
             }
           } else {
             throw new Error(appendInfoData.error || '加载已有测试数据失败');
@@ -207,8 +200,8 @@ export default function AppendModal({
     return `${r.model || '运行'} · ${time}`;
   };
 
-  // 当前选中的计算基准（默认 = 批次基准运行；Judge 页可手动切换）
-  const baselineRun = existingRuns.find(r => r.id === baseRunId);
+  // 克隆来源一律 = 批次基准运行（结果汇总里「设为基准」的那次）；不可自定义选择
+  const baselineRun = existingRuns.find(r => r.isBaseline) || null;
 
   // 全选/反选 Cases
   const allCasesChecked = filteredCases.length > 0 && filteredCases.every(c => selectedCases.has(c.id));
@@ -277,9 +270,8 @@ export default function AppendModal({
         caseIds: tab === 'case' ? Array.from(selectedCases) : [],
         models: tab === 'model' ? Array.from(selectedModels) : [],
         prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
-        promptModels: tab === 'prompt' ? Array.from(selectedPromptModels) : [],
-        // 两个标签页统一：克隆来源 = 计算基准（默认为批次基准运行，Judge 页可手动切换）
-        baseRunId: baseRunId || undefined
+        promptModels: tab === 'prompt' ? Array.from(selectedPromptModels) : []
+        // 克隆来源不再由前端指定：一律由后端取批次基准运行（is_baseline=true）
       };
 
       const res = await fetch(`/api/run-batches/${batchKey}/append`, {
@@ -362,21 +354,22 @@ export default function AppendModal({
         {/* List Content */}
         <div className="flex-1 flex flex-col overflow-y-auto mt-4 border border-slate-100 rounded-lg min-h-[30vh]">
           {(tab === 'model') && existingRuns.length > 0 && (
-            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 flex items-center justify-between">
-              <div className="text-sm font-semibold text-blue-800">
-                请选择计算基准（默认为批次基准运行，克隆它的生成结果与人工标注）：
+            <div className="bg-blue-50 border-b border-blue-100 p-3 px-4 shrink-0 text-sm flex flex-col gap-1">
+              <div className="font-semibold text-blue-800">
+                新模型将克隆基准运行的生成结果与人工标注，只重跑评测。
               </div>
-              <select
-                value={baseRunId}
-                onChange={e => setBaseRunId(e.target.value)}
-                className="border border-blue-200 bg-white rounded-md text-sm px-2 py-1 outline-none focus:ring-2 focus:ring-blue-500 max-w-[200px] truncate"
-              >
-                {existingRuns.map(r => (
-                  <option key={r.id} value={r.id}>
-                    {runLabel(r)}
-                  </option>
-                ))}
-              </select>
+              {/* 克隆来源一律 = 批次基准运行（结果汇总里「设为基准」的那次），不可自定义选择 */}
+              {baselineRun ? (
+                <div className="mt-1 flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800">
+                  <span className="font-semibold shrink-0">克隆基准运行：</span>
+                  <span className="truncate">{runLabel(baselineRun)}</span>
+                  <span className="shrink-0 text-emerald-600">（在结果汇总「设为基准」可更换）</span>
+                </div>
+              ) : (
+                <div className="mt-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+                  该批次还没有设置基准运行，将自动使用明细最多的一次运行作为克隆来源；建议先在结果汇总里「设为基准」。
+                </div>
+              )}
             </div>
           )}
 

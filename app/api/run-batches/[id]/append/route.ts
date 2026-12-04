@@ -139,15 +139,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: '未找到该评测批次' }, { status: 404 });
     }
 
-    // 克隆来源（计算基准）优先级：显式传入 baseRunId > 批次 is_baseline=true 的基准 run > 第一个有明细的 run
-    const baseRunId = body.baseRunId ? String(body.baseRunId) : null;
+    // 克隆来源（计算基准）一律 = 批次 is_baseline=true 的基准 run（用户在结果汇总「设为基准」的运行），
+    // 不再接受前端自定义选择；批次从未设置基准时回退第一个有明细的 run。
+    // 旧前端传的 body.baseRunId 已忽略。
     let templateRun = runs.find((r) => r.is_baseline === true && Number(r.item_count) > 0)
       || runs.find((r) => Number(r.item_count) > 0)
       || runs[0];
-    if (baseRunId) {
-      const found = runs.find(r => String(r.id) === baseRunId);
-      if (found) templateRun = found;
-    }
 
     // 2. 如果是追加 Cases
     if (caseIds.length > 0) {
@@ -420,21 +417,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       // 新 Prompt 版本要对批次内「选中的评测模型」各跑一遍。
       // 生成数据维度：所有新 Run 统一克隆「批次基准 run」的生成结果与人工标注
       // （基准 = 用户在结果汇总点「设为基准」的那次运行；保证同一汇总里生成数据一致），
-      // 不再按模型克隆各自的旧生成数据。
-      // 优先级：显式传入 promptBaseRunIds[0]（兼容旧前端）> 批次 is_baseline=true 的 run >
-      //         明细最多的 run（明细数相同取更早的，保证确定性）。
-      const promptBaseRunIds: string[] = Array.isArray(body.promptBaseRunIds)
-        ? body.promptBaseRunIds.map(String).filter(Boolean)
-        : [];
-      const baselineRun = runs.find((r) => r.is_baseline === true && Number(r.item_count) > 0);
-      let cloneSource: Record<string, unknown> | null = null;
+      // 不再按模型克隆各自的旧生成数据，也不接受前端自定义基准（旧 promptBaseRunIds 已忽略）。
+      // 回退：批次从未设置基准时用明细最多的 run（明细数相同取更早的，保证确定性）。
+      let cloneSource: Record<string, unknown> | null =
+        runs.find((r) => r.is_baseline === true && Number(r.item_count) > 0) || null;
 
-      const explicitId = promptBaseRunIds[0] || baseRunId || '';
-      if (explicitId) {
-        const found = runs.find((r) => String(r.id) === explicitId && Number(r.item_count) > 0);
-        if (found) cloneSource = found;
-      }
-      if (!cloneSource && baselineRun) cloneSource = baselineRun;
       if (!cloneSource) {
         // 回退：明细最多的 run（历史批次从未设置过基准时仍可用）
         for (const r of runs) {
