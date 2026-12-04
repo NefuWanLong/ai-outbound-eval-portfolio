@@ -14,6 +14,7 @@ import {
   DEFAULT_USE_GENERATOR,
   GENERATOR_FIELD_VISIBILITY_META,
   JUDGE_FIELD_VISIBILITY_META,
+  enforceJudgeRequiredFields,
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
   normalizeJudgeInputMaxChars,
@@ -546,7 +547,8 @@ export default function WorkbenchPage() {
     if (prefs.generatorModel) setGeneratorModel(prefs.generatorModel);
     if (prefs.generatorPromptId) setGeneratorPromptId(prefs.generatorPromptId);
     if (prefs.generatorFieldVisibility) setGeneratorFieldVisibility(normalizeGeneratorFieldVisibility(prefs.generatorFieldVisibility));
-    if (prefs.judgeFieldVisibility) setJudgeFieldVisibility(normalizeJudgeFieldVisibility(prefs.judgeFieldVisibility));
+    // 必选材料（生成模型输入/输出）归真：旧偏好可能存的是旧规则（generatorInput=false），UI 已锁死必开
+    if (prefs.judgeFieldVisibility) setJudgeFieldVisibility(enforceJudgeRequiredFields(normalizeJudgeFieldVisibility(prefs.judgeFieldVisibility)));
     if (prefs.judgeInputMaxChars !== undefined) setJudgeInputMaxChars(normalizeJudgeInputMaxChars(prefs.judgeInputMaxChars));
     if (prefs.useGenerator !== undefined) setUseGenerator(normalizeUseGenerator(prefs.useGenerator));
     if (Array.isArray(prefs.selectedPromptIds)) setSelectedPromptIds(prefs.selectedPromptIds);
@@ -2004,16 +2006,16 @@ export default function WorkbenchPage() {
                       </div>
                       <div className="space-y-1">
                         {JUDGE_FIELD_VISIBILITY_META.map((meta) => {
-                          // 「生成模型输出」= 经过生成模型时的唯一评判对象，需保持开启；不经过生成模型时置灰（无生成输出）
-                          const toggleDisabled = meta.key === 'generatorOutput' && !useGenerator;
+                          // 「生成模型输出」= 唯一评判对象、「生成模型输入」= 评审判据：两者必选，恒开不可关
+                          const toggleDisabled = meta.key === 'generatorOutput' || meta.key === 'generatorInput';
                           return (
                           <div key={meta.key} className={`flex items-center gap-2 rounded-md bg-white px-2 py-1 ${toggleDisabled ? 'opacity-50' : ''}`}>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1">
                                 <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
                                 {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
-                                {meta.key === 'generatorOutput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">{useGenerator ? '评判对象' : '无生成输出'}</span>}
-                                {meta.key === 'generatorInput' && <span className="rounded bg-slate-100 px-1 text-[9px] font-bold text-slate-500 ring-1 ring-slate-200">参考</span>}
+                                {meta.key === 'generatorOutput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">{useGenerator ? '评判对象' : '待评输出'}</span>}
+                                {meta.key === 'generatorInput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">必选</span>}
                               </div>
                               <div className="truncate text-[10px] leading-3.5 text-slate-400" title={meta.hint}>{meta.hint}</div>
                             </div>
@@ -2040,7 +2042,7 @@ export default function WorkbenchPage() {
                         />
                       </label>
                       <RuleHint>
-                        <b className="text-slate-500">待评输出</b>（经过生成模型 = 生成模型输出；不经过 = case 错误轮次输出）为唯一评判对象，恒定包含；开启的模块作为「输入参考」放进评测输入。<b className="text-slate-500">生成模型输入</b>＝第一步生成模型收到的完整输入（参考），<b className="text-slate-500">生成模型输出</b>＝第一步输出（经过生成模型时为评判对象）。默认只给<b className="text-slate-500">历史对话 + 用户输入</b>作参考，「历史对话」「用户输入」至少开启一个。输入超长时先截参考区、保留评判对象完整，并加截断标记；留空 = 不限制长度。
+                        <b className="text-slate-500">待评输出</b>（经过生成模型 = 生成模型输出；不经过 = case 错误轮次输出）为唯一评判对象，恒定包含；开启的模块作为「输入参考」放进评测输入。<b className="text-slate-500">生成模型输入</b>＝第一步生成模型收到的完整输入，与<b className="text-slate-500">生成模型输出</b>同为评测模型必选材料（恒开）；「历史对话」「用户输入」等其余模块为可选参考，按需选配。输入超长时先截参考区、保留评判对象完整，并加截断标记；留空 = 不限制长度。
                       </RuleHint>
                     </div>
                   </ConfigSection>

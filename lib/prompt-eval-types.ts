@@ -119,12 +119,13 @@ export function describeGeneratorFieldVisibility(visibility: GeneratorFieldVisib
 
 // ── 评测模型（第二步 judge）输入可见字段开关 ──
 // case 各模块对第二步评测模型的输入是否可见。模型输出（generator_output）= 唯一评判对象，
-// 恒定包含、不进开关。默认只给「历史对话 + 用户输入」作参考，敏感/参考模块默认隐藏。
+// 恒定包含、不进开关。评测模型的必选材料是「生成模型输入 + 生成模型输出」；
+// 「历史对话」「用户输入」等其余模块均为可选参考，默认关闭。
 
 export interface JudgeFieldVisibility {
-  /** 历史对话 messages */
+  /** 历史对话 messages（可选参考，默认隐藏） */
   messages: boolean;
-  /** 用户输入 target_turn.user_prompt */
+  /** 用户输入 target_turn.user_prompt（可选参考，默认隐藏） */
   userPrompt: boolean;
   /** 当前错的输出 target_turn.original_text（默认隐藏） */
   originalText: boolean;
@@ -138,23 +139,23 @@ export interface JudgeFieldVisibility {
   labelComment: boolean;
   /** 目标轮备注 target_turn.note（默认隐藏） */
   note: boolean;
-  /** 生成模型输入（第一步生成模型收到的完整输入；默认隐藏） */
+  /** 生成模型输入（第一步生成模型收到的完整输入；评审判据，必选） */
   generatorInput: boolean;
-  /** 生成模型输出（第一步输出；经过生成模型时为唯一评判对象，默认可见） */
+  /** 生成模型输出（第一步输出；经过生成模型时为唯一评判对象，必选） */
   generatorOutput: boolean;
 }
 
-/** 默认可见性：只给评测模型「历史对话 + 用户输入」作参考，模型输出恒可见 */
+/** 默认可见性：评测模型只看「生成模型输入 + 生成模型输出」，其余参考模块默认关闭 */
 export const DEFAULT_JUDGE_FIELD_VISIBILITY: JudgeFieldVisibility = {
-  messages: true,
-  userPrompt: true,
+  messages: false,
+  userPrompt: false,
   originalText: false,
   expectedBehavior: false,
   problemTypes: false,
   severity: false,
   labelComment: false,
   note: false,
-  generatorInput: false,
+  generatorInput: true,
   generatorOutput: true,
 };
 
@@ -180,6 +181,16 @@ export function normalizeJudgeFieldVisibility(input: unknown): JudgeFieldVisibil
     if (typeof source[key] === 'boolean') result[key] = source[key] as boolean;
   }
   return result;
+}
+
+/**
+ * 评测模型必选材料归真：用于配置「进入新建/追加评测流程」的消费点
+ * （表单回显、payload 构造、克隆回退）——老 run / 旧偏好里 generatorInput 可能是 false，
+ * 直接沿用会被必选校验拦住；在消费点强制归真即可平滑迁移。
+ * 注意：不要用在历史 run 详情的 judgeInput 展示重建（那条路径要忠实还原当时的输入）。
+ */
+export function enforceJudgeRequiredFields(visibility: JudgeFieldVisibility): JudgeFieldVisibility {
+  return { ...visibility, generatorInput: true, generatorOutput: true };
 }
 
 /** 汇总可见/隐藏模块名，用于展示 */

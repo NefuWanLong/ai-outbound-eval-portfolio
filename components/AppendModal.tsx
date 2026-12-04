@@ -5,6 +5,7 @@ import { X, Loader2, Search, ChevronDown, ChevronRight, RotateCcw } from 'lucide
 import {
   DEFAULT_JUDGE_FIELD_VISIBILITY,
   JUDGE_FIELD_VISIBILITY_META,
+  enforceJudgeRequiredFields,
   normalizeJudgeFieldVisibility,
   type JudgeFieldVisibility,
 } from '@/lib/prompt-eval-types';
@@ -133,7 +134,8 @@ export default function AppendModal({
               const runs: ExistingRun[] = appendInfoData.existingRuns || [];
               const source = runs.find((r) => r.isBaseline) || runs[0];
               if (source?.judgeFieldVisibility) {
-                setJudgeVisibility(normalizeJudgeFieldVisibility(source.judgeFieldVisibility));
+                // 必选材料（生成模型输入/输出）归真：老 run 可能存的是旧规则的 false
+                setJudgeVisibility(enforceJudgeRequiredFields(normalizeJudgeFieldVisibility(source.judgeFieldVisibility)));
               }
             }
           } else {
@@ -231,9 +233,9 @@ export default function AppendModal({
   // 克隆来源一律 = 批次基准运行（结果汇总里「设为基准」的那次）；不可自定义选择
   const baselineRun = existingRuns.find(r => r.isBaseline) || null;
 
-  // 「历史对话」「用户输入」至少开一个（否则参考输入为空、只能盲评输出）；
-  // 「生成模型输出」= 评判对象恒开（克隆生成结果重跑评测，必有第一步输出）
-  const judgeMessagesUserPromptOk = judgeVisibility.messages || judgeVisibility.userPrompt;
+  // 评测模型必选材料 = 「生成模型输出」（唯一评判对象）+「生成模型输入」（评审判据）；
+  // 「历史对话」「用户输入」等其余模块为可选参考，不再强制
+  const judgeRequiredFieldsOk = judgeVisibility.generatorOutput && judgeVisibility.generatorInput;
   const judgeVisibilitySummary = () => {
     const on = JUDGE_FIELD_VISIBILITY_META.filter((m) => judgeVisibility[m.key]).map((m) => m.label);
     return on.length > 0 ? on.join('、') : '无';
@@ -307,8 +309,9 @@ export default function AppendModal({
         models: tab === 'model' ? Array.from(selectedModels) : [],
         prompts: tab === 'prompt' ? Array.from(selectedPrompts) : [],
         promptModels: tab === 'prompt' ? Array.from(selectedPromptModels) : [],
-        // 重跑评测（追加模型 / 裁判调优）时重选的评测模型输入内容范围；追加 Case 不涉及
-        judgeFieldVisibility: tab === 'case' ? undefined : judgeVisibility
+        // 重跑评测（追加模型 / 裁判调优）时重选的评测模型输入内容范围；追加 Case 不涉及。
+        // 必选材料（生成模型输入/输出）在构造 payload 时再归真一次，防 state 被旧数据污染
+        judgeFieldVisibility: tab === 'case' ? undefined : enforceJudgeRequiredFields(judgeVisibility)
         // 克隆来源不再由前端指定：一律由后端取批次基准运行（is_baseline=true）
       };
 
@@ -356,20 +359,21 @@ export default function AppendModal({
       </button>
       {judgeVisibilityOpen && (
         <div className="border-t border-blue-100 px-2.5 py-2">
-          {!judgeMessagesUserPromptOk && (
+          {!judgeRequiredFieldsOk && (
             <div className="mb-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-700">
-              「历史对话」「用户输入」至少开启一个，否则评测模型只能盲评输出
+              「生成模型输入」「生成模型输出」为评测模型必选材料，请保持开启
             </div>
           )}
           <div className="space-y-0.5">
             {JUDGE_FIELD_VISIBILITY_META.map((meta) => {
-              // 「生成模型输出」= 唯一评判对象（克隆生成结果重跑，恒开不可关）
-              const toggleDisabled = meta.key === 'generatorOutput';
+              // 「生成模型输出」= 唯一评判对象、「生成模型输入」= 评审判据：克隆生成结果重跑评测，两者恒开不可关
+              const toggleDisabled = meta.key === 'generatorOutput' || meta.key === 'generatorInput';
               return (
                 <div key={meta.key} className={`flex items-center gap-2 rounded px-1 py-0.5 ${toggleDisabled ? 'opacity-60' : 'hover:bg-slate-50'}`}>
                   <span className="text-[11px] font-semibold text-slate-700">{meta.label}</span>
                   {meta.sensitive && <span className="rounded bg-amber-50 px-1 text-[9px] font-bold text-amber-600 ring-1 ring-amber-200">敏感</span>}
                   {meta.key === 'generatorOutput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">评判对象</span>}
+                  {meta.key === 'generatorInput' && <span className="rounded bg-blue-50 px-1 text-[9px] font-bold text-blue-600 ring-1 ring-blue-200">必选</span>}
                   <span className="min-w-0 flex-1 truncate text-[10px] text-slate-400" title={meta.hint}>{meta.hint}</span>
                   <button
                     type="button"
@@ -387,7 +391,7 @@ export default function AppendModal({
             })}
           </div>
           <div className="mt-1.5 text-[10px] leading-4 text-slate-400">
-            开启的模块将作为「输入（仅供参考）」放进评测输入；<b className="text-slate-500">生成模型输出</b>为唯一评判对象恒定包含。生成模型结果照常克隆，不会被重新生成。
+            开启的模块将作为「输入（仅供参考）」放进评测输入；<b className="text-slate-500">生成模型输入</b>与<b className="text-slate-500">生成模型输出</b>为评测模型必选材料恒定包含（前者是评审判据，后者是唯一评判对象），「历史对话」「用户输入」等其余模块按需选配。生成模型结果照常克隆，不会被重新生成。
           </div>
         </div>
       )}
@@ -683,8 +687,8 @@ export default function AppendModal({
                 submitting ||
                 loading ||
                 (tab === 'case' ? selectedCases.size === 0 : tab === 'model' ? selectedModels.size === 0 : (selectedPrompts.size === 0 || selectedPromptModels.size === 0)) ||
-                // 评测输入配置：「历史对话」「用户输入」至少开一个
-                (tab !== 'case' && !judgeMessagesUserPromptOk)
+                // 评测输入配置：「生成模型输入」「生成模型输出」为必选材料
+                (tab !== 'case' && !judgeRequiredFieldsOk)
               }
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 transition disabled:opacity-55"
             >

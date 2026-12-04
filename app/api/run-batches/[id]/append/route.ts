@@ -3,6 +3,7 @@ import { query, queryOne, queryRows } from '@/lib/db';
 import { guardMember, getCurrentMember } from '@/lib/current-user';
 import { processEvaluationRun, validateJudgeFieldVisibility, type GenerationCache } from '@/lib/run-utils';
 import {
+  enforceJudgeRequiredFields,
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
   normalizeJudgeInputMaxChars,
@@ -156,8 +157,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       || runs.find((r) => Number(r.item_count) > 0)
       || runs[0];
 
-    // 评测模型输入内容范围校验（与新建运行同规则）：messages/userPrompt 至少开一个，
-    // 经过生成模型时 generatorOutput（唯一评判对象）必须开启
+    // 评测模型输入内容范围校验（与新建运行同规则）：生成模型输入/输出为必选材料
     if (submittedJudgeVisibility) {
       const visibilityError = validateJudgeFieldVisibility(
         submittedJudgeVisibility,
@@ -168,9 +168,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       }
     }
 
-    /** models / prompts 分支共用：本次追加实际生效的评测输入可见性（未提交则克隆来源原配置） */
+    // 本次实际生效的评测输入可见性：优先用前端提交值（重选输入范围）；
+    // 未提交则回退克隆来源 run 的原配置，并把必选材料（生成模型输入/输出）归真——
+    // 老 run 落库的可能还是旧规则（generatorInput=false），直接克隆会过不了必选校验
     const resolveJudgeVisibility = (source: Record<string, unknown>): JudgeFieldVisibility =>
-      submittedJudgeVisibility ?? normalizeJudgeFieldVisibility(source.judge_field_visibility);
+      submittedJudgeVisibility
+        ? enforceJudgeRequiredFields(submittedJudgeVisibility)
+        : enforceJudgeRequiredFields(normalizeJudgeFieldVisibility(source.judge_field_visibility));
 
     // 2. 如果是追加 Cases
     if (caseIds.length > 0) {

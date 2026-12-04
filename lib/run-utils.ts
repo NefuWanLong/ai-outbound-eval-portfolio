@@ -349,16 +349,16 @@ export function buildGeneratorMessages(content: GeneratorCaseContent, visibility
 }
 
 /**
- * 校验评测模型可见性开关：messages / userPrompt 至少开一个，否则参考输入为空，
- * 评审只能盲评输出（提示用户开一个；模型输出本身恒可见不受影响）。
- * 经过生成模型（useGenerator=true）时「生成模型输出」必须开启——它就是唯一评判对象。
+ * 校验评测模型可见性开关：评测模型的必选材料是「生成模型输出」（唯一评判对象）
+ * 和「生成模型输入」（评审判据，经过生成模型时必须带上，否则评审看不到输出是在什么输入下产生的）。
+ * 「历史对话」「用户输入」等其余模块均为可选参考，不再强制——评测模型没有它们也能直接评输出。
  */
 export function validateJudgeFieldVisibility(visibility: JudgeFieldVisibility, useGenerator: boolean = DEFAULT_USE_GENERATOR): string | null {
-  if (!visibility.messages && !visibility.userPrompt) {
-    return '评测模型可见内容配置无效：「历史对话」「用户输入」至少开启一个';
+  if (!visibility.generatorOutput) {
+    return '评测模型可见内容配置无效：「生成模型输出」是唯一评判对象（直接评测时取 case 错误轮次输出），必须开启';
   }
-  if (useGenerator && !visibility.generatorOutput) {
-    return '评测模型可见内容配置无效：「生成模型输出」是唯一评判对象，经过生成模型时必须开启';
+  if (useGenerator && !visibility.generatorInput) {
+    return '评测模型可见内容配置无效：「生成模型输入」是必选评审判据，经过生成模型时必须开启';
   }
   return null;
 }
