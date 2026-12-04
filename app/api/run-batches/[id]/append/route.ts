@@ -47,7 +47,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     // 4. 查询所有的已有的运行基准（兼容线上库可能没有 name 列的情况，并过滤掉没有用例数据的空 run）
     //    带出 Prompt 名称与版本号：run 的 name 几乎总是空的，下拉选项必须靠「Prompt 名 + 版本」才能被认出来
     let existingRuns: any[] = [];
-    const runsSelect = `select r.id, r.name, r.model, r.started_at,
+    const runsSelect = `select r.id, r.name, r.model, r.started_at, r.is_baseline,
       p.name as prompt_name, v.version_name
       from jotl97ayswo1_evaluation_runs r
       left join jotl97ayswo1_prompts p on p.id = r.prompt_id
@@ -63,11 +63,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         model: String(r.model),
         promptName: r.prompt_name ? String(r.prompt_name) : null,
         versionName: r.version_name ? String(r.version_name) : null,
+        isBaseline: r.is_baseline === true,
         startedAt: r.started_at ? String(r.started_at) : null
       }));
     } catch (e: any) {
       if (e.message && e.message.includes('column "name" does not exist')) {
-        const runs = await queryRows(`select r.id, r.model, r.started_at,
+        const runs = await queryRows(`select r.id, r.model, r.started_at, r.is_baseline,
           p.name as prompt_name, v.version_name
           from jotl97ayswo1_evaluation_runs r
           left join jotl97ayswo1_prompts p on p.id = r.prompt_id
@@ -81,6 +82,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
           model: String(r.model),
           promptName: r.prompt_name ? String(r.prompt_name) : null,
           versionName: r.version_name ? String(r.version_name) : null,
+          isBaseline: r.is_baseline === true,
           startedAt: r.started_at ? String(r.started_at) : null
         }));
       } else {
@@ -137,8 +139,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: '未找到该评测批次' }, { status: 404 });
     }
 
+    // 克隆来源（计算基准）优先级：显式传入 baseRunId > 批次 is_baseline=true 的基准 run > 第一个有明细的 run
     const baseRunId = body.baseRunId ? String(body.baseRunId) : null;
-    let templateRun = runs[0];
+    let templateRun = runs.find((r) => r.is_baseline === true && Number(r.item_count) > 0)
+      || runs.find((r) => Number(r.item_count) > 0)
+      || runs[0];
     if (baseRunId) {
       const found = runs.find(r => String(r.id) === baseRunId);
       if (found) templateRun = found;
@@ -412,79 +417,77 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     // 4. 如果是追加 Prompts（裁判调优模式）
     if (prompts.length > 0) {
-      // 新 Prompt 版本要对批次内「选中的评测模型」各跑一遍，而不是只跑计算基准选中的那一个。
-      // 每个新 Run 从对应模型自己的 Run 克隆明细：保留该模型已有的原始回复与人工标注，只重跑评测。
-      // 同一模型可能有多个不同 Prompt 版本的 Run（model × prompt 矩阵），按模型去重：
-      // 优先用用户显式指定的计算基准（promptBaseRunIds，裁判调优模式新增的选择），
-      // 没指定的模型自动挑明细最多的 Run 作为克隆来源（明细数相同取更早的，保证确定性）。
+      // 新 Prompt 版本要对批次内「选中的评测模型」各跑一遍。
+      // 生成数据维度：所有新 Run 统一克隆「批次基准 run」的生成结果与人工标注
+      // （基准 = 用户在结果汇总点「设为基准」的那次运行；保证同一汇总里生成数据一致），
+      // 不再按模型克隆各自的旧生成数据。
+      // 优先级：显式传入 promptBaseRunIds[0]（兼容旧前端）> 批次 is_baseline=true 的 run >
+      //         明细最多的 run（明细数相同取更早的，保证确定性）。
       const promptBaseRunIds: string[] = Array.isArray(body.promptBaseRunIds)
         ? body.promptBaseRunIds.map(String).filter(Boolean)
         : [];
-      const modelRunsMap = new Map<string, Record<string, unknown>>();
-      for (const r of runs) {
-        if (Number(r.item_count) <= 0) continue;
-        const model = String(r.model);
-        if (promptModels.length > 0 && !promptModels.includes(model)) continue;
-        // 用户显式为该模型指定的基准优先（同一模型选了多个基准时取第一个）
-        const explicitBase = promptBaseRunIds.find((rid) => String(r.id) === rid);
-        if (explicitBase) {
-          if (!modelRunsMap.has(model)) modelRunsMap.set(model, r);
-          continue;
-        }
-        const existing = modelRunsMap.get(model);
-        if (!existing) {
-          modelRunsMap.set(model, r);
-          continue;
-        }
-        const existingCount = Number(existing.item_count) || 0;
-        const currentCount = Number(r.item_count) || 0;
-        if (currentCount > existingCount) {
-          modelRunsMap.set(model, r);
-        } else if (currentCount === existingCount) {
-          const existingStart = existing.started_at ? new Date(String(existing.started_at)).getTime() : 0;
-          const currentStart = r.started_at ? new Date(String(r.started_at)).getTime() : 0;
-          if (currentStart < existingStart) modelRunsMap.set(model, r);
+      const baselineRun = runs.find((r) => r.is_baseline === true && Number(r.item_count) > 0);
+      let cloneSource: Record<string, unknown> | null = null;
+
+      const explicitId = promptBaseRunIds[0] || baseRunId || '';
+      if (explicitId) {
+        const found = runs.find((r) => String(r.id) === explicitId && Number(r.item_count) > 0);
+        if (found) cloneSource = found;
+      }
+      if (!cloneSource && baselineRun) cloneSource = baselineRun;
+      if (!cloneSource) {
+        // 回退：明细最多的 run（历史批次从未设置过基准时仍可用）
+        for (const r of runs) {
+          if (Number(r.item_count) <= 0) continue;
+          if (!cloneSource) { cloneSource = r; continue; }
+          const curCount = Number(r.item_count) || 0;
+          const bestCount = Number(cloneSource.item_count) || 0;
+          if (curCount > bestCount) cloneSource = r;
         }
       }
-      const modelRuns = Array.from(modelRunsMap.values());
-      if (modelRuns.length === 0) {
-        return NextResponse.json({ error: '该批次没有任何已评测的模型运行，无法进行克隆追加' }, { status: 400 });
+      if (!cloneSource) {
+        return NextResponse.json({ error: '该批次没有任何已评测的运行，无法克隆生成数据；请先在结果汇总里把一次完整运行「设为基准」' }, { status: 400 });
       }
 
-      // 逐模型预取其运行明细、对应 case 行与生成 Prompt，避免嵌套循环里重复查询
-      const perModelData = new Map<string, { items: Record<string, unknown>[]; cases: Record<string, unknown>[]; generatorSystemPrompt: string }>();
-      for (const modelRun of modelRuns) {
-        const modelRunId = String(modelRun.id);
-        const items = await queryRows<Record<string, unknown>>(
-          `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment
-           from jotl97ayswo1_evaluation_run_items
-           where run_id = $1`,
-          [modelRunId]
-        );
-        const caseDbIds = items.map((ti) => ti.case_db_id ? String(ti.case_db_id) : '').filter(Boolean);
-        const cases = caseDbIds.length > 0
-          ? await queryRows<Record<string, unknown>>(
-              `select * from jotl97ayswo1_cases where id = any($1::uuid[])`,
-              [caseDbIds]
-            )
-          : [];
+      const cloneSourceId = String(cloneSource.id);
 
-        let generatorSystemPrompt = '';
-        if (modelRun.generator_prompt_version_id) {
-          const pv = await queryOne<{ system_prompt: string }>('select system_prompt from jotl97ayswo1_prompt_versions where id = $1', [String(modelRun.generator_prompt_version_id)]);
-          generatorSystemPrompt = pv?.system_prompt || '';
-        } else if (modelRun.generator_prompt_id) {
-          const p = await queryOne<{ draft_system_prompt: string }>('select draft_system_prompt from jotl97ayswo1_prompts where id = $1', [String(modelRun.generator_prompt_id)]);
-          generatorSystemPrompt = p?.draft_system_prompt || '';
-        }
-
-        perModelData.set(modelRunId, { items, cases, generatorSystemPrompt });
-
-        // 非矩阵运行回填 matrix_batch_id，确保新 Run 归入同一批次
-        if (!modelRun.matrix_batch_id) {
-          await query(`update jotl97ayswo1_evaluation_runs set matrix_batch_id = $1 where id = $2`, [modelRunId, modelRunId]);
-        }
+      // 基准 run 的明细（生成结果 + 人工标注）只取一次，所有模型 × Prompt 组合共用
+      const sourceItems = await queryRows<Record<string, unknown>>(
+        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment
+         from jotl97ayswo1_evaluation_run_items
+         where run_id = $1`,
+        [cloneSourceId]
+      );
+      if (sourceItems.length === 0) {
+        return NextResponse.json({ error: '基准运行没有任何用例数据，无法克隆生成数据' }, { status: 400 });
       }
+      const sourceCaseDbIds = sourceItems.map((ti) => ti.case_db_id ? String(ti.case_db_id) : '').filter(Boolean);
+      const sourceCases = sourceCaseDbIds.length > 0
+        ? await queryRows<Record<string, unknown>>(
+            `select * from jotl97ayswo1_cases where id = any($1::uuid[])`,
+            [sourceCaseDbIds]
+          )
+        : [];
+
+      // 生成 Prompt 文案（从基准 run 解析一次）
+      let generatorSystemPrompt = '';
+      if (cloneSource.generator_prompt_version_id) {
+        const pv = await queryOne<{ system_prompt: string }>('select system_prompt from jotl97ayswo1_prompt_versions where id = $1', [String(cloneSource.generator_prompt_version_id)]);
+        generatorSystemPrompt = pv?.system_prompt || '';
+      } else if (cloneSource.generator_prompt_id) {
+        const p = await queryOne<{ draft_system_prompt: string }>('select draft_system_prompt from jotl97ayswo1_prompts where id = $1', [String(cloneSource.generator_prompt_id)]);
+        generatorSystemPrompt = p?.draft_system_prompt || '';
+      }
+
+      // 非矩阵运行回填 matrix_batch_id，确保新 Run 归入同一批次
+      if (!cloneSource.matrix_batch_id) {
+        await query(`update jotl97ayswo1_evaluation_runs set matrix_batch_id = $1 where id = $2`, [cloneSourceId, cloneSourceId]);
+      }
+
+      // 要重跑的评测模型：用户勾选的；未勾选任何模型时回退为「基准 run 的模型」
+      const targetModels = promptModels.length > 0
+        ? promptModels
+        : [String(cloneSource.model)];
 
       for (const newPromptStr of prompts) {
         const [pId, pvId] = newPromptStr.split(':');
@@ -499,23 +502,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           systemPrompt = p?.draft_system_prompt || '';
         }
 
-        for (const modelRun of modelRuns) {
-          const modelRunId = String(modelRun.id);
-          const { items, cases, generatorSystemPrompt } = perModelData.get(modelRunId) || { items: [], cases: [], generatorSystemPrompt: '' };
-          if (items.length === 0) continue;
-
+        for (const targetModel of targetModels) {
           // 检查当前批次是否已有该「模型 + prompt 版本」组合的运行，避免重复追加
           const promptExists = runs.some((r) =>
-            String(r.model) === String(modelRun.model) &&
+            String(r.model) === String(targetModel) &&
             String(r.prompt_id) === pId &&
             (r.prompt_version_id ? String(r.prompt_version_id) : '') === (pvId || '') &&
             Number(r.item_count) > 0
           );
           if (promptExists) continue;
 
-          const matrixBatchId = modelRun.matrix_batch_id ? String(modelRun.matrix_batch_id) : modelRunId;
+          const matrixBatchId = cloneSource.matrix_batch_id ? String(cloneSource.matrix_batch_id) : cloneSourceId;
 
-          // 4.1 创建新 Run（沿用该模型 Run 的生成配置，仅替换评测 Prompt）
+          // 4.1 创建新 Run：评测模型 = targetModel，生成配置全部沿用基准 run
           const newRun = await queryOne<Record<string, unknown>>(
             `insert into jotl97ayswo1_evaluation_runs
              (prompt_id, prompt_version_id, matrix_batch_id, dataset_id, model, generator_model, generator_prompt_id, generator_prompt_version_id, generator_field_visibility, judge_field_visibility, judge_input_max_chars, use_generator, created_by, run_scope, concurrency, retry_count, reasoning_effort, status, total_cases, testable_cases, actual_run_cases, skipped_cases, skipped_summary, name)
@@ -525,33 +524,33 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               pId,
               pvId || null,
               matrixBatchId,
-              modelRun.dataset_id,
-              modelRun.model,
-              modelRun.generator_model,
-              modelRun.generator_prompt_id,
-              modelRun.generator_prompt_version_id,
-              modelRun.generator_field_visibility ? JSON.stringify(modelRun.generator_field_visibility) : null,
-              modelRun.judge_field_visibility ? JSON.stringify(modelRun.judge_field_visibility) : null,
-              modelRun.judge_input_max_chars,
-              modelRun.use_generator,
+              cloneSource.dataset_id,
+              targetModel,
+              cloneSource.generator_model,
+              cloneSource.generator_prompt_id,
+              cloneSource.generator_prompt_version_id,
+              cloneSource.generator_field_visibility ? JSON.stringify(cloneSource.generator_field_visibility) : null,
+              cloneSource.judge_field_visibility ? JSON.stringify(cloneSource.judge_field_visibility) : null,
+              cloneSource.judge_input_max_chars,
+              cloneSource.use_generator,
               actorId, // 运行人 = 实际执行追加的操作人（不是原 run 创建人）
-              modelRun.run_scope,
-              modelRun.concurrency,
-              modelRun.retry_count,
-              modelRun.reasoning_effort,
-              modelRun.total_cases,
-              modelRun.testable_cases,
-              modelRun.skipped_cases,
-              modelRun.skipped_summary ? JSON.stringify(modelRun.skipped_summary) : '{}',
-              modelRun.name
+              cloneSource.run_scope,
+              cloneSource.concurrency,
+              cloneSource.retry_count,
+              cloneSource.reasoning_effort,
+              cloneSource.total_cases,
+              cloneSource.testable_cases,
+              cloneSource.skipped_cases,
+              cloneSource.skipped_summary ? JSON.stringify(cloneSource.skipped_summary) : '{}',
+              cloneSource.name
             ]
           );
 
           if (!newRun) continue;
           const newRunId = String(newRun.id);
 
-          // 4.2 批量插入并复用该模型自己的 generator_output 和 manual_verdict
-          for (const ti of items) {
+          // 4.2 批量插入并克隆基准 run 的 generator_output 和 manual_verdict（生成模型不会被重新调用）
+          for (const ti of sourceItems) {
             await query(
               `insert into jotl97ayswo1_evaluation_run_items
                (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment)
@@ -574,25 +573,25 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             promptId: pId,
             promptVersionId: pvId || null,
             matrixBatchId: matrixBatchId,
-            datasetId: String(modelRun.dataset_id),
-            model: String(modelRun.model),
-            generatorModel: modelRun.generator_model ? String(modelRun.generator_model) : '',
-            generatorPromptId: modelRun.generator_prompt_id ? String(modelRun.generator_prompt_id) : null,
-            generatorPromptVersionId: modelRun.generator_prompt_version_id ? String(modelRun.generator_prompt_version_id) : null,
+            datasetId: String(cloneSource.dataset_id),
+            model: String(targetModel),
+            generatorModel: cloneSource.generator_model ? String(cloneSource.generator_model) : '',
+            generatorPromptId: cloneSource.generator_prompt_id ? String(cloneSource.generator_prompt_id) : null,
+            generatorPromptVersionId: cloneSource.generator_prompt_version_id ? String(cloneSource.generator_prompt_version_id) : null,
             generatorSystemPrompt,
-            generatorFieldVisibility: normalizeGeneratorFieldVisibility(modelRun.generator_field_visibility),
-            judgeFieldVisibility: normalizeJudgeFieldVisibility(modelRun.judge_field_visibility),
-            judgeInputMaxChars: normalizeJudgeInputMaxChars(modelRun.judge_input_max_chars),
-            useGenerator: normalizeUseGenerator(modelRun.use_generator),
+            generatorFieldVisibility: normalizeGeneratorFieldVisibility(cloneSource.generator_field_visibility),
+            judgeFieldVisibility: normalizeJudgeFieldVisibility(cloneSource.judge_field_visibility),
+            judgeInputMaxChars: normalizeJudgeInputMaxChars(cloneSource.judge_input_max_chars),
+            useGenerator: normalizeUseGenerator(cloneSource.use_generator),
             systemPrompt,
             createdBy: actorId, // 运行人 = 实际执行追加的操作人
-            runScope: modelRun.run_scope as any,
-            concurrency: Number(modelRun.concurrency),
-            retryCount: Number(modelRun.retry_count),
-            reasoningEffort: modelRun.reasoning_effort as any,
+            runScope: cloneSource.run_scope as any,
+            concurrency: Number(cloneSource.concurrency),
+            retryCount: Number(cloneSource.retry_count),
+            reasoningEffort: cloneSource.reasoning_effort as any,
           };
 
-          void processEvaluationRun(newRunId, input, cases).catch((error) => {
+          void processEvaluationRun(newRunId, input, sourceCases).catch((error) => {
             console.error('[evaluation-run] background append-prompt processing failed', error);
           });
         }

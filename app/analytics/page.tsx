@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus } from 'lucide-react';
+import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus, Anchor, Loader2 } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
@@ -54,6 +54,8 @@ type RunRow = {
   manualMatched: number;
   manualMismatched: number;
   manualAccuracy: number | null;
+  /** 批次基准运行：追加评测（Judge / 裁判调优）统一克隆它的生成数据与人工标注 */
+  isBaseline?: boolean;
   startedAt: string | null;
   finishedAt: string | null;
 };
@@ -384,7 +386,7 @@ export default function AnalyticsPage() {
         {data && visibleBatches.length > 0 ? (
           <div className="space-y-6">
             {pagedBatches.map((b, i) => (
-              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={i > 0} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onDeleteRun={(run) => setPendingRun(run)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} />
+              <BatchCard key={b.batchKey} batch={b} defaultCollapsed={i > 0} deleting={deletingKey === b.batchKey} onDelete={() => setPendingBatch(b)} onDeleteRun={(run) => setPendingRun(run)} onRenameSuccess={load} onAppendClick={setAppendBatch} promptId={promptId} model={model} problemsOnly={problemsOnly} onBaselineChange={load} />
             ))}
             <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -524,7 +526,7 @@ function ResultBreakdown({ run }: { run: RunRow }) {
 // 单个批次卡片：批次头 + 两种视图
 // - 按 Case（默认）：单个 case 为行，横向铺开各维度是否通过（回答「这个 case 在哪些维度上有问题」）
 // - 按维度：维度（Prompt × 模型）为行，看该维度的整体通过率
-function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDeleteRun, onRenameSuccess, onAppendClick, promptId = '', model = '', problemsOnly = false }: { batch: Batch; defaultCollapsed?: boolean; deleting: boolean; onDelete: () => void; onDeleteRun: (run: RunRow) => void; onRenameSuccess?: () => void; onAppendClick: (batch: Batch) => void; promptId?: string; model?: string; problemsOnly?: boolean }) {
+function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDeleteRun, onRenameSuccess, onAppendClick, promptId = '', model = '', problemsOnly = false, onBaselineChange }: { batch: Batch; defaultCollapsed?: boolean; deleting: boolean; onDelete: () => void; onDeleteRun: (run: RunRow) => void; onRenameSuccess?: () => void; onAppendClick: (batch: Batch) => void; promptId?: string; model?: string; problemsOnly?: boolean; onBaselineChange?: () => void }) {
   const isMatrix = batch.runCount > 1;
   // 卡片内容可折叠：只有最新一个批次默认展开，其余批次默认收起
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
@@ -599,6 +601,27 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
     }
     return Array.from(seen);
   }, [rows]);
+
+  // 「设为基准」：把该 run 标记为批次基准，追加评测（Judge / 裁判调优）统一克隆它的生成数据
+  const [settingBaseline, setSettingBaseline] = useState('');
+  const handleSetBaseline = async (run: RunRow) => {
+    if (settingBaseline) return;
+    setSettingBaseline(run.runId);
+    try {
+      const res = await fetch(`/api/run-batches/${batch.batchKey}/baseline`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runId: run.runId })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '设置基准失败');
+      onBaselineChange?.();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '设置基准失败');
+    } finally {
+      setSettingBaseline('');
+    }
+  };
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -746,6 +769,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
               <th className="px-5 py-3 text-right">通过率 / 判定分布</th>
               <th className="px-5 py-3 text-right">评测模型准确率</th>
               <th className="px-5 py-3 text-right">评测次数</th>
+              <th className="px-5 py-3 text-center" title="基准运行 = 追加评测（Judge / 裁判调优）统一克隆它的生成数据与人工标注">基准</th>
               <th className="sticky right-0 bg-white px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10">操作</th>
             </tr>
           </thead>
@@ -806,6 +830,27 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                       )}
                     </td>
                     <td className="px-5 py-3 text-right text-slate-500 tabular-nums">{r.actualCases}</td>
+                    {/* 基准列：追加评测统一克隆基准 run 的生成数据；已是基准显示徽标，否则给「设为基准」按钮 */}
+                    <td className="px-5 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                      {r.isBaseline ? (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 border border-emerald-200"
+                          title="基准运行：追加评测（Judge / 裁判调优）将克隆本次运行的生成结果与人工标注"
+                        >
+                          <Anchor className="h-3 w-3" />基准
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() => handleSetBaseline(r)}
+                          disabled={settingBaseline !== ''}
+                          title="设为基准：追加评测（Judge / 裁判调优）将克隆本次运行的生成结果与人工标注，生成模型不会被重新调用"
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-500 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50"
+                        >
+                          {settingBaseline === r.runId ? <Loader2 className="h-3 w-3 animate-spin" /> : <Anchor className="h-3 w-3" />}
+                          设为基准
+                        </button>
+                      )}
+                    </td>
                     <td className={`sticky right-0 px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10 ${isOpen ? 'bg-blue-50' : 'bg-white group-hover:bg-slate-50'}`}>
                       <div className="inline-flex items-center justify-end gap-1.5 w-full">
                         <Link
@@ -830,7 +875,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                   {isOpen ? (
                     <tr className="border-b border-slate-50 bg-slate-50/40">
                       <td className="px-2 py-4" />
-                      <td colSpan={7} className="px-5 py-4">
+                      <td colSpan={8} className="px-5 py-4">
                         <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">结果构成（1 / 0 / -1 / / / !；`/` 与 `!` 的原因明细悬浮对应列表列可看）</div>
                         <ResultBreakdown run={r} />
                       </td>

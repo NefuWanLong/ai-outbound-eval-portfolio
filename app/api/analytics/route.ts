@@ -61,6 +61,7 @@ export async function GET(request: Request) {
               r.actual_run_cases,
               r.created_by,
               m.display_name as creator_display_name,
+              r.is_baseline,
               r.started_at,
               r.finished_at
        from jotl97ayswo1_evaluation_runs r
@@ -133,6 +134,8 @@ export async function GET(request: Request) {
       manualMatched: number;
       manualMismatched: number;
       manualAccuracy: number | null;
+      /** 批次基准运行：追加评测克隆它的生成数据与人工标注 */
+      isBaseline: boolean;
       startedAt: string | null;
       finishedAt: string | null;
     };
@@ -201,6 +204,7 @@ export async function GET(request: Request) {
         manualMatched: stats.manualMatchedCases,
         manualMismatched: stats.manualMismatchedCases,
         manualAccuracy: stats.manualAccuracy,
+        isBaseline: row.is_baseline === true,
         startedAt: row.started_at ? String(row.started_at) : null,
         finishedAt: row.finished_at ? String(row.finished_at) : null,
       });

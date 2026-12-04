@@ -211,6 +211,8 @@ create table if not exists jotl97ayswo1_evaluation_runs (
   manual_mismatched_cases integer not null default 0,
   manual_accuracy numeric,
   skipped_summary jsonb not null default '{}'::jsonb,
+  -- baseline run of the batch: append-evaluation clones generator outputs and manual verdicts from it
+  is_baseline boolean not null default false,
   started_at timestamptz not null default now(),
   finished_at timestamptz
 );
