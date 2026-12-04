@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { X, Loader2, Search, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
+import { X, Loader2, Search, ChevronDown, ChevronRight, RotateCcw, Check } from 'lucide-react';
 import {
   DEFAULT_JUDGE_FIELD_VISIBILITY,
   JUDGE_FIELD_VISIBILITY_META,
@@ -497,28 +497,31 @@ export default function AppendModal({
                   该批次还没有设置基准运行，将自动使用明细最多的一次运行作为克隆来源；建议先在结果汇总里「设为基准」。
                 </div>
               )}
-              <div className="flex flex-col gap-1.5 mt-1">
+              {/* 模型选择用 chip 快捷按钮横向排列：逐行平铺时模型一多就把下方 Prompt 列表挤出弹窗可视区 */}
+              <div className="flex flex-wrap gap-1.5 mt-1">
                 {promptModelOptions.length === 0 && (
                   <div className="text-xs text-blue-700/70">该批次还没有任何已评测的模型。</div>
                 )}
-                {promptModelOptions.map(model => (
-                  <div key={model} className="flex items-center gap-2 bg-white px-2.5 py-1.5 rounded border border-blue-200 shadow-sm">
-                    <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
-                      <input
-                        type="checkbox"
-                        className="rounded border-blue-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
-                        checked={selectedPromptModels.has(model)}
-                        onChange={(e) => {
-                          const next = new Set(selectedPromptModels);
-                          if (e.target.checked) next.add(model);
-                          else next.delete(model);
-                          setSelectedPromptModels(next);
-                        }}
-                      />
-                      <span className="text-blue-900 font-medium truncate">{model}</span>
-                    </label>
-                  </div>
-                ))}
+                {promptModelOptions.map(model => {
+                  const picked = selectedPromptModels.has(model);
+                  return (
+                    <button
+                      key={model}
+                      type="button"
+                      title={model}
+                      onClick={() => {
+                        const next = new Set(selectedPromptModels);
+                        if (picked) next.delete(model);
+                        else next.add(model);
+                        setSelectedPromptModels(next);
+                      }}
+                      className={`flex max-w-full items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${picked ? 'border-blue-500 bg-blue-600 text-white shadow-sm' : 'border-blue-200 bg-white text-blue-900 hover:border-blue-400'}`}
+                    >
+                      {picked && <Check className="h-3 w-3 shrink-0" />}
+                      <span className="truncate">{model}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
