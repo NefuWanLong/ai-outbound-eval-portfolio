@@ -474,15 +474,16 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
 
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <h3 className="mb-3 font-bold">对话上下文</h3>
-      <div className="space-y-3">
+      <div className="space-y-2">
         {messages.length === 0 && <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">这个 case 没有对话消息。</div>}
         {messages.map((message, index) => {
           const meta = roleMeta(message, 'input');
           const isAI = String(message.role || 'user').toLowerCase() === 'assistant';
-          return <div key={`msg-${index}`} className={`flex ${isAI ? 'justify-end' : 'justify-start'}`}>
-            <article className={`min-w-0 max-w-[85%] rounded-xl border p-4 ${isAI ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-slate-50'}`}>
-              <div className={`mb-2 flex flex-wrap items-center gap-2 ${isAI ? 'justify-end' : ''}`}><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-xs font-bold text-slate-400">#{index + 1}</span></div>
-              <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{messageText(message.content)}</pre>
+          // 聊天式布局：AI 轮次靠左，用户轮次靠右；气泡收窄内边距与行距，整体更紧凑
+          return <div key={`msg-${index}`} className={`flex ${isAI ? 'justify-start' : 'justify-end'}`}>
+            <article className={`min-w-0 max-w-[78%] rounded-xl border px-3 py-2 ${isAI ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-slate-50'}`}>
+              <div className={`mb-1 flex flex-wrap items-center gap-1.5 ${isAI ? '' : 'justify-end'}`}><Badge tone={meta.tone}>{meta.label}</Badge><span className="font-mono text-[11px] font-bold text-slate-400">#{index + 1}</span></div>
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-slate-800">{messageText(message.content)}</pre>
             </article>
           </div>;
         })}
