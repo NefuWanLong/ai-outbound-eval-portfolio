@@ -148,6 +148,10 @@ export async function GET(request: Request) {
       manualMatched: number;
       manualMismatched: number;
       manualAccuracy: number | null;
+      /** 人工核验后通过率：已核验用人工结论、未核验沿用 AI 判定，再按 1/(1+0) 计算 */
+      manualAdjustedPassRate: number | null;
+      /** 参与人工核验后通过率的 case 数（分母） */
+      manualAdjustedDecisive: number;
       /** 批次基准运行：追加评测克隆它的生成数据与人工标注 */
       isBaseline: boolean;
       startedAt: string | null;
@@ -221,6 +225,8 @@ export async function GET(request: Request) {
         manualMatched: stats.manualMatchedCases,
         manualMismatched: stats.manualMismatchedCases,
         manualAccuracy: stats.manualAccuracy,
+        manualAdjustedPassRate: stats.manualAdjustedPassRate,
+        manualAdjustedDecisive: stats.manualAdjustedDecisiveCases,
         isBaseline: row.is_baseline === true,
         startedAt: row.started_at ? String(row.started_at) : null,
         finishedAt: row.finished_at ? String(row.finished_at) : null,

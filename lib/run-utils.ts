@@ -2276,11 +2276,17 @@ export function summarizeRunItems(rows: Record<string, unknown>[], ctx?: RunItem
   manualMatchedCases: number;
   manualMismatchedCases: number;
   manualAccuracy: number | null;
+  /** 人工核验后通过率：已核验 case 用人工结论作最终判定，未核验沿用 AI 判定，再按 1/(1+0) 计算 */
+  manualAdjustedPassRate: number | null;
+  /** 参与人工核验后通过率计算的 case 数（分母 = 纠偏后判定为 1/0 的 case 数） */
+  manualAdjustedDecisiveCases: number;
 } {
   let matched = 0;
   let mismatched = 0;
   let manualMatched = 0;
   let manualMismatched = 0;
+  let manualAdjustedMatched = 0;
+  let manualAdjustedMismatched = 0;
   let undecided = 0;
   let judgeUnscorable = 0;
   let noEvalTarget = 0;
@@ -2324,6 +2330,15 @@ export function summarizeRunItems(rows: Record<string, unknown>[], ctx?: RunItem
         }
       }
     }
+
+    // 人工核验后通过率：已核验 case 用人工结论纠偏 AI 判定，未核验沿用 AI 判定。
+    // 只有纠偏后的最终判定落在 1/0 才计入分母，与「通过率」口径一致（-1、/、! 不参与）。
+    const finalCode =
+      row.manual_verdict !== null && row.manual_verdict !== undefined
+        ? coerceVerdictCode(row.manual_verdict)
+        : aiRes.code;
+    if (finalCode === '1') manualAdjustedMatched += 1;
+    else if (finalCode === '0') manualAdjustedMismatched += 1;
   }
   const decisive = matched + mismatched;
   const manualDecisive = manualMatched + manualMismatched;
@@ -2351,6 +2366,11 @@ export function summarizeRunItems(rows: Record<string, unknown>[], ctx?: RunItem
     manualMatchedCases: manualMatched,
     manualMismatchedCases: manualMismatched,
     manualAccuracy: manualDecisive > 0 ? manualMatched / manualDecisive : null,
+    manualAdjustedPassRate:
+      manualAdjustedMatched + manualAdjustedMismatched > 0
+        ? manualAdjustedMatched / (manualAdjustedMatched + manualAdjustedMismatched)
+        : null,
+    manualAdjustedDecisiveCases: manualAdjustedMatched + manualAdjustedMismatched,
   };
 }
 

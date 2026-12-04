@@ -54,6 +54,10 @@ type RunRow = {
   manualMatched: number;
   manualMismatched: number;
   manualAccuracy: number | null;
+  /** 人工核验后通过率：已核验 case 用人工结论、未核验沿用 AI 判定，再按 1/(1+0) 计算 */
+  manualAdjustedPassRate: number | null;
+  /** 参与人工核验后通过率的 case 数（分母） */
+  manualAdjustedDecisive: number;
   /** 批次基准运行：追加评测（Judge / 裁判调优）统一克隆它的生成数据与人工标注 */
   isBaseline?: boolean;
   startedAt: string | null;
@@ -840,6 +844,7 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
               <th className="px-5 py-3">运行人</th>
               <th className="px-5 py-3 text-right">通过率 / 判定分布</th>
               <th className="px-5 py-3 text-right">评测模型准确率</th>
+              <th className="px-5 py-3 text-right" title="人工核验后的真实通过率：已人工核验的 case 用核验结论作最终判定，未核验的沿用 AI 评审判定，再按 通过/(通过+不通过) 计算">人工核验后通过率</th>
               <th className="px-5 py-3 text-right">评测次数</th>
               <th className="px-5 py-3 text-center" title="基准运行 = 追加评测（Judge / 裁判调优）统一克隆它的生成数据与人工标注">基准</th>
               <th className={`sticky right-0 px-5 py-3 text-right shadow-[-4px_0_12px_rgba(0,0,0,0.05)] z-10 ${stickyBgBase}`}>操作</th>
@@ -896,6 +901,21 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
                       {r.manualAccuracy !== null ? (
                         <div className="flex items-center justify-end" title="评测模型判定准确率（已核验 cases 一致率）">
                           <span className="rounded bg-blue-50 text-blue-600 font-semibold px-2 py-0.5 text-xs">{formatAccuracy(r.manualAccuracy)}</span>
+                        </div>
+                      ) : (
+                        <span className="text-slate-300">-</span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      {r.manualAdjustedDecisive > 0 ? (
+                        <div
+                          className="flex items-center justify-end gap-1"
+                          title={`人工核验后通过率（分母 ${r.manualAdjustedDecisive} 个 case）：已人工核验的 case 用核验结论作最终判定，未核验的沿用 AI 评审判定`}
+                        >
+                          <span className={`font-semibold tabular-nums ${accuracyTone(r.manualAdjustedPassRate)}`}>{formatAccuracy(r.manualAdjustedPassRate)}</span>
+                          {r.manualAccuracy !== null && (
+                            <span className="rounded bg-emerald-50 px-1 py-0.5 text-[10px] font-bold text-emerald-600" title="该 run 已经过人工核验纠偏">核</span>
+                          )}
                         </div>
                       ) : (
                         <span className="text-slate-300">-</span>
