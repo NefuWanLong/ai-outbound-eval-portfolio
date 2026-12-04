@@ -746,7 +746,7 @@ export default function ModelsConfigPage() {
                       value={newEpKey}
                       onChange={(e) => setNewEpKey(e.target.value)}
                       disabled={!canEdit}
-                      placeholder="sk-..."
+                      placeholder="留空 = 不带 Key 调用（内部网关可留空）"
                       className={`${inputCls} pr-10 font-mono`}
                     />
                     <button
@@ -769,7 +769,7 @@ export default function ModelsConfigPage() {
                 </button>
               </div>
               <p className="mt-2 text-[11px] text-slate-400">
-                地址可省略 /v1 后缀（自动补全），也可直接填完整端点（…/chat/completions）。Key 只保存在服务端数据库，不会下发到浏览器。
+                地址可省略 /v1 后缀（自动补全），也可直接填完整端点（…/chat/completions）。API Key 可留空——内部模型（nlp.zhenguanyu.com）仅凭地址即可调用，留空时请求不带鉴权头；Key 只保存在服务端数据库，不会下发到浏览器。
               </p>
             </div>
 
@@ -849,7 +849,7 @@ export default function ModelsConfigPage() {
                                   ? `已保存 ${ep.apiKeyMasked}（留空不变）`
                                   : settings?.defaultKeyFromEnv && ep.isDefault
                                     ? '使用环境变量 Key（MODEL_API_KEY）'
-                                    : '未配置 Key'
+                                    : '可留空（内部网关仅凭地址调用）'
                               }
                               className={`${inlineInputCls} min-w-[220px] font-mono`}
                             />

@@ -1,70 +1,91 @@
 -- Seed the dedicated "internal model" API endpoint into model settings.
 --
--- Target endpoint (POST /v1/chat/completions compatible OpenAI-style gateway):
+-- Target endpoint (OpenAI-compatible gateway):
 --   base URL: http://nlp.zhenguanyu.com/api/nlp-llm-aicall-vision-server/v1
---   model:    YunVLM-27B-Wka-V23 (auto-discovered by GET /models on the preview
---             environment; mounted into the manual list below so that the
---             gateway router hits this endpoint by manual match instead of
---             falling back to the default endpoint).
+--   model:    YunVLM-27B-Wka-V23
 --
--- The API key is NOT embedded here (secrets must not live in the repo).
--- At execution time the key is copied from an existing endpoint on the SAME
--- nlp.zhenguanyu.com domain (already verified to work against this service).
--- If no such key exists yet (fresh database) the endpoint is still seeded but
--- with an empty key; an admin can paste the key on the /models settings page.
+-- The internal gateway does NOT require an API key: requests without an
+-- Authorization header are accepted (verified against /models and
+-- /chat/completions). The endpoint is therefore seeded with an EMPTY key;
+-- an admin can still paste a key later on the /models settings page.
 --
--- Idempotent: re-running does not duplicate endpoints or models, does not
--- touch any other endpoint, and does NOT change which endpoint is default.
--- Data-only migration: no DDL, so full-schema.sql is unaffected.
+-- Two branches, depending on whether the endpoint list has ever been saved
+-- through the settings page (see lib/model-endpoints.ts):
+--   * api_endpoints non-empty  → it is the single source of truth: append the
+--     endpoint object directly (skip if the baseUrl already exists).
+--   * api_endpoints empty/'[]' → the list must stay untouched: the read side
+--     lazily projects the legacy columns (base_url/api_key/custom_models)
+--     into endpoints, and materializing a partial list here would drop the
+--     existing default endpoint. Instead, seed the model into custom_models
+--     with its own baseUrl; the legacy projection then groups it into a
+--     dedicated endpoint automatically (same semantics as the app code).
+--
+-- Idempotent: re-running inserts nothing twice and does not change which
+-- endpoint is default. Data-only migration: no DDL, so full-schema.sql is
+-- unaffected.
 
--- Guard: only run when the api_endpoints column exists (created by
--- 20261125130000_model_api_endpoints.sql, which sorts before this file).
 do $$
-declare
-  src_key text;
 begin
+  -- Guard: only run when the api_endpoints column exists (created by
+  -- 20261125130000_model_api_endpoints.sql, which sorts before this file).
   if not exists (
     select 1 from information_schema.columns
     where table_name = 'jotl97ayswo1_model_settings' and column_name = 'api_endpoints'
   ) then
-    return; -- column not present yet; nothing to seed into
+    return;
   end if;
 
-  -- Copy the key from a same-domain endpoint at execution time (never store
-  -- the literal key in this repo).
-  select coalesce((e->>'apiKey'), '')
-    into src_key
-    from jotl97ayswo1_model_settings ms,
-         jsonb_array_elements(ms.api_endpoints) e
-    where ms.key = 'default'
-      and (e->>'baseUrl') like '%nlp.zhenguanyu.com%'
-      and coalesce(e->>'apiKey', '') <> ''
-    limit 1;
-
   -- Row may not exist yet on a fresh database; create the default row first.
-  insert into jotl97ayswo1_model_settings (key, base_url, api_key, api_endpoints)
-  values ('default', '', '', '[]'::jsonb)
+  insert into jotl97ayswo1_model_settings (key, base_url, api_key, custom_models, api_endpoints)
+  values ('default', '', '', '[]'::jsonb, '[]'::jsonb)
   on conflict (key) do nothing;
 
-  -- Seed the endpoint if absent.
-  if not exists (
-    select 1
-    from jotl97ayswo1_model_settings ms,
-         jsonb_array_elements(ms.api_endpoints) e
+  if exists (
+    select 1 from jotl97ayswo1_model_settings ms
     where ms.key = 'default'
-      and (e->>'baseUrl') = 'http://nlp.zhenguanyu.com/api/nlp-llm-aicall-vision-server/v1'
+      and ms.api_endpoints is not null
+      and jsonb_typeof(ms.api_endpoints) = 'array'
+      and jsonb_array_length(ms.api_endpoints) > 0
   ) then
-    update jotl97ayswo1_model_settings ms
-      set api_endpoints = ms.api_endpoints || jsonb_build_object(
-            'id', 'ep-internal-aicall',
-            'name', 'nlp.zhenguanyu.com/api/nlp-llm-aicall-vision-server',
-            'baseUrl', 'http://nlp.zhenguanyu.com/api/nlp-llm-aicall-vision-server/v1',
-            'apiKey', src_key,
-            'models', jsonb_build_array(jsonb_build_object('id', 'YunVLM-27B-Wka-V23')),
-            'rateLimitTier', 'dedicated'
-          ),
-          updated_at = now()
-      where ms.key = 'default';
+    -- Endpoint list already saved through the settings page → append there.
+    if not exists (
+      select 1
+      from jotl97ayswo1_model_settings ms,
+           jsonb_array_elements(ms.api_endpoints) e
+      where ms.key = 'default'
+        and (e->>'baseUrl') = 'http://nlp.zhenguanyu.com/api/nlp-llm-aicall-vision-server/v1'
+    ) then
+      update jotl97ayswo1_model_settings ms
+        set api_endpoints = ms.api_endpoints || jsonb_build_object(
+              'id', 'ep-internal-aicall',
+              'name', 'nlp.zhenguanyu.com/api/nlp-llm-aicall-vision-server',
+              'baseUrl', 'http://nlp.zhenguanyu.com/api/nlp-llm-aicall-vision-server/v1',
+              'apiKey', '',
+              'models', jsonb_build_array(jsonb_build_object('id', 'YunVLM-27B-Wka-V23')),
+              'rateLimitTier', 'dedicated'
+            ),
+            updated_at = now()
+        where ms.key = 'default';
+    end if;
+  else
+    -- Endpoint list never saved → seed through the legacy columns so the
+    -- read-side lazy projection picks it up (a custom model carrying its own
+    -- baseUrl lands in a dedicated endpoint with that model in its list).
+    if not exists (
+      select 1
+      from jotl97ayswo1_model_settings ms,
+           jsonb_array_elements(ms.custom_models) m
+      where ms.key = 'default'
+        and (m->>'id') = 'YunVLM-27B-Wka-V23'
+    ) then
+      update jotl97ayswo1_model_settings ms
+        set custom_models = ms.custom_models || jsonb_build_object(
+              'id', 'YunVLM-27B-Wka-V23',
+              'baseUrl', 'http://nlp.zhenguanyu.com/api/nlp-llm-aicall-vision-server/v1'
+            ),
+            updated_at = now()
+        where ms.key = 'default';
+    end if;
   end if;
 end;
 $$;

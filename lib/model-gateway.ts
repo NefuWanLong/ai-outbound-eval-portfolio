@@ -266,18 +266,14 @@ export async function resolveEndpointForModel(model: string): Promise<ResolvedMo
 
 /**
  * 按模型解析调用配置。默认接入点没有 Key 时用 env 的 Key 兜底
- * （env-only 部署 / 旧库从未保存过 Key 的场景）；非默认接入点必须显式配 Key。
+ * （env-only 部署 / 旧库从未保存过 Key 的场景）。
+ * Key 允许为空：内部网关（如 nlp-llm-*-vision-server）仅凭地址即可调用，
+ * 空 Key 的请求不带 Authorization 头（见 requestCompletion）。
  */
 async function resolveApiConfigForModel(model: string): Promise<{ baseUrl: string; apiKey: string; dedicated: boolean; endpoint: ModelApiEndpoint }> {
   const settings = await loadModelApiSettings();
   const { endpoint } = pickEndpointForModel(settings.endpoints, model);
   const apiKey = effectiveEndpointApiKey(endpoint);
-  if (!apiKey) {
-    const where = endpoint.isDefault
-      ? `请到「模型配置」页为接入点「${endpoint.name}」填写 API Key（或在环境变量 MODEL_API_KEY 中配置）`
-      : `请到「模型配置」页为接入点「${endpoint.name}」填写 API Key`;
-    throw new Error(`模型 ${model} 归属的接入点未配置 API Key：${where}`);
-  }
   return { baseUrl: endpoint.baseUrl, apiKey, dedicated: endpoint.rateLimitTier === 'dedicated', endpoint };
 }
 
@@ -435,16 +431,12 @@ function effectiveEndpointApiKey(endpoint: ModelApiEndpoint): string {
   return endpoint.apiKey || (endpoint.isDefault ? (process.env.MODEL_API_KEY || '').trim() : '');
 }
 
-/** 从一个接入点 GET /models 拉取模型（OpenAI 兼容返回 { data: [...] }） */
+/** 从一个接入点 GET /models 拉取模型（OpenAI 兼容返回 { data: [...] }；Key 为空的内部网关允许匿名发现） */
 async function fetchDiscoveredModels(endpoint: ModelApiEndpoint): Promise<AvailableModel[]> {
   const apiKey = effectiveEndpointApiKey(endpoint);
-  if (!apiKey) {
-    throw new Error('接入点未配置 API Key');
-  }
-  const response = await fetchWithTimeout(`${endpoint.baseUrl}/models`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${apiKey}` },
-  });
+  const headers: Record<string, string> = {};
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const response = await fetchWithTimeout(`${endpoint.baseUrl}/models`, { method: 'GET', headers });
   if (!response.ok) {
     const errorText = await readError(response);
     throw new Error(`模型列表接口 ${response.status}: ${errorText.slice(0, 400)}`);
@@ -587,15 +579,15 @@ export async function testModelConnection(override?: {
     baseUrl = normalizeBaseUrl(override?.baseUrl !== undefined ? override.baseUrl : saved.baseUrl);
     apiKey = override?.apiKey !== undefined ? override.apiKey.trim() : savedKey;
 
-    if (!apiKey) {
-      return { ok: false, error: 'API Key 为空，无法测试连接' };
-    }
+    // Key 允许为空：内部网关仅凭地址即可调用，空 Key 走匿名探测（headers 不带 Authorization）
 
     // 1) 优先测 /models（OpenAI 兼容网关的标准能力）
     const modelsUrl = `${baseUrl}/models`;
+    const modelsHeaders: Record<string, string> = {};
+    if (apiKey) modelsHeaders.Authorization = `Bearer ${apiKey}`;
     const response = await fetchWithTimeout(
       modelsUrl,
-      { method: 'GET', headers: { Authorization: `Bearer ${apiKey}` } },
+      { method: 'GET', headers: modelsHeaders },
       TEST_TIMEOUT_MS
     );
     if (response.ok) {
@@ -626,7 +618,7 @@ export async function testModelConnection(override?: {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
           },
           // 故意不带有效模型 ID：只验证端点与鉴权是否可达，正常会返回 200 / 400 / 422
           body: JSON.stringify({
@@ -695,7 +687,9 @@ async function requestCompletion(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
+      // Key 允许为空（内部网关仅凭地址调用）：无 Key 时不发 Authorization 头，
+      // 避免 `Bearer ` 空凭据被严格网关误判为无效鉴权
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
     body: JSON.stringify({
       model,
