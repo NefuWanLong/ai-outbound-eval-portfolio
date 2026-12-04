@@ -57,6 +57,8 @@ type Settings = {
   defaultKeyFromEnv: boolean;
   disabledModels: string[];
   modelCategories: Record<string, ModelCategory>;
+  /** 模型 ID → 自定义展示名（主要覆盖自动发现模型） */
+  modelDisplayNames: Record<string, string>;
 };
 
 const MODEL_CATEGORY_OPTIONS = [
@@ -118,7 +120,7 @@ export default function ModelsConfigPage() {
   const [newModelName, setNewModelName] = useState('');
   const [newModelEndpoint, setNewModelEndpoint] = useState('');
 
-  /** 正在行内编辑展示名的模型 id（null = 没有在编辑）。手动模型才可编辑 */
+  /** 正在行内编辑展示名的模型 id（null = 没有在编辑）。手动 / 自动发现模型都可编辑 */
   const [editingNameId, setEditingNameId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
 
@@ -146,6 +148,7 @@ export default function ModelsConfigPage() {
         defaultKeyFromEnv: Boolean(data.defaultKeyFromEnv),
         disabledModels: Array.isArray(data.disabledModels) ? data.disabledModels : [],
         modelCategories: data.modelCategories || {},
+        modelDisplayNames: data.modelDisplayNames || {},
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : '读取模型配置失败');
@@ -205,6 +208,7 @@ export default function ModelsConfigPage() {
       defaultKeyFromEnv: Boolean(data.defaultKeyFromEnv),
       disabledModels: Array.isArray(data.disabledModels) ? (data.disabledModels as string[]) : [],
       modelCategories: (data.modelCategories as Record<string, ModelCategory>) || {},
+      modelDisplayNames: (data.modelDisplayNames as Record<string, string>) || {},
     });
   }
 
@@ -387,22 +391,39 @@ export default function ModelsConfigPage() {
 
   function startEditName(modelId: string) {
     const owner = manualOwnerOf(modelId);
-    setNameDraft(owner?.models.find((m) => m.id === modelId)?.name || '');
+    const draft = owner?.models.find((m) => m.id === modelId)?.name || settings?.modelDisplayNames[modelId] || '';
+    setNameDraft(draft);
     setEditingNameId(modelId);
   }
 
   async function saveModelName(modelId: string) {
-    const owner = manualOwnerOf(modelId);
-    if (!owner) return;
     const draft = nameDraft.trim();
-    const next = owner.models.map((m) => (m.id === modelId ? (draft ? { id: modelId, name: draft } : { id: modelId }) : m));
-    const ok = await saveEndpointModels(
-      owner,
-      next,
+    const owner = manualOwnerOf(modelId);
+    if (owner) {
+      // 手动模型：展示名存接入点的手动清单（原有路径）
+      const next = owner.models.map((m) => (m.id === modelId ? (draft ? { id: modelId, name: draft } : { id: modelId }) : m));
+      const ok = await saveEndpointModels(
+        owner,
+        next,
+        draft ? `已将 ${modelId} 的展示名改为「${draft}」` : `已清除 ${modelId} 的展示名`,
+        `name:${modelId}`
+      );
+      if (ok) setEditingNameId(null);
+      return;
+    }
+    // 自动发现模型：不进手动清单（不影响路由归属），展示名存全局覆盖表
+    const payload: Record<string, unknown> = draft
+      ? { modelDisplayNames: { [modelId]: draft } }
+      : { modelDisplayNamesUnset: [modelId] };
+    const ok = await saveSettings(
+      payload,
       draft ? `已将 ${modelId} 的展示名改为「${draft}」` : `已清除 ${modelId} 的展示名`,
       `name:${modelId}`
     );
-    if (ok) setEditingNameId(null);
+    if (ok) {
+      await loadModels(true);
+      setEditingNameId(null);
+    }
   }
 
   async function moveModel(modelId: string, targetEndpointId: string) {
@@ -481,6 +502,10 @@ export default function ModelsConfigPage() {
   );
   const displayModels = [...models, ...manualOnlyRows];
 
+  // 各接入点已连通的模型数（自动发现 ∪ 手动清单；GET /models 拉取失败时状态列显示「连接失败」）
+  const connectedCount = (endpointId: string): number =>
+    displayModels.filter((m) => m.endpointId === endpointId).length;
+
   // 两步评测分组：生成模型（第一步跑 Case）/ 测试模型（第二步评审）。both 同时出现在两组。
   const generatorModels = displayModels.filter((item) => categoryAllows(categoryOf(item.id), 'generator'));
   const evalModels = displayModels.filter((item) => categoryAllows(categoryOf(item.id), 'eval'));
@@ -512,7 +537,7 @@ export default function ModelsConfigPage() {
                 <tr key={item.id} className={`border-b border-slate-100 ${hidden ? 'opacity-50' : ''}`}>
                   <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-800">{item.id}</td>
 
-                  {/* 展示名：只有手动模型可改（自动发现的展示名由模型 ID 推断） */}
+                  {/* 展示名：手动 / 自动发现模型都可改（自动发现模型的改名存全局覆盖表，不影响归属） */}
                   <td className="px-3 py-2.5">
                     {editingName ? (
                       <div className="flex items-center gap-1">
@@ -548,16 +573,14 @@ export default function ModelsConfigPage() {
                     ) : (
                       <div className="flex items-center gap-1.5">
                         <span>{item.name}</span>
-                        {isManual && (
-                          <button
-                            onClick={() => startEditName(item.id)}
-                            disabled={!canEdit}
-                            className="rounded p-1 text-slate-300 transition hover:bg-slate-100 hover:text-slate-500 disabled:opacity-50"
-                            title="修改展示名"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        <button
+                          onClick={() => startEditName(item.id)}
+                          disabled={!canEdit}
+                          className="rounded p-1 text-slate-300 transition hover:bg-slate-100 hover:text-slate-500 disabled:opacity-50"
+                          title="修改展示名"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     )}
                   </td>
@@ -876,15 +899,21 @@ export default function ModelsConfigPage() {
                             />
                           </td>
                           <td className="px-3 py-2.5">
-                            {ep.hasKey || (settings?.defaultKeyFromEnv && ep.isDefault) ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                {ep.hasKey ? '已配置 Key' : '环境变量 Key'}
+                            {fetchError ? (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 ring-1 ring-rose-200"
+                                title={fetchError}
+                              >
+                                <AlertTriangle className="h-3.5 w-3.5" />
+                                连接失败
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 ring-1 ring-rose-200">
-                                <XCircle className="h-3.5 w-3.5" />
-                                未配置 Key
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
+                                title={`自动发现 ${discoveredCount(ep.id)} 个 · 手动 ${ep.models.length} 个`}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                已连通 {connectedCount(ep.id)} 个模型
                               </span>
                             )}
                           </td>

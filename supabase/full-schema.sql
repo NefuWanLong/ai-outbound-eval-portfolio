@@ -331,6 +331,8 @@ create table if not exists jotl97ayswo1_model_settings (
   disabled_models jsonb not null default '[]'::jsonb,
   -- 模型分类：{ "model-xxx": "generator" | "eval" | "both" }，缺省 both（生成与测试均可用）
   model_categories jsonb not null default '{}'::jsonb,
+  -- 自动发现模型的展示名覆盖：{ "model-xxx": "自定义展示名" }，缺省按模型 ID 推断
+  model_display_names jsonb not null default '{}'::jsonb,
   -- API 接入点：[{ id, name, baseUrl, apiKey, models: [{ id, name? }], isDefault?, rateLimitTier?, autoCreated? }]
   -- '[]' = 尚未配置，应用层由 base_url / api_key / custom_models 投影。
   -- models = 该接入点的手动模型清单；可用模型 = 手动清单 ∪ GET /models 自动发现（手动同 id 优先）
@@ -344,6 +346,9 @@ on conflict (key) do nothing;
 
 -- 既有库升级：模型分类列（generator/eval/both）
 alter table jotl97ayswo1_model_settings add column if not exists model_categories jsonb not null default '{}'::jsonb;
+
+-- 既有库升级：自动发现模型的展示名覆盖列
+alter table jotl97ayswo1_model_settings add column if not exists model_display_names jsonb not null default '{}'::jsonb;
 
 -- 既有库升级：API 接入点列（只加列不搬数据，旧列保留）
 alter table jotl97ayswo1_model_settings add column if not exists api_endpoints jsonb not null default '[]'::jsonb;

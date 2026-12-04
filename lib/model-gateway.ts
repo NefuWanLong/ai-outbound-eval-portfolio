@@ -147,6 +147,8 @@ export type ModelApiSettings = {
   disabledModels: string[];
   /** 模型 ID → 分类；缺省 both */
   modelCategories: Record<string, ModelCategory>;
+  /** 模型 ID → 自定义展示名（主要是自动发现模型；手动模型同名也生效）。缺省按 ID 推断 */
+  modelDisplayNames: Record<string, string>;
 };
 
 const SETTINGS_CACHE_TTL_MS = 30_000;
@@ -167,6 +169,17 @@ function parseModelCategories(value: unknown): Record<string, ModelCategory> {
   return result;
 }
 
+function parseModelDisplayNames(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [id, name] of Object.entries(value as Record<string, unknown>)) {
+    const key = String(id).trim();
+    const display = String(name ?? '').trim();
+    if (key && display) result[key] = display;
+  }
+  return result;
+}
+
 /** 把 DB 行解析成生效配置：接入点列表见 endpointsFromRow（api_endpoints 非空取它，否则旧列投影） */
 export function settingsFromRow(row: Record<string, unknown> | null | undefined): ModelApiSettings {
   const endpoints = endpointsFromRow(row);
@@ -178,6 +191,7 @@ export function settingsFromRow(row: Record<string, unknown> | null | undefined)
     customModels: legacy.customModels,
     disabledModels: parseDisabledModels(row?.disabled_models),
     modelCategories: parseModelCategories(row?.model_categories),
+    modelDisplayNames: parseModelDisplayNames(row?.model_display_names),
   };
 }
 
@@ -188,7 +202,7 @@ async function loadModelApiSettings(force = false): Promise<ModelApiSettings> {
   let value: ModelApiSettings;
   try {
     const row = await queryOne<Record<string, unknown>>(
-      `select base_url, api_key, custom_models, disabled_models, model_categories, api_endpoints
+      `select base_url, api_key, custom_models, disabled_models, model_categories, model_display_names, api_endpoints
          from jotl97ayswo1_model_settings where key = 'default'`
     );
     value = settingsFromRow(row);
@@ -460,6 +474,8 @@ export async function listAvailableModels(force = false, includeDisabled = false
   const settings = await loadModelApiSettings(force);
   const disabled = new Set(settings.disabledModels);
   const categories = settings.modelCategories;
+  // 管理员自定义展示名（主要给自动发现模型用；手动模型同名也生效）
+  const displayNames = settings.modelDisplayNames;
 
   const fresh = !force && modelsCache && Date.now() - modelsCache.at < MODELS_CACHE_TTL_MS;
   const byEndpoint = new Map<string, { models: AvailableModel[]; error: EndpointModelsError | null }>();
@@ -494,7 +510,7 @@ export async function listAvailableModels(force = false, includeDisabled = false
     for (const item of endpoint.models) {
       mergedMap.set(item.id, {
         id: item.id,
-        name: item.name?.trim() || displayModelName(item.id),
+        name: displayNames[item.id]?.trim() || item.name?.trim() || displayModelName(item.id),
         ownedBy: 'manual',
         contextWindow: null,
         maxOutputTokens: null,
@@ -506,7 +522,9 @@ export async function listAvailableModels(force = false, includeDisabled = false
   }
   for (const endpoint of settings.endpoints) {
     for (const item of byEndpoint.get(endpoint.id)?.models ?? []) {
-      if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
+      if (!mergedMap.has(item.id)) {
+        mergedMap.set(item.id, { ...item, name: displayNames[item.id]?.trim() || item.name });
+      }
     }
   }
 
@@ -514,6 +532,7 @@ export async function listAvailableModels(force = false, includeDisabled = false
     .filter((item) => includeDisabled || !disabled.has(item.id))
     .map((item) => ({
       ...item,
+      name: displayNames[item.id]?.trim() || item.name,
       category: categories[item.id] || DEFAULT_MODEL_CATEGORY,
       ...(includeDisabled ? { disabled: disabled.has(item.id) } : {}),
     }))

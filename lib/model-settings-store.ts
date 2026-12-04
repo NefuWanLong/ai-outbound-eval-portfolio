@@ -27,6 +27,7 @@ type SettingsRow = {
   custom_models: unknown;
   disabled_models: unknown;
   model_categories: unknown;
+  model_display_names: unknown;
   api_endpoints: unknown;
 };
 
@@ -41,7 +42,7 @@ export async function upsertModelSettings(params: UpsertModelSettingsParams): Pr
     await client.query('begin');
     // 行锁持有到 commit：并发的写入在这里排队，合并不会被覆盖
     const locked = await client.query<SettingsRow>(
-      `select base_url, api_key, custom_models, disabled_models, model_categories, api_endpoints
+      `select base_url, api_key, custom_models, disabled_models, model_categories, model_display_names, api_endpoints
          from jotl97ayswo1_model_settings where key = 'default' for update`
     );
     const row = locked.rows[0] ?? null;
@@ -61,17 +62,28 @@ export async function upsertModelSettings(params: UpsertModelSettingsParams): Pr
     if (Array.isArray(params.modelCategoriesUnset)) {
       for (const key of params.modelCategoriesUnset) delete categories[key];
     }
+    // 自动发现模型的展示名覆盖：合并语义，同 modelCategories
+    const displayNames: Record<string, unknown> = {
+      ...((row?.model_display_names as Record<string, unknown> | null) ?? {}),
+    };
+    if (params.modelDisplayNames && typeof params.modelDisplayNames === 'object') {
+      for (const key of Object.keys(params.modelDisplayNames)) displayNames[key] = params.modelDisplayNames[key];
+    }
+    if (Array.isArray(params.modelDisplayNamesUnset)) {
+      for (const key of params.modelDisplayNamesUnset) delete displayNames[key];
+    }
 
     await client.query(
       `insert into jotl97ayswo1_model_settings
-         (key, base_url, api_key, custom_models, disabled_models, model_categories, api_endpoints, updated_at)
-       values ('default', $1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, now())
+         (key, base_url, api_key, custom_models, disabled_models, model_categories, model_display_names, api_endpoints, updated_at)
+       values ('default', $1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb, now())
        on conflict (key) do update set
          base_url = excluded.base_url,
          api_key = excluded.api_key,
          custom_models = excluded.custom_models,
          disabled_models = excluded.disabled_models,
          model_categories = excluded.model_categories,
+         model_display_names = excluded.model_display_names,
          api_endpoints = excluded.api_endpoints,
          updated_at = now()`,
       [
@@ -80,6 +92,7 @@ export async function upsertModelSettings(params: UpsertModelSettingsParams): Pr
         JSON.stringify(legacy.customModels),
         JSON.stringify(disabledModels),
         JSON.stringify(categories),
+        JSON.stringify(displayNames),
         JSON.stringify(endpoints),
       ]
     );

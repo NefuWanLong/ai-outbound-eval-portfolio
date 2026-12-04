@@ -27,6 +27,18 @@ function normalizeModelCategories(value: unknown): Record<string, ModelCategory>
   return result;
 }
 
+/** 展示名覆盖入参归一化：{ "model-id": "自定义展示名" }（值裁剪，空值丢弃） */
+function normalizeModelDisplayNames(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [id, name] of Object.entries(value as Record<string, unknown>)) {
+    const key = String(id).trim();
+    const display = String(name ?? '').trim();
+    if (key && display) result[key] = display;
+  }
+  return result;
+}
+
 /** 接入点对外形态：apiKey 永远脱敏，不下发明文 */
 type PublicEndpoint = {
   id: string;
@@ -96,6 +108,7 @@ async function publicSettings() {
     customModels: toPublicCustomModels(effective.customModels),
     disabledModels: effective.disabledModels,
     modelCategories: effective.modelCategories,
+    modelDisplayNames: effective.modelDisplayNames,
   };
 }
 
@@ -222,6 +235,11 @@ export async function PUT(request: Request) {
   const modelCategoriesUnset = Array.isArray(body.modelCategoriesUnset)
     ? body.modelCategoriesUnset.map((item: unknown) => String(item).trim()).filter(Boolean)
     : undefined;
+  // 自动发现模型展示名：不传 = 保持不变；传对象 = 合入（值空串 = 丢弃，要清除用 modelDisplayNamesUnset）
+  const modelDisplayNames = body.modelDisplayNames !== undefined ? normalizeModelDisplayNames(body.modelDisplayNames) : undefined;
+  const modelDisplayNamesUnset = Array.isArray(body.modelDisplayNamesUnset)
+    ? body.modelDisplayNamesUnset.map((item: unknown) => String(item).trim()).filter(Boolean)
+    : undefined;
 
   if (baseUrl !== undefined && !baseUrl) {
     return NextResponse.json({ error: 'API 地址不能为空' }, { status: 400 });
@@ -244,6 +262,17 @@ export async function PUT(request: Request) {
       }
     }
   }
+  if (body.modelDisplayNames !== undefined) {
+    if (!body.modelDisplayNames || typeof body.modelDisplayNames !== 'object' || Array.isArray(body.modelDisplayNames)) {
+      return NextResponse.json({ error: '模型展示名须为对象：{ "model-id": "自定义展示名" }' }, { status: 400 });
+    }
+    for (const [id, name] of Object.entries(body.modelDisplayNames as Record<string, unknown>)) {
+      if (!String(id).trim()) return NextResponse.json({ error: '模型展示名的模型 ID 不能为空' }, { status: 400 });
+      if (name != null && typeof name !== 'string') {
+        return NextResponse.json({ error: `模型 ${id} 的展示名必须是字符串` }, { status: 400 });
+      }
+    }
+  }
 
   try {
     // 写入层见 lib/model-settings-store.ts：单事务 + 行锁内合并，不依赖前端先读全量再拼——
@@ -260,6 +289,8 @@ export async function PUT(request: Request) {
       disabledModels,
       modelCategories,
       modelCategoriesUnset,
+      modelDisplayNames,
+      modelDisplayNamesUnset,
     });
     resetModelGatewayCache();
 

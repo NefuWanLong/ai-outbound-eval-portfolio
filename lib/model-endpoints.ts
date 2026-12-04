@@ -428,6 +428,10 @@ export interface UpsertModelSettingsParams {
   modelCategories?: Record<string, unknown> | null;
   /** 删除这些 key 的模型分类 */
   modelCategoriesUnset?: string[] | null;
+  /** 合并语义：自动发现模型的展示名覆盖 { "model-xxx": "展示名" }（不影响路由归属） */
+  modelDisplayNames?: Record<string, unknown> | null;
+  /** 删除这些 key 的展示名覆盖（回退为模型 ID 推断名） */
+  modelDisplayNamesUnset?: string[] | null;
 }
 
 /**
