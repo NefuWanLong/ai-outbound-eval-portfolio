@@ -244,17 +244,19 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   created_at timestamptz not null default now()
 );
 
--- 按用户隔离的置顶运行结果（结果汇总页置顶是个人偏好，互不冲突）
--- 与 supabase/migrations/20261204130000_add_run_pins.sql 一致
-create table if not exists jotl97ayswo1_evaluation_run_pins (
-  run_id uuid not null references jotl97ayswo1_evaluation_runs(id) on delete cascade,
+-- 按用户隔离的置顶结果集（结果汇总页批次卡片置顶，个人偏好互不冲突）
+-- 与 supabase/migrations/20261204140000_batch_pins.sql 一致
+-- batch_key = coalesce(matrix_batch_id, run id)，与前端批次卡片身份一致；
+-- 早期的按单条 run 置顶表（evaluation_run_pins）已由该迁移退场
+create table if not exists jotl97ayswo1_evaluation_batch_pins (
+  batch_key text not null,
   user_id text not null,
   created_at timestamptz not null default now(),
-  primary key (run_id, user_id)
+  primary key (batch_key, user_id)
 );
 
-create index if not exists idx_jotl97ayswo1_run_pins_user
-  on jotl97ayswo1_evaluation_run_pins (user_id);
+create index if not exists idx_jotl97ayswo1_batch_pins_user
+  on jotl97ayswo1_evaluation_batch_pins (user_id);
 
 -- 幂等升级：两步评测模型拆分（已有库补列；新库上为 no-op）
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_model text;

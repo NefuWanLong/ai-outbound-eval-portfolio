@@ -66,10 +66,6 @@ export async function GET(request: Request) {
               r.created_by,
               m.display_name as creator_display_name,
               r.is_baseline,
-              exists(
-                select 1 from jotl97ayswo1_evaluation_run_pins p
-                where p.run_id = r.id and p.user_id = $${params.length + 1}
-              ) as is_pinned,
               r.started_at,
               r.finished_at
        from jotl97ayswo1_evaluation_runs r
@@ -80,8 +76,18 @@ export async function GET(request: Request) {
        left join jotl97ayswo1_members m on m.user_id = r.created_by
        where ${conditions.join(' and ')}
        order by r.started_at desc, r.id desc`,
-      [...params, member?.userId ?? '']
+      params
     );
+
+    // 当前用户置顶的结果集（批次）：置顶对象是批次汇总卡片，不是单条 run。
+    // 只查当前登录人自己的置顶（个人视图偏好，不同用户互不冲突）。
+    const pinnedRows = member
+      ? await queryRows<{ batch_key: string }>(
+          `select batch_key from jotl97ayswo1_evaluation_batch_pins where user_id = $1`,
+          [member.userId]
+        )
+      : [];
+    const pinnedBatchKeys = new Set(pinnedRows.map((r) => String(r.batch_key)));
 
     // 判定分布不用 runs 表里存的存量计数，而是按当前解析口径从明细重算：
     // 解析器补词后（如「有问题/没问题」），历史 run 的评审输出能正确解析，存量计数会与之不一致。
@@ -144,8 +150,6 @@ export async function GET(request: Request) {
       manualAccuracy: number | null;
       /** 批次基准运行：追加评测克隆它的生成数据与人工标注 */
       isBaseline: boolean;
-      /** 当前登录用户是否置顶了这条结果（个人偏好，按用户隔离） */
-      isPinned: boolean;
       startedAt: string | null;
       finishedAt: string | null;
     };
@@ -160,6 +164,8 @@ export async function GET(request: Request) {
       promptCount: number;
       modelCount: number;
       runCount: number;
+      /** 当前登录用户是否置顶了该结果集（批次汇总卡片，个人偏好按用户隔离） */
+      isPinned: boolean;
       runs: RunRow[];
     };
 
@@ -184,6 +190,7 @@ export async function GET(request: Request) {
           promptCount: 0,
           modelCount: 0,
           runCount: 0,
+          isPinned: false,
           runs: [],
         };
         map.set(key, b);
@@ -215,7 +222,6 @@ export async function GET(request: Request) {
         manualMismatched: stats.manualMismatchedCases,
         manualAccuracy: stats.manualAccuracy,
         isBaseline: row.is_baseline === true,
-        isPinned: row.is_pinned === true,
         startedAt: row.started_at ? String(row.started_at) : null,
         finishedAt: row.finished_at ? String(row.finished_at) : null,
       });
@@ -230,11 +236,18 @@ export async function GET(request: Request) {
       b.runCount = b.runs.length;
       b.startedAt = b.runs.reduce<string | null>((min, r) => (min === null || recency(r.startedAt) < recency(min) ? r.startedAt : min), null);
       b.finishedAt = b.runs.reduce<string | null>((max, r) => (max === null || recency(r.finishedAt) > recency(max) ? r.finishedAt : max), null);
+      // 当前用户是否置顶了该结果集（批次卡片）；置顶的批次由前端排到最前
+      b.isPinned = pinnedBatchKeys.has(b.batchKey);
       return b;
     });
 
-    // 批次按最近运行时间倒序（最新的批次排最上面）
-    batches.sort((a, b) => recency(b.startedAt) - recency(a.startedAt));
+    // 批次按最近运行时间倒序（最新的批次排最上面）；当前用户置顶的结果集永远排最前
+    batches.sort((a, b) => {
+      const pa = a.isPinned ? 0 : 1;
+      const pb = b.isPinned ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return recency(b.startedAt) - recency(a.startedAt);
+    });
 
     return NextResponse.json({ batches });
   } catch (error) {
