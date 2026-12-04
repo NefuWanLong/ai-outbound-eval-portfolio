@@ -6,8 +6,6 @@ import {
   DEFAULT_JUDGE_FIELD_VISIBILITY,
   JUDGE_FIELD_VISIBILITY_META,
   enforceJudgeRequiredFields,
-  normalizeJudgeFieldVisibility,
-  upgradeLegacyJudgeVisibility,
   type JudgeFieldVisibility,
 } from '@/lib/prompt-eval-types';
 
@@ -98,6 +96,9 @@ export default function AppendModal({
 
     async function loadData() {
       setLoading(true);
+      // 评测输入配置一律以新默认为起点：老 run 落库的是历史版配置（甚至介于多代默认之间），
+      // 拿它当起点会让用户每次打开都看到错误配置、必须手点「重置」；要参考历史配置可在 Run 详情看
+      setJudgeVisibility(DEFAULT_JUDGE_FIELD_VISIBILITY);
       try {
         // 1. 加载所有 cases
         const casesRes = await fetch(`/api/datasets/${datasetId}/cases`);
@@ -132,19 +133,8 @@ export default function AppendModal({
             finalExistingPrompts = finalExistingPrompts || appendInfoData.existingPrompts || [];
             if (appendInfoData.existingRuns) {
               setExistingRuns(appendInfoData.existingRuns);
-              // 克隆来源一律 = 批次基准运行（结果汇总里「设为基准」的那次），不再支持自定义选择
-              // 回显克隆来源当前生效的评测输入配置，作为重选的起点
-              const runs: ExistingRun[] = appendInfoData.existingRuns || [];
-              const source = runs.find((r) => r.isBaseline) || runs[0];
-              if (source?.judgeFieldVisibility) {
-                // 必选材料（生成模型输入/输出）归真；旧默认（标注参考全关）识别升级为新默认，
-                // 用户主动定制过的配置原样保留
-                setJudgeVisibility(
-                  enforceJudgeRequiredFields(
-                    upgradeLegacyJudgeVisibility(normalizeJudgeFieldVisibility(source.judgeFieldVisibility))
-                  )
-                );
-              }
+              // 克隆来源一律 = 批次基准运行（结果汇总里「设为基准」的那次），不再支持自定义选择。
+              // 评测输入配置不回显旧 run 的落库值——起点固定为新默认（见 loadData 开头）
             }
           } else {
             throw new Error(appendInfoData.error || '加载已有测试数据失败');
