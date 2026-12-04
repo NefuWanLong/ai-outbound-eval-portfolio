@@ -774,7 +774,7 @@ function RetestResult({ item, model, baseline, canOverwrite, overwriting, overwr
   </div>;
 }
 
-export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDetailData; runId?: string; onUpdate?: (item: RunItemDetailData) => void }) {
+export function ManualVerdictPanel({ item, runId, onUpdate, onSaveAndNext }: { item: RunItemDetailData; runId?: string; onUpdate?: (item: RunItemDetailData) => void; onSaveAndNext?: () => void }) {
   const [verdict, setVerdict] = useState<VerdictCode | null>(null);
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -797,7 +797,7 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
 
   const hasChanges = verdict !== (item.manualVerdictCode || null) || comment !== (item.manualComment || '');
 
-  async function handleSave() {
+  async function handleSave(andNext = false) {
     setSubmitting(true);
     setError('');
     setSuccess(false);
@@ -821,6 +821,8 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
       if (onUpdate && data.item) {
         onUpdate(data.item);
       }
+      // 「保存并打开下一条」：保存成功后由调用方切换抽屉到下一条待人工核验的 case
+      if (andNext) onSaveAndNext?.();
     } catch (err: any) {
       setError(err.message || '保存失败');
     } finally {
@@ -996,9 +998,20 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
                 撤销核验
               </button>
             )}
+            {onSaveAndNext && (
+              <button
+                type="button"
+                onClick={() => handleSave(true)}
+                disabled={submitting || !verdict || !hasChanges}
+                title="保存当前核验结果，并直接打开列表中下一条待人工核验的 case（按当前筛选与列表顺序向后查找，跳过运行中/未执行的）"
+                className="rounded-lg px-4 py-1.5 text-xs font-bold text-white transition disabled:opacity-50 disabled:cursor-not-allowed bg-emerald-600 hover:bg-emerald-700"
+              >
+                {submitting ? '正在保存...' : '保存并打开下一条'}
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleSave}
+              onClick={() => handleSave(false)}
               disabled={submitting || !verdict || !hasChanges}
               className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white transition disabled:opacity-50 disabled:cursor-not-allowed ${
                 hasChanges ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-400'
@@ -1018,12 +1031,12 @@ export function ManualVerdictPanel({ item, runId, onUpdate }: { item: RunItemDet
  * run 由调用方提供（整页已加载，或按需 fetch 单 case API 后传入）。
  * runId + onOverwrite：重测完成后可把结果覆盖回该 run 的这条 case（覆盖后由调用方刷新数据）。
  */
-export function RunItemDetailView({ item, run, runId, onOverwrite }: { item: RunItemDetailData; run: RunSummary; runId?: string; onOverwrite?: (item: RunItemDetailData) => void }) {
+export function RunItemDetailView({ item, run, runId, onOverwrite, onSaveAndNext }: { item: RunItemDetailData; run: RunSummary; runId?: string; onOverwrite?: (item: RunItemDetailData) => void; onSaveAndNext?: () => void }) {
   // 还在排队 / 运行中的 case 没有结果：不能人工核验，也不该同时发起「重新测试」（会和后台 worker 抢同一行）
   const inFlight = isItemInFlight(item);
   return <div className="space-y-5">
     {!inFlight && <RetestPanel caseId={item.caseId} run={run} runId={runId} onOverwrite={onOverwrite} />}
-    {!inFlight && <ManualVerdictPanel item={item} runId={runId} onUpdate={onOverwrite} />}
+    {!inFlight && <ManualVerdictPanel item={item} runId={runId} onUpdate={onOverwrite} onSaveAndNext={onSaveAndNext} />}
     <CaseConversation item={item} useGenerator={run.useGenerator !== false} />
   </div>;
 }

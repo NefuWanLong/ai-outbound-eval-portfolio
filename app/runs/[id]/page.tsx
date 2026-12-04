@@ -368,6 +368,33 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     return filteredUnparticipated.slice(start, start + pageSize);
   }, [filteredUnparticipated, unparticipatedPage, pageSize]);
 
+  // 「保存并打开下一条」：保存当前核验后，直接打开下一条待人工核验的 case。
+  // 待核验 = 未人工核验 + 不是运行中/未执行（这两类没有结论，无法核验）。
+  // 查找范围优先当前筛选视图（filteredItems，尊重用户正在看的队列），从当前 case 之后向后找并绕一圈；
+  // 视图里没有了再退回全部 items 找一遍；都没有则给非阻塞提示。
+  function openNextUnverifiedCase() {
+    if (!selectedItem) return;
+    const isEligible = (it: RunItemDetailData) =>
+      (it.manualVerdictCode === null || it.manualVerdictCode === undefined) &&
+      it.status !== 'skipped' &&
+      !isItemInFlight(it);
+    const pick = (list: RunItemDetailData[]) => {
+      const idx = list.findIndex((it) => it.id === selectedItem.id || it.caseId === selectedItem.caseId);
+      const start = idx >= 0 ? idx + 1 : 0;
+      // 当前这条刚保存完，不再算待核验：从它的下一位开始向后找，末尾绕回开头
+      return [...list.slice(start), ...list.slice(0, start)].find(isEligible);
+    };
+    const next = pick(filteredItems) ?? pick(items);
+    if (next) {
+      setSelectedItem(next);
+      // 背后列表同步翻到该 case 所在页，关闭抽屉后能直接看到这一行
+      const idx = filteredItems.findIndex((it) => it.id === next.id || it.caseId === next.caseId);
+      if (idx >= 0) setPage(Math.floor(idx / pageSize) + 1);
+    } else {
+      setRerunNotice({ tone: 'success', text: '当前运行里已没有其他待人工核验的 case 了 🎉' });
+    }
+  }
+
   const ms = durationMs(run);
   /** 没有评审结论（判定为「/ 无法评测」）的 case 数：通常是评测 Prompt 不是评审类指令 */
   // 停止运行后被标为 skipped 的 case 从未发起评测，不能算「没有评审结论」
@@ -604,7 +631,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   }} disabled={deletingCaseIds.has(item.caseId)} title="从当前结果中删除该 case（重算指标）" className="whitespace-nowrap rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60">
     {deletingCaseIds.has(item.caseId) ? <><Trash2 className="mr-1 inline h-3 w-3 animate-pulse" />删除中…</> : <><Trash2 className="mr-1 inline h-3 w-3" />删除</>}
   </button>
-</div></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-12 text-center text-sm text-slate-400">没有符合筛选条件的 case 明细。</div>}</div>{filteredItems.length > 0 && <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><span>每页</span><Select value={String(pageSize)} onChange={(v) => setPageSize(Number(v))} size="sm" className="w-20" options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))} /><span>条</span></div><div className="flex items-center gap-3"><span>第 {currentPage} / {totalPages} 页</span><div className="flex items-center gap-1"><button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage <= 1} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">上一页</button><button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">下一页</button></div></div></div>}</>}</section><section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] space-y-5 overflow-auto p-5">{run && <RunItemDetailView item={selectedItem} run={run} runId={runId} onOverwrite={() => { loadDetail(); }} />}</div></div></div>}
+</div></td></tr>)}</tbody></table>{filteredItems.length === 0 && <div className="p-12 text-center text-sm text-slate-400">没有符合筛选条件的 case 明细。</div>}</div>{filteredItems.length > 0 && <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><span>每页</span><Select value={String(pageSize)} onChange={(v) => setPageSize(Number(v))} size="sm" className="w-20" options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))} /><span>条</span></div><div className="flex items-center gap-3"><span>第 {currentPage} / {totalPages} 页</span><div className="flex items-center gap-1"><button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage <= 1} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">上一页</button><button onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">下一页</button></div></div></div>}</>}</section><section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="mb-3 font-bold">未参与测试统计</h2><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Object.entries(run.skippedSummary || {}).map(([key, count]) => <div key={key} className="rounded-xl bg-slate-50 p-3"><div className="text-xs font-bold text-slate-500">{key}</div><div className="text-2xl font-bold">{count}</div></div>)}{Object.keys(run.skippedSummary || {}).length === 0 && <p className="text-sm text-slate-500">本次没有因数据不完整而跳过的 case。</p>}</div></section></>}</div></section>{selectedItem && <div className="fixed inset-0 z-50 flex bg-slate-950/50 p-4" onClick={() => setSelectedItem(null)}><div className="ml-auto h-full w-full max-w-5xl overflow-hidden rounded-xl bg-slate-100 shadow-2xl" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><div className="text-xs font-bold uppercase tracking-wide text-blue-700">Case Detail</div><h2 className="text-xl font-black">{selectedItem.caseId}</h2></div><button onClick={() => setSelectedItem(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold">关闭</button></div><div className="h-[calc(100%-73px)] space-y-5 overflow-auto p-5">{run && <RunItemDetailView item={selectedItem} run={run} runId={runId} onOverwrite={() => { loadDetail(); }} onSaveAndNext={openNextUnverifiedCase} />}</div></div></div>}
       {run && (
         <AppendModal
           open={showAppendModal}
