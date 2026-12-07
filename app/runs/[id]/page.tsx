@@ -139,6 +139,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   const [severityFilter, setSeverityFilter] = useState('');
   const [manualFilter, setManualFilter] = useState('');
   const [problemTypeFilter, setProblemTypeFilter] = useState('');
+  const [caseIdFilter, setCaseIdFilter] = useState('');
   const [problemTypesDict, setProblemTypesDict] = useState<{ value: string; label: string }[]>([]);
 
   const [isEditing, setIsEditing] = useState(false);
@@ -306,15 +307,17 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     return [{ value: '', label: '全部问题类型' }, ...options];
   }, [problemTypesDict, items]);
 
-  // 未参与本次运行的 case（数据集差集）；支持严重度 / 问题类型等既有筛选维度
+  // 未参与本次运行的 case（数据集差集）；支持严重度 / 问题类型 / case_id 筛选
   const unparticipatedCases = useMemo(() => run?.unparticipatedCases ?? [], [run]);
+  const normalizedCaseIdFilter = caseIdFilter.trim().toLowerCase();
   const filteredUnparticipated = useMemo(() => unparticipatedCases.filter((c) => {
+    if (normalizedCaseIdFilter && !c.caseId.toLowerCase().includes(normalizedCaseIdFilter)) return false;
     if (severityFilter && c.severity !== severityFilter) return false;
     if (problemTypeFilter) {
       if (!c.problemTypes.some((pt) => pt === problemTypeFilter)) return false;
     }
     return true;
-  }), [unparticipatedCases, severityFilter, problemTypeFilter]);
+  }), [unparticipatedCases, severityFilter, problemTypeFilter, normalizedCaseIdFilter]);
 
   // 「运行中」筛选的条数（含排队）：给筛选项实时计数
   const inFlightTotal = items.filter((item) => isItemInFlight(item)).length;
@@ -347,6 +350,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   ], [inFlightTotal, unparticipatedCases.length]);
 
   const filteredItems = useMemo(() => items.filter((item) => {
+    if (normalizedCaseIdFilter && !item.caseId.toLowerCase().includes(normalizedCaseIdFilter)) return false;
     // 「运行中」筛选：排队 / 运行中 / 重试中的明细（它们没有判定码，不属于任何结果桶）
     if (statusFilter === IN_FLIGHT_FILTER) return isItemInFlight(item);
     // 停止后未执行的 case 不是判定结果，只在「全部结果」里展示（带「停止未执行」标记）
@@ -374,9 +378,9 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     }
 
     return true;
-  }), [items, statusFilter, severityFilter, manualFilter, problemTypeFilter]);
+  }), [items, statusFilter, severityFilter, manualFilter, problemTypeFilter, normalizedCaseIdFilter]);
 
-  useEffect(() => { setPage(1); }, [statusFilter, severityFilter, manualFilter, problemTypeFilter, pageSize]);
+  useEffect(() => { setPage(1); }, [statusFilter, severityFilter, manualFilter, problemTypeFilter, caseIdFilter, pageSize]);
 
   // 「未参与本次运行」视图：同一张表渲染数据集差集，分页与明细列表独立互不影响
   const showUnparticipated = statusFilter === UNPARTICIPATED_FILTER;
@@ -579,6 +583,14 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
             <Select value={severityFilter} onChange={setSeverityFilter} size="sm" className="w-32" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
             <Select value={manualFilter} onChange={setManualFilter} size="sm" className="w-36" placeholder="全部核验状态" options={manualFilterOptions} />
             <Select value={problemTypeFilter} onChange={setProblemTypeFilter} size="sm" className="w-48" placeholder="全部问题类型" options={problemTypeOptions} />
+            <input
+              type="search"
+              value={caseIdFilter}
+              onChange={(event) => setCaseIdFilter(event.target.value)}
+              placeholder="筛选 case_id"
+              aria-label="按 case_id 筛选"
+              className="w-40 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100"
+            />
           </div></div>{showUnparticipated ? <>
           {/* 未参与本次运行视图：数据集差集列表，只读展示（这些 case 没有 run 明细，无结果/耗时/操作） */}
           <div className="thin-scrollbar overflow-x-auto"><table className="w-full min-w-[820px] text-left text-sm"><thead><tr className="border-b border-slate-100 bg-slate-50/60 text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3">case_id</th><th className="px-2.5 py-3">状态</th><th className="px-2.5 py-3">原始文本</th><th className="px-2.5 py-3">标注问题</th></tr></thead><tbody className="divide-y divide-slate-100">{pagedUnparticipated.map((c) => <tr key={c.id} className="bg-white transition-colors hover:bg-blue-50/40"><td className="px-4 py-3 align-top"><div className="font-mono text-sm font-semibold text-slate-900">{c.caseId}</div><div className="mt-1 text-xs text-slate-400">{c.testable ? '可评测' : '不可评测'}</div></td><td className="px-3 py-3 align-top"><span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-500 ring-1 ring-slate-200">未参与本次运行</span></td><td className="px-3 py-3 align-top text-xs"><div className="thin-scrollbar max-h-24 max-w-md overflow-y-auto whitespace-pre-wrap break-words font-medium leading-5 text-slate-700">{c.originalText || '-'}</div></td><td className="max-w-xs px-3 py-3 align-top text-xs leading-relaxed text-slate-500">{snippet(c.labelComment, 140) || '-'}</td></tr>)}</tbody></table>{filteredUnparticipated.length === 0 && <div className="p-12 text-center text-sm text-slate-400">数据集里所有 case 都参与了本次运行。</div>}</div>{filteredUnparticipated.length > 0 && <div className="flex flex-col gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><span>每页</span><Select value={String(pageSize)} onChange={(v) => setPageSize(Number(v))} size="sm" className="w-20" options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))} /><span>条</span></div><div className="flex items-center gap-3"><span>第 {unparticipatedPage} / {unparticipatedTotalPages} 页</span><div className="flex items-center gap-1"><button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={unparticipatedPage <= 1} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">上一页</button><button onClick={() => setPage((p) => Math.min(unparticipatedTotalPages, p + 1))} disabled={unparticipatedPage >= unparticipatedTotalPages} className="rounded-lg border border-slate-200 px-3 py-1 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">下一页</button></div></div></div>}
