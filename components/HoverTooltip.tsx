@@ -57,8 +57,14 @@ export default function HoverTooltip({ content, children, align = 'center', clas
     if (!bubble) return;
     const bw = bubble.offsetWidth;
     const bh = bubble.offsetHeight;
-    let below = state.anchorTop - bh - GAP < EDGE;
+    const vh = window.innerHeight;
+    const spaceAbove = state.anchorTop - GAP - EDGE; // 触发器上方的可用空间
+    const spaceBelow = vh - EDGE - state.anchorBottom - GAP; // 触发器下方的可用空间
+    // 默认向上弹；上方放不下翻到下方；两侧都放不下时选空间更大的一侧
+    let below = spaceAbove < bh;
+    if (below && spaceBelow < bh) below = spaceBelow >= spaceAbove;
     let top = below ? state.anchorBottom + GAP : state.anchorTop - GAP - bh;
+    top = Math.min(Math.max(top, EDGE), Math.max(EDGE, vh - bh - EDGE));
     let left = align === 'center' ? state.anchorLeft - bw / 2 : align === 'right' ? state.anchorLeft - bw : state.anchorLeft;
     left = Math.min(Math.max(left, EDGE), window.innerWidth - bw - EDGE);
     // 小箭头指向触发器（夹在气泡内 12px 边距）
