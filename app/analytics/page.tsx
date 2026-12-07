@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus, Flag, Pin, Loader2, Download } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
+import HoverTooltip from '@/components/HoverTooltip';
 import { cachedGet } from '@/lib/client-cache';
 import { Select } from '@/components/Select';
 import ConfirmDialog from '@/components/ConfirmDialog';
@@ -141,15 +142,8 @@ function AccuracyBar({ run }: { run: RunRow }) {
   const tooltip = `通过: ${matched}\n不通过: ${mismatched}\n无法判断: ${undecided}\n无法评测: ${unscorable}\n运行失败: ${runFailed}`;
   
   return (
-    <div className="group relative flex items-center gap-2 justify-end">
-      {/* 纯 CSS 悬浮气泡 */}
-      <div className="pointer-events-none absolute bottom-full right-0 z-50 mb-2 w-max opacity-0 transition-opacity group-hover:opacity-100">
-        <div className="rounded-lg bg-zinc-900 px-3 py-2 text-xs leading-relaxed text-white shadow-lg whitespace-pre-line text-left">
-          {tooltip}
-        </div>
-        <div className="absolute right-6 top-full border-4 border-transparent border-t-zinc-900" />
-      </div>
-
+    // Portal 悬浮气泡：挂载到 body，不受表格 overflow-x-auto 裁剪（修复顶部行气泡被截断）
+    <HoverTooltip content={tooltip} align="right" className="flex w-full items-center gap-2 justify-end">
       <div className="flex h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
         {matched > 0 && <div className="h-full bg-emerald-500" style={{ width: `${pct(matched)}%` }} />}
         {mismatched > 0 && <div className="h-full bg-rose-500" style={{ width: `${pct(mismatched)}%` }} />}
@@ -160,7 +154,7 @@ function AccuracyBar({ run }: { run: RunRow }) {
       <span className={`w-12 text-right text-xs font-bold tabular-nums ${accuracyTone(accuracy)}`}>
         {formatAccuracy(accuracy)}
       </span>
-    </div>
+    </HoverTooltip>
   );
 }
 
@@ -524,14 +518,13 @@ function ResultBreakdown({ run }: { run: RunRow }) {
       <div className="w-64">
         <div className="flex h-2.5 w-full rounded-full bg-slate-100">
           {segs.map((s) => (
-            <div key={s.label} className={`group relative ${s.cls} ${segs.length === 1 ? 'rounded-full' : ''} ${segs.length > 1 && s === segs[0] ? 'rounded-l-full' : ''} ${segs.length > 1 && s === segs[segs.length - 1] ? 'rounded-r-full' : ''}`} style={{ width: `${(s.value / total) * 100}%` }}>
-              <div className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 z-50 mb-2 w-max opacity-0 transition-opacity group-hover:opacity-100">
-                <div className="rounded-lg bg-zinc-900 px-3 py-2 text-xs text-white shadow-lg">
-                  {s.label}: {s.value}
-                </div>
-                <div className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-zinc-900" />
-              </div>
-            </div>
+            // Portal 悬浮气泡：挂载到 body，不受表格 overflow-x-auto 裁剪
+            <HoverTooltip
+              key={s.label}
+              content={`${s.label}: ${s.value}`}
+              className={`h-full ${s.cls} ${segs.length === 1 ? 'rounded-full' : ''} ${segs.length > 1 && s === segs[0] ? 'rounded-l-full' : ''} ${segs.length > 1 && s === segs[segs.length - 1] ? 'rounded-r-full' : ''}`}
+              style={{ width: `${(s.value / total) * 100}%` }}
+            />
           ))}
         </div>
         <div className="mt-2 text-xs text-slate-400">共 {total} 条评测明细</div>
