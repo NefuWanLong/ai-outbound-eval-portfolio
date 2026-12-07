@@ -51,6 +51,7 @@ export async function GET(request: Request) {
               coalesce(r.matrix_batch_id, r.id) as batch_key,
               r.name,
               r.prompt_id,
+              r.prompt_version_id,
               p.name as prompt_name,
               g.name as group_name,
               v.version_name,
@@ -116,6 +117,7 @@ export async function GET(request: Request) {
     type RunRow = {
       runId: string;
       promptId: string;
+      promptVersionId: string | null;
       promptName: string;
       groupName: string | null;
       versionName: string | null;
@@ -203,6 +205,7 @@ export async function GET(request: Request) {
       b.runs.push({
         runId: String(row.id),
         promptId: String(row.prompt_id),
+        promptVersionId: row.prompt_version_id ? String(row.prompt_version_id) : null,
         promptName: (row.prompt_name as string) || '未命名 Prompt',
         groupName: (row.group_name as string) || null,
         versionName: (row.version_name as string) || null,
@@ -235,9 +238,10 @@ export async function GET(request: Request) {
 
     // 计算每个批次的元信息，批次内 run 按 Prompt 名 + 模型排序
     const batches = Array.from(map.values()).map((b) => {
-      const promptIds = new Set(b.runs.map((r) => r.promptId));
+      // 矩阵的 Prompt 组合按 Prompt 单元 + 版本统计；无版本 run 以 Prompt 单元作为 fallback。
+      const promptKeys = new Set(b.runs.map((r) => JSON.stringify([r.promptId, r.promptVersionId])));
       const modelKeys = new Set(b.runs.map((r) => r.model));
-      b.promptCount = promptIds.size;
+      b.promptCount = promptKeys.size;
       b.modelCount = modelKeys.size;
       b.runCount = b.runs.length;
       b.startedAt = b.runs.reduce<string | null>((min, r) => (min === null || recency(r.startedAt) < recency(min) ? r.startedAt : min), null);
