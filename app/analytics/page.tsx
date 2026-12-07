@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus, Flag, Pin, Loader2 } from 'lucide-react';
+import { RefreshCcw, Layers, ExternalLink, ChevronDown, ChevronRight, Trash2, Grid3x3, Rows3, UserRound, Pencil, Check, X, Plus, Flag, Pin, Loader2, Download } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { CaseDimensionMatrix } from '@/components/CaseDimensionMatrix';
 import { cachedGet } from '@/lib/client-cache';
@@ -10,6 +10,7 @@ import { Select } from '@/components/Select';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import AppendModal from '@/components/AppendModal';
 import { useCurrentUser } from '@/lib/use-current-user';
+import { downloadCaseIdsCsv } from '@/lib/download-case-ids';
 
 // 「运行批次」下拉的「全部批次」选项值
 const ALL_BATCHES = '__all__';
@@ -559,6 +560,28 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
   const [isEditing, setIsEditing] = useState(false);
   const [newName, setNewName] = useState(batch.name || '');
   const [updatingName, setUpdatingName] = useState(false);
+  const [downloadingCaseIds, setDownloadingCaseIds] = useState(false);
+
+  async function downloadBatchCaseIds(event: React.MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    if (downloadingCaseIds) return;
+    setDownloadingCaseIds(true);
+    try {
+      const response = await fetch(`/api/run-batches/${encodeURIComponent(batch.batchKey)}/case-ids`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data?.error || '获取 case_id 失败');
+      const ids = Array.isArray(data.caseIds) ? data.caseIds.map(String) : [];
+      if (ids.length === 0) {
+        alert('该任务没有可下载的 case_id');
+        return;
+      }
+      downloadCaseIdsCsv(ids, `${batch.name || formatDate(batch.startedAt)}_${batch.datasetName || 'cases'}`);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : '下载 case_id 失败');
+    } finally {
+      setDownloadingCaseIds(false);
+    }
+  }
 
   useEffect(() => {
     setNewName(batch.name || '');
@@ -800,6 +823,16 @@ function BatchCard({ batch, defaultCollapsed = false, deleting, onDelete, onDele
               </button>
             </div>
           ) : null}
+          <button
+              type="button"
+              onClick={downloadBatchCaseIds}
+              disabled={downloadingCaseIds}
+              title="下载该任务批次所有运行中的去重 case_id"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-bold text-blue-700 transition hover:bg-blue-100 disabled:cursor-wait disabled:opacity-50 shrink-0"
+            >
+              {downloadingCaseIds ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+              {downloadingCaseIds ? '下载中' : '下载 case_id'}
+          </button>
           <button
               onClick={() => onAppendClick(batch)}
               title="追加 Case、模型或 Prompt"

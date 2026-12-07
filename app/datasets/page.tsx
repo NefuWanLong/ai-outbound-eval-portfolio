@@ -26,6 +26,7 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import { Select } from '@/components/Select';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
 import { serializeYamlSample } from '@/lib/case-utils';
+import { downloadCaseIdsCsv } from '@/lib/download-case-ids';
 
 // 下拉选项常量（统一 Select 组件用）
 const DUPLICATE_STRATEGY_OPTIONS = [
@@ -645,6 +646,9 @@ export default function DatasetsPage() {
                   <Select value={statusFilter} onChange={setStatusFilter} className="w-36" placeholder="全部状态" options={[{ value: '', label: '全部状态' }, ...Object.entries(statusMeta).map(([value, meta]) => ({ value, label: meta.label }))]} />
                   <Select value={severityFilter} onChange={setSeverityFilter} className="w-36" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
                   <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-40" placeholder="全部问题类型" options={[{ value: '', label: '全部问题类型' }, ...problemTypesDict.map((pt) => ({ value: pt.display, label: pt.display }))]} />
+                  <button onClick={() => downloadCaseIdsCsv(cases.map((item) => item.sampleId), selected?.name || 'cases')} disabled={!selectedId || cases.length === 0} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-bold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-40">
+                    下载 case_id
+                  </button>
                   <button onClick={() => loadCases().catch((e) => setMessage(e.message))} disabled={!selectedId} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-40">
                     <RefreshCw className="h-4 w-4" />刷新
                   </button>

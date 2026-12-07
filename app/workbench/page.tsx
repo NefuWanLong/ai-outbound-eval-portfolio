@@ -7,6 +7,7 @@ import { AppSidebar } from '@/components/AppSidebar';
 import { Select, type SelectEntry } from '@/components/Select';
 import { cachedGet } from '@/lib/client-cache';
 import { useCurrentUser } from '@/lib/use-current-user';
+import { downloadCaseIdsCsv } from '@/lib/download-case-ids';
 import {
   DEFAULT_GENERATOR_FIELD_VISIBILITY,
   DEFAULT_JUDGE_FIELD_VISIBILITY,
@@ -506,19 +507,7 @@ export default function WorkbenchPage() {
   }
 
   function downloadCaseIds() {
-    if (cases.length === 0) return;
-    const csvCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
-    const csv = ['case_id', ...cases.map((item) => item.sampleId)].map(csvCell).join('\r\n');
-    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    const datasetName = selectedDataset?.name || 'cases';
-    anchor.href = url;
-    anchor.download = `${datasetName.replace(/[\\/:*?"<>|]/g, '_')}_case_ids.csv`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadCaseIdsCsv(cases.map((item) => item.sampleId), selectedDataset?.name || 'cases');
   }
 
   async function loadCases(datasetId = selectedDatasetId) {
