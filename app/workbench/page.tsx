@@ -505,6 +505,22 @@ export default function WorkbenchPage() {
     }
   }
 
+  function downloadCaseIds() {
+    if (cases.length === 0) return;
+    const csvCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+    const csv = ['case_id', ...cases.map((item) => item.sampleId)].map(csvCell).join('\r\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    const datasetName = selectedDataset?.name || 'cases';
+    anchor.href = url;
+    anchor.download = `${datasetName.replace(/[\\/:*?"<>|]/g, '_')}_case_ids.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
   async function loadCases(datasetId = selectedDatasetId) {
     if (!datasetId) {
       setCases([]);
@@ -2141,6 +2157,7 @@ export default function WorkbenchPage() {
                     </span>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-2">
+                    <button onClick={downloadCaseIds} disabled={!selectedDatasetId || cases.length === 0} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-40">下载 case_id</button>
                     <button onClick={toggleSelectAll} disabled={!selectedDatasetId} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40">{allTestableSelected ? '清空' : '全选'}</button>
                     <Badge>{selectedCaseIds.length} 已选</Badge>
                   </div>
