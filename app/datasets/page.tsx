@@ -242,6 +242,8 @@ export default function DatasetsPage() {
   const [editTargetTurnJson, setEditTargetTurnJson] = useState('');
   const [savingCase, setSavingCase] = useState(false);
   const [problemTypesDict, setProblemTypesDict] = useState<ProblemTypeDict[]>([]);
+  /** 当前数据集内 case 实际出现的问题类型 → 数量（筛选下拉以此为准，字典可能滞后于标注数据） */
+  const [problemTypeCounts, setProblemTypeCounts] = useState<Record<string, number>>({});
   const [detailCase, setDetailCase] = useState<CaseItem | null>(null);
   const [confirmState, setConfirmState] = useState<{
     title: string;
@@ -286,10 +288,33 @@ export default function DatasetsPage() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '加载 Case List 失败');
     setCases(data.cases || []);
+    // 问题类型去重全集 + 数量（后端基于该数据集全部 case 统计，不受当前筛选影响）→ 供筛选下拉使用
+    setProblemTypeCounts((data.problemTypeCounts || {}) as Record<string, number>);
   }
 
   useEffect(() => { loadDatasets().catch((e) => setMessage(e.message)); }, []);
   useEffect(() => { if (selectedId) loadCases().catch((e) => setMessage(e.message)); }, [selectedId, statusFilter, severityFilter, problemTypeFilter]);
+
+  // 问题类型筛选下拉：以当前数据集 case 实际出现的问题类型去重全集为准（带数量），
+  // 字典可能滞后于标注数据（case 里存在字典外的自由文本类型，如「模型幻觉」），
+  // 只按字典渲染会漏掉这部分 case 导致筛不出来。
+  // 排序：字典内的按 sortOrder，字典外的追加在后面（label 加「未入字典」提示）。
+  const problemTypeFilterOptions = useMemo(() => {
+    const dictOrder = new Map(problemTypesDict.map((pt) => [pt.display, pt.sortOrder]));
+    const entries = Object.entries(problemTypeCounts);
+    const inDict = entries
+      .filter(([t]) => dictOrder.has(t))
+      .sort((a, b) => (dictOrder.get(a[0]) ?? 0) - (dictOrder.get(b[0]) ?? 0));
+    const extra = entries
+      .filter(([t]) => !dictOrder.has(t))
+      .sort((a, b) => a[0].localeCompare(b[0], 'zh'));
+    const toOption = ([t, n]: [string, number]) => ({ value: t, label: `${t}（${n}）` });
+    return [
+      { value: '', label: '全部问题类型' },
+      ...inDict.map(toOption),
+      ...extra.map(([t, n]) => ({ value: t, label: `${t}（${n}·未入字典）` })),
+    ];
+  }, [problemTypesDict, problemTypeCounts]);
 
   async function createDataset(event?: FormEvent) {
     event?.preventDefault();
@@ -645,7 +670,7 @@ export default function DatasetsPage() {
                   </div>
                   <Select value={statusFilter} onChange={setStatusFilter} className="w-36" placeholder="全部状态" options={[{ value: '', label: '全部状态' }, ...Object.entries(statusMeta).map(([value, meta]) => ({ value, label: meta.label }))]} />
                   <Select value={severityFilter} onChange={setSeverityFilter} className="w-36" placeholder="全部严重度" options={SEVERITY_OPTIONS} />
-                  <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-40" placeholder="全部问题类型" options={[{ value: '', label: '全部问题类型' }, ...problemTypesDict.map((pt) => ({ value: pt.display, label: pt.display }))]} />
+                  <Select value={problemTypeFilter} onChange={setProblemTypeFilter} className="w-40" placeholder="全部问题类型" options={problemTypeFilterOptions} />
                   <button onClick={() => downloadCaseIdsCsv(cases.map((item) => item.sampleId), selected?.name || 'cases')} disabled={!selectedId || cases.length === 0} className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-bold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-40">
                     下载 case_id
                   </button>
