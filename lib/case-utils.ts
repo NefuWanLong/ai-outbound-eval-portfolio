@@ -150,7 +150,9 @@ function parseYamlSample(text: string): YamlSample | null {
   const flushBlock = () => {
     if (!inBlock) return;
     const blockContent = blockLines.join('\n');
-    if (blockKey === 'messages') {
+    if (blockKey === 'user_prompt') {
+      result.user_prompt = dedentBlock(blockLines);
+    } else if (blockKey === 'messages') {
       result.messages = parseMessages(blockContent);
     } else if (blockKey === 'target_turn') {
       result.target_turn = parseTargetTurn(blockContent);
@@ -168,6 +170,11 @@ function parseYamlSample(text: string): YamlSample | null {
 
   for (const line of lines) {
     const trimmed = line.trim();
+    // 顶层 user_prompt 块中的空行和 # 文本也是正文，必须原样保留。
+    if (inBlock && blockKey === 'user_prompt' && (!trimmed || /^\s/.test(line))) {
+      blockLines.push(line);
+      continue;
+    }
     if (!trimmed || trimmed.startsWith('#')) continue;
 
     // 检测顶层 key（无缩进）
@@ -203,6 +210,11 @@ function parseYamlSample(text: string): YamlSample | null {
 
   if (!Array.isArray(result.messages)) result.messages = [];
   if (!result.target_turn || typeof result.target_turn !== 'object') result.target_turn = parseTargetTurn('');
+  // 兼容顶层 user_prompt；已有嵌套字段非空时优先保留，避免覆盖。
+  const targetTurn = result.target_turn as TargetTurn;
+  if (!targetTurn.user_prompt?.trim() && result.user_prompt != null) {
+    targetTurn.user_prompt = String(result.user_prompt);
+  }
   if (!result.label || typeof result.label !== 'object') result.label = parseLabel('');
   if (!result.meta || typeof result.meta !== 'object') result.meta = {};
   if (!result.context_range || typeof result.context_range !== 'object') result.context_range = { mode: 'full' };
