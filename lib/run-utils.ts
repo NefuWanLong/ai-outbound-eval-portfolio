@@ -206,10 +206,11 @@ export type GenerationResult =
 export type GenerationCache = Map<string, Promise<GenerationResult>>;
 
 /** 生成缓存 key：生成配置（模型 / system prompt / 可见字段 / reasoning） + case 数据库 id */
-function generationCacheKey(input: RunInput, item: Record<string, unknown>): string {
+function generationCacheKey(input: RunInput, item: Record<string, unknown>, messages: ChatMessage[]): string {
   const config = JSON.stringify({
     model: input.generatorModel,
-    systemPrompt: resolveGeneratorSystemPrompt(input),
+    systemPrompt: resolveGeneratorSystemPrompt(input, messages),
+    messages: messages.filter((m) => m.role !== 'system'),
     visibility: normalizeGeneratorFieldVisibility(input.generatorFieldVisibility),
     reasoningEffort: input.reasoningEffort || null,
   });
@@ -295,9 +296,10 @@ type RunInput = {
 // ── 两步评测：第一步生成 + 第二步评审 ──
 // 评审 Prompt 模板见 lib/prompt-templates.ts（JUDGE_PROMPT_TEMPLATE，与迁移种子一致）。
 
-/** 第一步生成模型 system prompt 取值：选了 Prompt 用其内容，没选 = zero-shot（空，不带 system 消息） */
-function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemPrompt'>): string {
-  return String(input.generatorSystemPrompt || '').trim();
+/** 合并系统 Prompt 与可见的任务背景/参考信息；两者均为空时不带 system 消息。 */
+export function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemPrompt'>, messages: ChatMessage[] = []): string {
+  return [String(input.generatorSystemPrompt || '').trim(), ...messages.filter((m) => m.role === 'system').map((m) => m.content)]
+    .filter(Boolean).join('\n\n');
 }
 
 /**
@@ -336,9 +338,11 @@ export function validateGeneratorFieldVisibility(visibility: GeneratorFieldVisib
 
 /**
  * 第一步输入：严格按可见性开关从 case 各模块构造生成模型输入。
- * - messages / userPrompt：可见时作为对话历史与本轮用户输入（核心生成输入）
+ * - messages：保留原历史角色与顺序，不追加或虚构家长话。
+ * - userPrompt：可见时作为 system 中的任务背景与要求，不作为用户消息。
  * - originalText / expectedBehavior / problemTypes / severity / labelComment / note：
- *   默认隐藏（防泄漏）；打开开关才以「case 参考信息」块附在末尾用户消息里
+ *   默认隐藏（防泄漏）；打开开关才以「case 参考信息」块放入 system。
+ * 返回的 system 块由 resolveGeneratorSystemPrompt 合并，调用网关时过滤，避免重复。
  */
 export function buildGeneratorMessages(content: GeneratorCaseContent, visibility: GeneratorFieldVisibility): ChatMessage[] {
   const chat: ChatMessage[] = [];
@@ -346,9 +350,9 @@ export function buildGeneratorMessages(content: GeneratorCaseContent, visibility
     for (const m of content.messages) chat.push({ role: m.role, content: m.content });
   }
 
-  const userParts: string[] = [];
+  const systemParts: string[] = [];
   const prompt = String(content.userPrompt || '').trim();
-  if (visibility.userPrompt && prompt) userParts.push(prompt);
+  if (visibility.userPrompt && prompt) systemParts.push(`【任务背景与要求】\n${prompt}`);
 
   const refs: string[] = [];
   const text = (value: string | null | undefined) => String(value || '').trim();
@@ -359,10 +363,10 @@ export function buildGeneratorMessages(content: GeneratorCaseContent, visibility
   if (visibility.labelComment && text(content.labelComment)) refs.push(`【标注备注】\n${text(content.labelComment)}`);
   if (visibility.note && text(content.note)) refs.push(`【轮次备注】\n${text(content.note)}`);
   if (refs.length > 0) {
-    userParts.push(`（以下 case 参考信息，仅按可见性开关提供）\n${refs.join('\n')}`);
+    systemParts.push(`（以下 case 参考信息，仅按可见性开关提供）\n${refs.join('\n')}`);
   }
 
-  if (userParts.length > 0) chat.push({ role: 'user', content: userParts.join('\n\n') });
+  if (systemParts.length > 0) chat.unshift({ role: 'system', content: systemParts.join('\n\n') });
   return chat;
 }
 
@@ -1292,11 +1296,11 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
             // run 级停止由生成前后的 isRunCancelled 检查点处理。
             const shared = await getSharedGeneration(
               input.generationCache,
-              generationCacheKey(input, item),
+              generationCacheKey(input, item, generatorMessages),
               () => runEvaluation({
                 model: input.generatorModel,
-                systemPrompt: resolveGeneratorSystemPrompt(input),
-                messages: generatorMessages,
+                systemPrompt: resolveGeneratorSystemPrompt(input, generatorMessages),
+                messages: generatorMessages.filter((m) => m.role !== 'system'),
                 onGenerationAttempt,
                 reasoningEffort: input.reasoningEffort || undefined,
               }),
@@ -1316,8 +1320,8 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
             genRetry = await runWithRetry(
               () => runEvaluation({
                 model: input.generatorModel,
-                systemPrompt: resolveGeneratorSystemPrompt(input),
-                messages: generatorMessages,
+                systemPrompt: resolveGeneratorSystemPrompt(input, generatorMessages),
+                messages: generatorMessages.filter((m) => m.role !== 'system'),
                 onGenerationAttempt,
                 reasoningEffort: input.reasoningEffort || undefined,
                 shouldAbort: cancelProbe,
@@ -1673,8 +1677,8 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
       () => runEvaluation({
         model: input.generatorModel,
         onGenerationAttempt: input.onGenerationAttempt,
-        systemPrompt: resolveGeneratorSystemPrompt(input),
-        messages: generatorMessages,
+        systemPrompt: resolveGeneratorSystemPrompt(input, generatorMessages),
+        messages: generatorMessages.filter((m) => m.role !== 'system'),
         reasoningEffort: input.reasoningEffort || undefined,
       }),
       retryCount

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { buildGeneratorMessages, resolveGeneratorSystemPrompt } from '../lib/run-utils';
+import { DEFAULT_GENERATOR_FIELD_VISIBILITY } from '../lib/prompt-eval-types';
 import { runEvaluation, resetModelGatewayCache } from '../lib/model-gateway';
 import { resetModelRpmLimiter } from '../lib/model-rate-limiter';
 import type { GenerationAttempt } from '../lib/generation-snapshot';
@@ -31,6 +33,18 @@ async function main() {
     mode = 'ok'; events.length = 0;
     await runEvaluation({ model: 'mock', systemPrompt: '', messages: [{ role: 'user', content: 'only' }], onGenerationAttempt: observe });
     assert.deepEqual(events[0].body.messages, [{ role: 'user', content: 'only' }]);
+    events.length = 0;
+    const chat = buildGeneratorMessages({ messages: [{ role: 'assistant', content: '历史回复' }, { role: 'user', content: '家长最后一句' }], userPrompt: '任务背景' }, DEFAULT_GENERATOR_FIELD_VISIBILITY);
+    await runEvaluation({ model: 'mock', systemPrompt: resolveGeneratorSystemPrompt({ generatorSystemPrompt: '系统Prompt' }, chat), messages: chat.filter(m => m.role !== 'system'), onGenerationAttempt: observe });
+    assert.deepEqual(events[0].body.messages, [
+      { role: 'system', content: '系统Prompt\n\n【任务背景与要求】\n任务背景' },
+      { role: 'assistant', content: '历史回复' },
+      { role: 'user', content: '家长最后一句' },
+    ]);
+    events.length = 0;
+    const onlyBackground = buildGeneratorMessages({ messages: [], userPrompt: '仅背景' }, DEFAULT_GENERATOR_FIELD_VISIBILITY);
+    await runEvaluation({ model: 'mock', systemPrompt: resolveGeneratorSystemPrompt({}, onlyBackground), messages: [], onGenerationAttempt: observe });
+    assert.deepEqual(events[0].body.messages, [{ role: 'system', content: '【任务背景与要求】\n仅背景' }]);
     mode = 'http'; events.length = 0;
     await assert.rejects(runEvaluation({ model: 'mock', messages: [], onGenerationAttempt: observe }));
     assert.equal(events.at(-1)?.httpStatus, 400);

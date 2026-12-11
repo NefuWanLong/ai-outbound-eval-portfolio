@@ -4,6 +4,8 @@
  */
 import {
   buildGeneratorMessages,
+  resolveGeneratorSystemPrompt,
+  isEmptyGeneratorInput,
   validateGeneratorFieldVisibility,
 } from '../lib/run-utils';
 import {
@@ -59,7 +61,17 @@ async function main() {
     check('不含严重程度', !blob.includes('SENSITIVE-严重'));
     check('不含标注备注', !blob.includes('SENSITIVE-标注备注'));
     check('不含轮次备注', !blob.includes('SENSITIVE-轮次备注'));
-    check('消息结构 = 2 轮历史 + 1 条用户', chat.length === 3 && chat[2].role === 'user');
+    check('背景在 system，历史角色顺序不变', chat.length === 3 && chat[0].role === 'system' && chat[1].role === 'user' && chat[2].role === 'assistant');
+    check('system 精确拼接且无重复', resolveGeneratorSystemPrompt({ generatorSystemPrompt: '系统Prompt' }, chat) === `系统Prompt\n\n【任务背景与要求】\n${CASE_CONTENT.userPrompt}`);
+    check('历史对话不包含背景', !JSON.stringify(chat.slice(1)).includes(CASE_CONTENT.userPrompt));
+    const parentLast = { ...CASE_CONTENT, messages: [...CASE_CONTENT.messages, { role: 'user' as const, content: '家长最后一句' }] };
+    const ordered = buildGeneratorMessages(parentLast, DEFAULT_GENERATOR_FIELD_VISIBILITY);
+    check('保持家长最后一句', ordered.at(-1)?.content === '家长最后一句');
+    const onlyPrompt = buildGeneratorMessages({ messages: [], userPrompt: '仅背景' }, DEFAULT_GENERATOR_FIELD_VISIBILITY);
+    check('仅背景不虚构家长话', onlyPrompt.length === 1 && onlyPrompt[0].role === 'system');
+    check('仅背景仍有合法生成输入', !isEmptyGeneratorInput({ target_turn: { user_prompt: '仅背景' } }, DEFAULT_GENERATOR_FIELD_VISIBILITY));
+    check('全空保持空输入校验', isEmptyGeneratorInput({}, DEFAULT_GENERATOR_FIELD_VISIBILITY));
+    check('背景关闭不进入 system', resolveGeneratorSystemPrompt({ generatorSystemPrompt: '系统Prompt' }, buildGeneratorMessages(CASE_CONTENT, vis({ userPrompt: false }))) === '系统Prompt');
   }
 
   console.log('\n[2] 打开敏感开关才可见（防泄漏可开关控制）');
@@ -84,7 +96,7 @@ async function main() {
   console.log('\n[4] 核心输入开关');
   {
     const noMessages = buildGeneratorMessages(CASE_CONTENT, vis({ messages: false }));
-    check('隐藏历史对话后只剩用户消息', noMessages.length === 1 && noMessages[0].role === 'user');
+    check('隐藏历史对话后只剩 system 背景', noMessages.length === 1 && noMessages[0].role === 'system');
     const noPrompt = buildGeneratorMessages(CASE_CONTENT, vis({ userPrompt: false }));
     check('隐藏用户输入后只剩历史对话', noPrompt.length === 2 && noPrompt.every((m) => m.role !== 'user' || !String(m.content).includes('订单号是 12345')));
   }
