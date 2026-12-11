@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Ban, Check, CheckCircle2, CircleHelp, Copy, Info, MessagesSquare, Play, RefreshCcw, ServerCrash, Sparkles, Target, Upload, XCircle } from 'lucide-react';
+import { Ban, Check, CheckCircle2, CircleHelp, Copy, FileJson, Info, MessagesSquare, Play, RefreshCcw, ServerCrash, Sparkles, Target, Upload, XCircle } from 'lucide-react';
 import { serializeYamlSample } from '@/lib/case-utils';
 import { JUDGE_VERDICT_CODES, RUN_FAILED_REASON_META, UNSCORABLE_REASON_META, VERDICT_META, matchedToCode, isDecisiveCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from '@/lib/verdict';
 import { Select } from '@/components/Select';
@@ -470,10 +470,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
           icon={<Target className="h-4 w-4" />}
           title="目标轮次（target_turn）"
           subtitle="标注时定位的问题轮次与当时的对话内容"
-          right={
-            <>
-              <ItemResultBadge item={item} />
-              {!inFlight && item.status !== 'skipped' && (manualCode !== null && manualCode !== undefined ? (
+          right={!inFlight && item.status !== 'skipped' && (manualCode !== null && manualCode !== undefined ? (
                 manualCode === verdictCode ? (
                   <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">人工核验：一致</span>
                 ) : (
@@ -482,8 +479,6 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
               ) : (
                 <Badge tone="blue">仅评审判定</Badge>
               ))}
-            </>
-          }
         />
         <div className="grid gap-2 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-[11px] font-bold text-slate-500">轮次</div><div className="mt-1 font-bold leading-5">{String(targetTurn.turn ?? '-')}</div></div>
@@ -906,25 +901,23 @@ export function ManualVerdictPanel({ item, runId, onUpdate, onSaveAndNext }: { i
 
   return (
     <section className="rounded-xl border border-blue-200 bg-blue-50/20 p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-            <Sparkles className="h-4 w-4 text-blue-500" />
-            人工核验与纠偏
-            <span className="font-normal text-xs text-slate-400">AI 评审判定：{aiCode === '1' ? '通过' : aiCode === '0' ? '不通过' : aiCode === '/' ? '无法评测' : aiCode === '!' ? '运行失败' : '待定'}</span>
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">人工结论将作为黄金标准同步给批次内全部模型，用于纠偏通过率与评测准确率。</p>
-        </div>
-        {item.matchedBy === 'manual' && (
+      <CaseSectionHeader
+        icon={<Sparkles className="h-4 w-4 text-blue-500" />}
+        title="人工核验与纠偏"
+        subtitle="人工结论将作为黄金标准同步给批次内全部模型，用于纠偏通过率与评测准确率"
+        right={item.matchedBy === 'manual' && (
           <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/10">
             已人工核验
           </span>
         )}
+      />
+      <div className="mb-3 rounded-lg bg-white/70 px-3 py-2 text-xs text-slate-600">
+        <span className="font-bold text-slate-500">核查模型评测结论是否正确</span>
+        <span className="ml-2">AI 评审判定：{aiCode === '1' ? '通过' : aiCode === '0' ? '不通过' : aiCode === '/' ? '无法评测' : aiCode === '!' ? '运行失败' : '待定'}</span>
       </div>
 
       <div className="space-y-3">
         <div>
-          <label className="block text-xs font-bold text-slate-500 mb-2">核查模型评测结论是否正确</label>
           <div className="grid grid-cols-2 gap-2">
             {isDecisiveCode(aiCode) ? (
               <>
@@ -1095,25 +1088,40 @@ export function RunItemDetailView({ item, run, runId, onOverwrite, onSaveAndNext
   }
   const inFlight = isItemInFlight(item);
   // 阅读动线：先看标注与结论（基础信息）→ 直接核验（人工核验面板）→ 再看评测过程细节（两步评测/目标轮次/对话上下文）；
-  // 「重新测试」是低频工具动作，折叠到底部不干扰核验主流程。
+  // 「第一步实际生成请求」快照与「重新测试」都是低频排查工具，统一样式折叠到底部，不干扰核验主流程。
   return <div className="space-y-3">
     {!inFlight && <ManualVerdictPanel item={item} runId={runId} onUpdate={onOverwrite} onSaveAndNext={onSaveAndNext} />}
-    <details className="rounded-xl border border-slate-200 bg-white p-4">
-      <summary className="cursor-pointer font-semibold">第一步实际生成请求</summary>
-      {!item.generationSnapshot?.attempts.length ? <p>历史运行未记录实际请求快照，无法追溯。当前配置预览不代表历史请求。</p> : <>
-        <p>{item.generationSnapshot.reused ? '复用原始调用' : '实际调用'} · 来源 run {item.generationSnapshot.sourceRunId || '临时测试'} · case {item.generationSnapshot.sourceCaseId || item.caseId}</p>
-        {item.generationSnapshot.attempts.map((attempt) => <section key={attempt.id} className="my-3 space-y-2">
-          <p>{attempt.recordedAt} · {attempt.body.model} · {attempt.status} {attempt.httpStatus ?? ''}</p>
-          <p className="text-xs text-slate-500">prepared 仅表示发送前已保存；transport_uncertain 无法确认服务端收到；response_received 表示收到 HTTP 响应，不保证模型成功处理。</p>
-          {attempt.body.messages.map((message, index) => <div key={index}>
-            <strong>{message.role === 'system' ? 'System' : index === attempt.body.messages.length - 1 && message.role === 'user' ? '末尾 User' : '历史对话'} · {message.role}</strong>
-            <pre className="whitespace-pre-wrap break-words">{message.content}</pre>
-          </div>)}
-          <details><summary>原始 JSON（请求体及状态）</summary><pre className="whitespace-pre-wrap break-words">{JSON.stringify(attempt, null, 2)}</pre></details>
-        </section>)}
-      </>}
-    </details>
     <CaseConversation item={item} useGenerator={run.useGenerator !== false} />
+    <details className="group rounded-xl border border-slate-200 bg-white">
+      <summary className="flex cursor-pointer select-none items-center gap-2 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">
+        <FileJson className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-90" />
+        第一步实际生成请求
+      </summary>
+      <div className="space-y-3 border-t border-slate-100 p-4">
+        {!item.generationSnapshot?.attempts.length ? <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500">历史运行未记录实际请求快照，无法追溯。当前配置预览不代表历史请求。</p> : <>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="rounded bg-blue-50 px-1.5 py-0.5 font-semibold text-blue-700">{item.generationSnapshot.reused ? '复用原始调用' : '实际调用'}</span>
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600">来源 run {item.generationSnapshot.sourceRunId || '临时测试'}</span>
+            <span className="truncate rounded bg-slate-50 px-1.5 py-0.5 font-mono text-slate-400" title={item.generationSnapshot.sourceCaseId || item.caseId}>case {item.generationSnapshot.sourceCaseId || item.caseId}</span>
+          </div>
+          {item.generationSnapshot.attempts.map((attempt) => <section key={attempt.id} className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs font-bold text-slate-700">
+              <span>{attempt.recordedAt}</span>
+              <span className="rounded bg-white px-1.5 py-0.5 ring-1 ring-slate-200">{attempt.body.model}</span>
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-500">{attempt.status} {attempt.httpStatus ?? ''}</span>
+            </div>
+            <p className="text-xs leading-5 text-slate-400">prepared 仅表示发送前已保存；transport_uncertain 无法确认服务端收到；response_received 表示收到 HTTP 响应，不保证模型成功处理。</p>
+            <div className="space-y-2">
+              {attempt.body.messages.map((message, index) => <div key={index} className="rounded-lg bg-white p-2.5 ring-1 ring-slate-100">
+                <div className="mb-1 text-[11px] font-bold text-slate-500">{message.role === 'system' ? 'System' : index === attempt.body.messages.length - 1 && message.role === 'user' ? '末尾 User' : '历史对话'} · {message.role}</div>
+                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-slate-800">{message.content}</pre>
+              </div>)}
+            </div>
+            <details className="rounded-md bg-white px-2.5 py-2 text-xs ring-1 ring-slate-100"><summary className="cursor-pointer font-semibold text-slate-500">原始 JSON（请求体及状态）</summary><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-slate-700">{JSON.stringify(attempt, null, 2)}</pre></details>
+          </section>)}
+        </>}
+      </div>
+    </details>
     {!inFlight && (
       <details className="group rounded-xl border border-slate-200 bg-white">
         <summary className="flex cursor-pointer select-none items-center gap-2 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">
@@ -1121,11 +1129,11 @@ export function RunItemDetailView({ item, run, runId, onOverwrite, onSaveAndNext
           重新测试此 case（低频工具：单独跑一次生成 + 评测，不影响当前结果）
         </summary>
         <div className="border-t border-slate-100 p-4">
-          {runId && <div className="mb-4 space-y-2 rounded border p-3">
-            <p>按已保存配置重测并覆盖此条结果；默认复用已有生成输出，仅重新评测。</p>
-            {run.useGenerator !== false && <label className="flex gap-2"><input type="checkbox" checked={forceRegenerate} onChange={(event) => setForceRegenerate(event.target.checked)} disabled={rerunning} />强制重新生成（不复用）：会调用生成模型并产生费用，覆盖原结果</label>}
-            <button type="button" disabled={rerunning} onClick={rerunSavedItem} className="rounded border px-3 py-2">{rerunning ? '运行中…' : '按保存配置重测并覆盖'}</button>
-            {rerunError && <p role="alert">{rerunError}</p>}
+          {runId && <div className="mb-4 space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <p className="text-sm text-slate-700">按已保存配置重测并覆盖此条结果；默认复用已有生成输出，仅重新评测。</p>
+            {run.useGenerator !== false && <label className="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" className="mt-1" checked={forceRegenerate} onChange={(event) => setForceRegenerate(event.target.checked)} disabled={rerunning} />强制重新生成（不复用）：会调用生成模型并产生费用，覆盖原结果</label>}
+            <button type="button" disabled={rerunning} onClick={rerunSavedItem} className="rounded-lg border border-violet-200 bg-white px-3 py-2 text-xs font-bold text-violet-700 transition-colors hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-60">{rerunning ? '运行中…' : '按保存配置重测并覆盖'}</button>
+            {rerunError && <p role="alert" className="text-sm font-medium text-rose-700">{rerunError}</p>}
           </div>}
           <RetestPanel caseId={item.caseId} run={run} runId={runId} onOverwrite={onOverwrite} />
         </div>
