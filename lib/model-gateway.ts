@@ -1,4 +1,5 @@
 import { queryOne } from './db';
+import { generationAttempt, type GenerationObserver, type GenerationBody } from './generation-snapshot';
 import { acquireModelRequestSlot, resolveLimiterBucket } from './model-rate-limiter';
 import {
   endpointsFromRow,
@@ -66,6 +67,7 @@ export interface EvaluateRequest {
   reasoningEffort?: ReasoningEffort;
   /** 排队等限流名额时用于中止（如用户点了「停止运行」） */
   shouldAbort?: () => boolean;
+  onGenerationAttempt?: GenerationObserver;
 }
 
 export interface EvaluateResponse {
@@ -717,9 +719,26 @@ async function requestCompletion(
   maxTokens: number,
   reasoningEffort: ReasoningEffort | undefined,
   baseUrl: string,
-  apiKey: string
+  apiKey: string,
+  observer?: GenerationObserver
 ): Promise<CompletionOutcome> {
-  const response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
+  const body: GenerationBody = {
+    model,
+    messages: [
+      ...(system ? [{ role: 'system' as const, content: system }] : []),
+      ...messages.map((m) => ({ role: m.role, content: m.content })),
+    ],
+    temperature: 0,
+    max_tokens: maxTokens,
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+  };
+  const serializedBody = JSON.stringify(body);
+  const attempt = generationAttempt(body);
+  // Fail closed: evidence must be durable before any model dispatch.
+  await observer?.(attempt);
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -727,17 +746,13 @@ async function requestCompletion(
       // 避免 `Bearer ` 空凭据被严格网关误判为无效鉴权
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
-    body: JSON.stringify({
-      model,
-      messages: [
-        ...(system ? [{ role: 'system', content: system }] : []),
-        ...messages.map((m) => ({ role: m.role, content: m.content })),
-      ],
-      temperature: 0,
-      max_tokens: maxTokens,
-      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
-    }),
+    body: serializedBody,
   });
+  } catch (error) {
+    await observer?.({ ...attempt, status: 'transport_uncertain' });
+    throw error;
+  }
+  await observer?.({ ...attempt, status: 'response_received', responseAt: new Date().toISOString(), httpStatus: response.status });
 
   if (!response.ok) {
     const errorText = await readError(response);
@@ -760,7 +775,8 @@ async function callChatCompletions(
   messages: ChatMessage[],
   systemPrompt: string | null | undefined,
   reasoningEffort?: ReasoningEffort,
-  shouldAbort?: () => boolean
+  shouldAbort?: () => boolean,
+  observer?: GenerationObserver
 ) {
   // 空 systemPrompt = zero-shot：不带 system 消息
   const system = String(systemPrompt || '').trim();
@@ -776,7 +792,7 @@ async function callChatCompletions(
     throw new RunCancelledDuringQueueError();
   }
 
-  let outcome = await requestCompletion(model, messages, system, maxTokens, reasoningEffort, baseUrl, apiKey);
+  let outcome = await requestCompletion(model, messages, system, maxTokens, reasoningEffort, baseUrl, apiKey, observer);
 
   // 思考型模型（GLM / DeepSeek）可能把整个 max_tokens 预算耗在 reasoning 上，
   // 返回 finish_reason=length 且 content 为空 —— 表现为「评审输出为空 → 解析失败」。
@@ -794,7 +810,7 @@ async function callChatCompletions(
     if (!(await acquireModelRequestSlot(shouldAbort, bucket))) {
       throw new RunCancelledDuringQueueError();
     }
-    outcome = await requestCompletion(model, messages, system, maxTokens, reasoningEffort, baseUrl, apiKey);
+    outcome = await requestCompletion(model, messages, system, maxTokens, reasoningEffort, baseUrl, apiKey, observer);
   }
 
   // 提升到上限仍是空内容：保留可诊断的信息，别让上层只看到「空字符串」
@@ -878,7 +894,8 @@ export async function runEvaluation(input: EvaluateRequest): Promise<EvaluateRes
     input.messages,
     input.systemPrompt,
     input.reasoningEffort,
-    input.shouldAbort
+    input.shouldAbort,
+    input.onGenerationAttempt
   );
 
   return {

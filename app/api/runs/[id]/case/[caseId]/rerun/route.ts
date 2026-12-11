@@ -54,7 +54,8 @@ export async function POST(
 
   let outcome;
   try {
-    outcome = await rerunRunItem(run, item);
+    const body = await request.json().catch(() => ({}));
+    outcome = await rerunRunItem(run, item, body.forceRegenerate === true);
   } catch (error) {
     const message = error instanceof Error ? error.message : '重新运行异常';
     return NextResponse.json({ error: message }, { status: 500 });

@@ -388,6 +388,7 @@ export interface EvaluationRunRecord {
 }
 
 export interface EvaluationRunItemRecord {
+  generationSnapshot?: import('./generation-snapshot').GenerationSnapshot | null;
   id: string;
   runId: string;
   caseDbId: string | null;

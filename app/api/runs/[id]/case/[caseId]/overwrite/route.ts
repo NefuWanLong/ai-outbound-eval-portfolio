@@ -38,6 +38,15 @@ export async function POST(
   if (!item) return NextResponse.json({ error: '该 run 下没有这个 case 的明细' }, { status: 404 });
 
   const generatorOutput = result.generatorOutput != null ? String(result.generatorOutput) : null;
+  // Never trust a client-supplied snapshot. Resolve server-recorded evidence and bind
+  // it to the exact case/output, otherwise explicitly mark the new output unavailable.
+  const evidenceId = typeof result.generationEvidenceId === 'string' && uuidRegex.test(result.generationEvidenceId) ? result.generationEvidenceId : null;
+  const evidence = evidenceId ? await queryOne<{ snapshot: unknown }>(
+    `select e.snapshot from jotl97ayswo1_generation_evidence e
+     join jotl97ayswo1_evaluation_run_items i on i.case_db_id = e.case_db_id
+     where e.id = $1 and i.id = $2 and e.generator_output is not distinct from $3::text`,
+    [evidenceId, item.id, generatorOutput]
+  ) : null;
   const judgeOutput = result.judgeOutput != null ? String(result.judgeOutput) : null;
   const status = ['completed', 'failed', 'parse_failed'].includes(String(result.status)) ? String(result.status) : 'completed';
   // 判定码是权威存储值：优先取重测返回的 verdictCode（单 case 评测已按五态口径给出），
@@ -58,6 +67,7 @@ export async function POST(
     `update jotl97ayswo1_evaluation_run_items set
        raw_model_output = $1,
        generator_output = $1,
+       generation_snapshot = $12::jsonb,
        generator_matched = $2,
        judge_output = $3,
        judge_score = $4,
@@ -81,6 +91,7 @@ export async function POST(
       result.errorMessage ? String(result.errorMessage) : null,
       verdictCode,
       item.id,
+      evidence ? JSON.stringify(evidence.snapshot) : null,
     ]
   );
 

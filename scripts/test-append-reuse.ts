@@ -25,7 +25,7 @@ global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('zhenguanyu.com/api/home/v2/user/info')) {
     return new Response(JSON.stringify({ data: { name: 'wanlongbj', realName: '万龙' } }), { status: 200 });
   }
-  if (url.includes('nlp.zhenguanyu.com') || url.includes('model.zhenguanyu.com')) {
+  if (url.includes('/chat/completions') || url.includes('/models')) {
     let body: { messages?: Array<{ role: string; content: string }>; model?: string } = {};
     try { body = JSON.parse(String(init?.body || '{}')); } catch { /* ignore */ }
     if (body.model === 'gen-stub') {
@@ -38,7 +38,7 @@ global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     judgeCalls += 1;
     return new Response(JSON.stringify({ choices: [{ message: { content: '{"verdict": "通过"}' } }] }), { status: 200 });
   }
-  return realFetch(input as Request, init);
+  throw new Error(`Unexpected network request blocked by test: ${new URL(url).pathname}`);
 }) as typeof fetch;
 
 let failed = 0;
@@ -169,6 +169,21 @@ async function main() {
   check('run A 对新 case 生成一次且评到通过', a2?.generator_output === '生成输出-case-2' && a2?.judge_verdict === '1', JSON.stringify(a2));
   check('run B 复用同一份生成结果（不是各自重新生成）', b2?.generator_output === '生成输出-case-2' && b2?.judge_verdict === '1', JSON.stringify(b2));
   check(`新 case 只发生 1 次生成调用（实际 ${generatorCalls - genBefore} 次）`, generatorCalls - genBefore === 1, `生成 ${generatorCalls - genBefore} / 评测 ${judgeCalls}`);
+
+  const snapshots = await queryRows<{ generation_snapshot: import('../lib/generation-snapshot').GenerationSnapshot | null }>(
+    'select generation_snapshot from jotl97ayswo1_evaluation_run_items where case_db_id = $1 order by created_at', [caseDbIds[2]]
+  );
+  check('共享缓存保留同一原始请求及来源', snapshots.length === 2 && snapshots.every(row => row.generation_snapshot?.attempts[0]?.status === 'response_received') && snapshots[0].generation_snapshot?.attempts[0]?.id === snapshots[1].generation_snapshot?.attempts[0]?.id);
+  const legacy = await queryOne<{ generation_snapshot: unknown }>('select generation_snapshot from jotl97ayswo1_evaluation_run_items where run_id = $1 and case_db_id = $2', [runB!.id, caseDbIds[0]]);
+  check('历史克隆不伪造请求', legacy?.generation_snapshot === null);
+  const savedRun = await queryOne<Record<string, unknown>>('select * from jotl97ayswo1_evaluation_runs where id = $1', [runA!.id]);
+  const savedItem = await queryOne<Record<string, unknown>>('select * from jotl97ayswo1_evaluation_run_items where run_id = $1 and case_db_id = $2', [runA!.id, caseDbIds[2]]);
+  const { rerunRunItem: rerun } = await import('../lib/run-utils');
+  const beforeReuse = generatorCalls;
+  await rerun(savedRun!, savedItem!);
+  check('默认重测复用生成', generatorCalls === beforeReuse);
+  await rerun(savedRun!, savedItem!, true);
+  check('显式强制重测才重新生成', generatorCalls === beforeReuse + 1);
 
   // 3) 克隆行只有 raw_model_output（历史数据形态）也能复用，不触发重新生成
   const runC = await queryOne<{ id: string }>(

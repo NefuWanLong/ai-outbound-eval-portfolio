@@ -163,6 +163,17 @@ create table if not exists jotl97ayswo1_import_batches (
   created_at timestamptz not null default now()
 );
 
+-- Durable evidence for temporary single-case requests; server service-role only.
+create table if not exists jotl97ayswo1_generation_evidence (
+  id uuid primary key default gen_random_uuid(),
+  case_db_id uuid not null references jotl97ayswo1_cases(id) on delete cascade,
+  snapshot jsonb not null,
+  generator_output text,
+  created_at timestamptz not null default now()
+);
+alter table jotl97ayswo1_generation_evidence enable row level security;
+revoke all on jotl97ayswo1_generation_evidence from anon, authenticated;
+
 create table if not exists jotl97ayswo1_evaluation_runs (
   id uuid primary key default gen_random_uuid(),
   prompt_id uuid not null references jotl97ayswo1_prompts(id) on delete cascade,
@@ -226,6 +237,7 @@ create table if not exists jotl97ayswo1_evaluation_run_items (
   -- 第一步生成模型输出（与 generator_output 一致，历史兼容）
   raw_model_output text,
   generator_output text,
+  generation_snapshot jsonb,
   generator_matched boolean,
   -- 第二步评测模型的评审输出
   judge_output text,
@@ -262,6 +274,8 @@ create index if not exists idx_jotl97ayswo1_batch_pins_user
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_model text;
 alter table jotl97ayswo1_evaluation_runs add column if not exists generator_prompt_id uuid references jotl97ayswo1_prompts(id) on delete set null;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists generator_output text;
+alter table jotl97ayswo1_evaluation_run_items add column if not exists generation_snapshot jsonb;
+comment on column jotl97ayswo1_evaluation_run_items.generation_snapshot is 'Allowlisted generation request attempts and original run/item provenance; no headers or endpoint credentials. NULL means unavailable.';
 alter table jotl97ayswo1_evaluation_run_items add column if not exists generator_matched boolean;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_output text;
 alter table jotl97ayswo1_evaluation_run_items add column if not exists judge_score numeric;

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { queryOne } from '@/lib/db';
+import { queryOne, query } from '@/lib/db';
+import type { GenerationSnapshot } from '@/lib/generation-snapshot';
 import { runSingleCaseEvaluation, validateGeneratorFieldVisibility, validateJudgeFieldVisibility } from '@/lib/run-utils';
 import { isReasoningEffort, type ChatMessage } from '@/lib/model-gateway';
 import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, normalizeUseGenerator, type DialogueMessage, type TargetTurn } from '@/lib/prompt-eval-types';
@@ -69,6 +70,7 @@ export async function POST(request: Request) {
   }
 
   const caseRow = await queryOne<{
+    id: string;
     messages: unknown;
     target_turn: unknown;
     problem_types: unknown;
@@ -77,7 +79,7 @@ export async function POST(request: Request) {
     expected_behavior: unknown;
     testable: boolean;
   }>(
-    `select messages, target_turn, problem_types, severity, label_comment, expected_behavior, testable
+    `select id, messages, target_turn, problem_types, severity, label_comment, expected_behavior, testable
      from jotl97ayswo1_cases
      where dataset_id = $1 and sample_id = $2
      order by version_no desc
@@ -102,7 +104,16 @@ export async function POST(request: Request) {
   const targetTurn = (caseRow.target_turn || {}) as TargetTurn;
   const chatMessages: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
 
+  const evidenceId = crypto.randomUUID();
+  const snapshot: GenerationSnapshot = { version: 1, sourceCaseId: caseRow.id, attempts: [] };
   const result = await runSingleCaseEvaluation({
+    onGenerationAttempt: async (attempt) => {
+      const index = snapshot.attempts.findIndex(a => a.id === attempt.id);
+      if (index < 0) snapshot.attempts.push(attempt);
+      else snapshot.attempts[index] = attempt;
+      await query(`insert into jotl97ayswo1_generation_evidence (id, case_db_id, snapshot) values ($1, $2, $3::jsonb)
+        on conflict (id) do update set snapshot = excluded.snapshot`, [evidenceId, caseRow.id, JSON.stringify(snapshot)]);
+    },
     model,
     generatorModel,
     generatorSystemPrompt,
@@ -123,8 +134,13 @@ export async function POST(request: Request) {
     retryCount,
   });
 
+  if (snapshot.attempts.length) {
+    await query('update jotl97ayswo1_generation_evidence set generator_output = $2 where id = $1', [evidenceId, result.generatorOutput]);
+  }
   return NextResponse.json({
     result: {
+      generationEvidenceId: snapshot.attempts.length ? evidenceId : null,
+      generationSnapshot: snapshot.attempts.length ? snapshot : null,
       caseId,
       originalText: targetTurn.original_text || null,
       ...result,

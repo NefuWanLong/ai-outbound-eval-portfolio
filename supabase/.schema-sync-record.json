@@ -1,5 +1,11 @@
 {
-  "last_migration": "20250115000001_initial_schema.sql",
+  "last_migration": "20261211090100_temporary_generation_evidence.sql",
+  "generation_snapshot_migrations": {
+    "files": ["20261211090000_generation_request_snapshots.sql", "20261211090100_temporary_generation_evidence.sql"],
+    "connected_database_applied": true,
+    "production_deployment_verified": false,
+    "full_schema_synchronized": true
+  },
   "last_sync_commit": "initial",
   "last_sync_date": "2025-01-15T00:00:00Z",
   "migrations_count": 1,

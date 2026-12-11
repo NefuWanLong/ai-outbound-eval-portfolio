@@ -1,5 +1,16 @@
 # 进度日志
 
+## 2026-12-11 Actual generation snapshots
+
+Implemented gateway allowlisted body capture with durable prepared state before dispatch, HTTP-response/transport-uncertain lifecycle, token retry attempts; batch/shared cache and append clone provenance; single-case temporary evidence stored server-side and overwrite resolves evidence by case/output rather than accepting client snapshots. Historical NULL stays unavailable. Added actual-request detail section and explicit opt-in force regeneration on saved-config rerun; default output reuse unchanged. Existing member/admin guards preserved.
+
+Applied both 20261211090000 and 20261211090100 additive migrations successfully through configured USER_POSTGRESQL_URL. This confirms the connected database only, not a separate production environment/deployment. full-schema synchronized.
+
+Validation: pnpm build passed (including TypeScript); test-generation-snapshots passed; test-output-escalation passed (8 assertions); test-generator-visibility passed (23 assertions); extended test-append-reuse passed (16 assertions including shared evidence, historical NULL, default reuse and force generation). All model requests mocked; no production model calls. Initial append test failed before migration, rerun passed afterward; leftover fixture from that failed attempt cleaned explicitly (one test dataset).
+
+Health: localhost:8000 home 200, unauthenticated /api/runs 401. Inspected .next/dev/logs/next-development.log: existing middleware deprecation and pg SSL warning; no snapshot runtime/client error recorded. Dedicated dev-server.log and rum-events.log not present. Browser automation unavailable in exposed tools; interactive expand/click verification not claimed. No git commits or deployment.
+
+
 ## 2026-12-04 会话
 
 ### 已完成

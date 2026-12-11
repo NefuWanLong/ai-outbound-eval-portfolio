@@ -296,7 +296,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       // 查询模版 Run 所有的运行 items（以克隆/复用 generator_output）
       const templateItems = await queryRows<Record<string, unknown>>(
-        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment
+        `select generation_snapshot, case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment
          from jotl97ayswo1_evaluation_run_items
          where run_id = $1`,
         [templateRunId]
@@ -360,8 +360,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         for (const ti of templateItems) {
           await query(
             `insert into jotl97ayswo1_evaluation_run_items
-             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment)
-             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9)`,
+             (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment, generation_snapshot)
+             values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9, $10::jsonb)`,
             [
               newRunId,
               ti.case_db_id,
@@ -372,6 +372,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               ti.generator_matched,
               ti.manual_verdict,
               ti.manual_comment,
+              ti.generation_snapshot ? JSON.stringify({ ...(ti.generation_snapshot as object), reused: true }) : null,
             ]
           );
         }
@@ -475,7 +476,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       // 基准 run 的明细（生成结果 + 人工标注）只取一次，所有模型 × Prompt 组合共用
       const sourceItems = await queryRows<Record<string, unknown>>(
-        `select case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment
+        `select generation_snapshot, case_db_id, case_id, expected_label, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment
          from jotl97ayswo1_evaluation_run_items
          where run_id = $1`,
         [cloneSourceId]
@@ -578,8 +579,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           for (const ti of sourceItems) {
             await query(
               `insert into jotl97ayswo1_evaluation_run_items
-               (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment)
-               values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9)`,
+               (run_id, case_db_id, case_id, expected_label, status, retry_attempts, generator_output, raw_model_output, generator_matched, manual_verdict, manual_comment, generation_snapshot)
+               values ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $8, $9, $10::jsonb)`,
               [
                 newRunId,
                 ti.case_db_id,
@@ -590,6 +591,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
                 ti.generator_matched,
                 ti.manual_verdict,
                 ti.manual_comment,
+              ti.generation_snapshot ? JSON.stringify({ ...(ti.generation_snapshot as object), reused: true }) : null,
               ]
             );
           }

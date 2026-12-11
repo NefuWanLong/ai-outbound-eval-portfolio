@@ -1,4 +1,19 @@
 import crypto from 'node:crypto';
+import type { GenerationSnapshot, GenerationObserver } from './generation-snapshot';
+
+function snapshotRecorder(snapshot: GenerationSnapshot, persist?: (value: GenerationSnapshot) => Promise<void>): GenerationObserver {
+  return async (attempt) => {
+    const index = snapshot.attempts.findIndex((a) => a.id === attempt.id);
+    if (index < 0) snapshot.attempts.push(attempt);
+    else snapshot.attempts[index] = attempt;
+    await persist?.(snapshot);
+  };
+}
+
+async function persistGenerationSnapshot(runId: string, caseId: string, snapshot: GenerationSnapshot) {
+  await query(`update jotl97ayswo1_evaluation_run_items set generation_snapshot = $3::jsonb, generator_output = null, raw_model_output = null, predicted_label = null, generator_matched = null where run_id = $1 and case_db_id = $2`,
+    [runId, caseId, JSON.stringify(snapshot)]);
+}
 import { queryOne, queryRows, query } from './db';
 import { runEvaluation, isRetryableModelError, ModelApiError, RunCancelledDuringQueueError, type ChatMessage, type ReasoningEffort, type EvaluateResponse } from './model-gateway';
 import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from './verdict';
@@ -181,6 +196,7 @@ export type GenerationValue = {
   output: string;
   latencyMs: number;
   attempts: number;
+  snapshot?: GenerationSnapshot;
 };
 
 export type GenerationResult =
@@ -210,7 +226,8 @@ async function getSharedGeneration(
   cache: GenerationCache,
   key: string,
   run: () => Promise<EvaluateResponse>,
-  retryCount: number
+  retryCount: number,
+  snapshot?: GenerationSnapshot
 ): Promise<GenerationResult> {
   const existing = cache.get(key);
   if (existing) return existing;
@@ -224,6 +241,7 @@ async function getSharedGeneration(
         output: result.value.rawModelOutput || '',
         latencyMs: result.value.latencyMs || 0,
         attempts: result.attempts,
+        snapshot,
       },
     };
   })();
@@ -1248,6 +1266,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           generatorOutput = String(prefilled.generator_output ?? prefilled.raw_model_output);
           generatorLatency = 0;
           genAttempts = 0;
+          await query(`update jotl97ayswo1_evaluation_run_items set generation_snapshot = jsonb_set(generation_snapshot, '{reused}', 'true'::jsonb) where run_id = $1 and case_db_id = $2 and generation_snapshot is not null`, [runId, item.id]);
           // 克隆行可能没有带 matched（历史只有 raw_model_output 的形态）：按本次 run 的匹配规则补算
           generatorMatched = prefilled.generator_matched != null
             ? (prefilled.generator_matched as boolean | null)
@@ -1264,6 +1283,8 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
         } else {
           // 没有预置结果才真正发起生成调用；预置命中时不进这里，
           // 直接带着克隆的生成结果进入第二步评测（延迟=0、生成次数=0）。
+          const snapshot: GenerationSnapshot = { version: 1, sourceRunId: runId, sourceCaseId: String(item.id), attempts: [] };
+          const onGenerationAttempt = snapshotRecorder(snapshot, (value) => persistGenerationSnapshot(runId, String(item.id), value));
           let genRetry: { ok: true; value: EvaluateResponse; attempts: number } | { ok: false; error: unknown; attempts: number };
           if (input.generationCache) {
             // 矩阵批次共享生成：同一生成配置 + case 只生成一次，多个评测模型复用同一份回复。
@@ -1276,10 +1297,18 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
                 model: input.generatorModel,
                 systemPrompt: resolveGeneratorSystemPrompt(input),
                 messages: generatorMessages,
+                onGenerationAttempt,
                 reasoningEffort: input.reasoningEffort || undefined,
               }),
-              input.retryCount
+              input.retryCount,
+              snapshot
             );
+            if (shared.ok && shared.value.snapshot) {
+              await persistGenerationSnapshot(runId, String(item.id), {
+                ...shared.value.snapshot,
+                reused: shared.value.snapshot.sourceRunId !== runId,
+              });
+            }
             genRetry = shared.ok
               ? { ok: true, value: { model: input.generatorModel, rawModelOutput: shared.value.output, latencyMs: shared.value.latencyMs }, attempts: shared.value.attempts }
               : { ok: false, error: shared.error, attempts: shared.attempts };
@@ -1289,6 +1318,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
                 model: input.generatorModel,
                 systemPrompt: resolveGeneratorSystemPrompt(input),
                 messages: generatorMessages,
+                onGenerationAttempt,
                 reasoningEffort: input.reasoningEffort || undefined,
                 shouldAbort: cancelProbe,
               }),
@@ -1521,6 +1551,7 @@ export async function executeEvaluationRun(input: RunInput) {
 }
 
 export interface SingleCaseEvaluationInput {
+  onGenerationAttempt?: GenerationObserver;
   /** 第二步评测模型（judge） */
   model: string;
   /** 第一步生成模型 */
@@ -1641,6 +1672,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
     const genRetry = await runWithRetry(
       () => runEvaluation({
         model: input.generatorModel,
+        onGenerationAttempt: input.onGenerationAttempt,
         systemPrompt: resolveGeneratorSystemPrompt(input),
         messages: generatorMessages,
         reasoningEffort: input.reasoningEffort || undefined,
@@ -1816,7 +1848,7 @@ export type RerunOutcome = {
  * 并按 processEvaluationRun 同一口径写回 evaluation_run_items。
  * 不经过任何 HTTP 调用，调用方必须已完成鉴权。
  */
-export async function rerunRunItem(runRow: Record<string, unknown>, item: Record<string, unknown>): Promise<RerunOutcome> {
+export async function rerunRunItem(runRow: Record<string, unknown>, item: Record<string, unknown>, forceRegenerate = false): Promise<RerunOutcome> {
   const runId = String(runRow.id);
   const itemId = String(item.id);
   const caseDbId = String(item.case_db_id);
@@ -1901,6 +1933,9 @@ export async function rerunRunItem(runRow: Record<string, unknown>, item: Record
     ? String(prefilled.generator_output)
     : (prefilled?.raw_model_output != null ? String(prefilled.raw_model_output) : null);
   const prefilledGeneratorMatched = prefilled?.generator_matched != null ? prefilled.generator_matched : null;
+  if ((!forceRegenerate || !normalizeUseGenerator(runRow.use_generator)) && prefilledGeneratorOutput != null) {
+    await query(`update jotl97ayswo1_evaluation_run_items set generation_snapshot = jsonb_set(generation_snapshot, '{reused}', 'true'::jsonb) where id = $1 and generation_snapshot is not null`, [itemId]);
+  }
 
   // 先把明细标成 running：重跑期间前端刷新页面能看到「运行中」而不是旧结果，
   // 也让「运行所有失败 case」期间的进度统计（progress 接口）能算上它。
@@ -1938,7 +1973,11 @@ export async function rerunRunItem(runRow: Record<string, unknown>, item: Record
       retryCount: Number(runRow.retry_count) || 1,
       // 预置复用：克隆来的生成结果（两步模式）/ 原始回复快照（直接评测模式）作为评判对象，
       // 重跑只重新评测不重新生成；为 null 时（本来就没有克隆数据）回退各模式的默认口径
-      prefilledGeneratorOutput: prefilledGeneratorOutput,
+      onGenerationAttempt: snapshotRecorder(
+        { version: 1, sourceRunId: runId, sourceCaseId: caseDbId, attempts: [] },
+        (snapshot) => persistGenerationSnapshot(runId, caseDbId, snapshot)
+      ),
+      prefilledGeneratorOutput: forceRegenerate && normalizeUseGenerator(runRow.use_generator) ? null : prefilledGeneratorOutput,
       prefilledGeneratorMatched: prefilledGeneratorMatched,
     });
   } catch (error) {
@@ -2205,6 +2244,7 @@ export function mapRunItem(row: Record<string, unknown>, ctx?: RunItemContext): 
     caseId: String(row.case_id),
     expectedLabel: row.expected_label ? String(row.expected_label) : null,
     rawModelOutput: row.raw_model_output ? String(row.raw_model_output) : null,
+    generationSnapshot: (row.generation_snapshot as GenerationSnapshot | null) ?? null,
     generatorOutput: row.generator_output ? String(row.generator_output) : (row.raw_model_output ? String(row.raw_model_output) : null),
     generatorMatched: row.generator_matched === null || row.generator_matched === undefined ? null : row.generator_matched === true,
     judgeOutput,

@@ -59,6 +59,8 @@ export type RunSummary = {
 };
 
 export type RunItemDetailData = {
+  generationEvidenceId?: string | null;
+  generationSnapshot?: import('@/lib/generation-snapshot').GenerationSnapshot | null;
   id: string;
   caseId: string;
   messages?: unknown;
@@ -430,7 +432,7 @@ export function CaseConversation({ item, useGenerator = true }: { item: RunItemD
         </div>
         {item.judgeInput && (
           <details className="mb-2 rounded-md border border-violet-100/70 bg-white p-2 text-xs">
-            <summary className="cursor-pointer select-none font-semibold text-slate-500">评测模型输入（第二步收到的用户消息）</summary>
+            <summary className="cursor-pointer select-none font-semibold text-slate-500">评测模型输入（当前配置预览，非历史请求）</summary>
             <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words font-sans leading-5 text-slate-700">{item.judgeInput}</pre>
           </details>
         )}
@@ -650,6 +652,8 @@ function RetestPanel({ caseId, run, runId, onOverwrite }: { caseId: string; run:
       if (!r) throw new Error('重测未返回结果');
       const item: RunItemDetailData = {
         id: `single-${Date.now()}`,
+        generationEvidenceId: r.generationEvidenceId ?? null,
+        generationSnapshot: r.generationSnapshot ?? null,
         caseId,
         originalText: r.originalText ?? null,
         expectedLabel: r.originalText ?? null,
@@ -1070,12 +1074,45 @@ export function ManualVerdictPanel({ item, runId, onUpdate, onSaveAndNext }: { i
  * runId + onOverwrite：重测完成后可把结果覆盖回该 run 的这条 case（覆盖后由调用方刷新数据）。
  */
 export function RunItemDetailView({ item, run, runId, onOverwrite, onSaveAndNext }: { item: RunItemDetailData; run: RunSummary; runId?: string; onOverwrite?: (item: RunItemDetailData) => void; onSaveAndNext?: () => void }) {
-  // 还在排队 / 运行中的 case 没有结果：不能人工核验，也不该同时发起「重新测试」（会和后台 worker 抢同一行）
+  const [forceRegenerate, setForceRegenerate] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
+  const [rerunError, setRerunError] = useState('');
+  async function rerunSavedItem() {
+    if (!runId) return;
+    setRerunning(true);
+    setRerunError('');
+    try {
+      const response = await fetch(`/api/runs/${runId}/case/${encodeURIComponent(item.caseId)}/rerun`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forceRegenerate }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '重新运行失败');
+      if (data.item) onOverwrite?.({ ...item, ...data.item });
+      if (data.warning) setRerunError(data.warning);
+    } catch (error) { setRerunError(error instanceof Error ? error.message : '重新运行失败'); }
+    finally { setRerunning(false); }
+  }
   const inFlight = isItemInFlight(item);
   // 阅读动线：先看标注与结论（基础信息）→ 直接核验（人工核验面板）→ 再看评测过程细节（两步评测/目标轮次/对话上下文）；
   // 「重新测试」是低频工具动作，折叠到底部不干扰核验主流程。
   return <div className="space-y-3">
     {!inFlight && <ManualVerdictPanel item={item} runId={runId} onUpdate={onOverwrite} onSaveAndNext={onSaveAndNext} />}
+    <details className="rounded-xl border border-slate-200 bg-white p-4">
+      <summary className="cursor-pointer font-semibold">第一步实际生成请求</summary>
+      {!item.generationSnapshot?.attempts.length ? <p>历史运行未记录实际请求快照，无法追溯。当前配置预览不代表历史请求。</p> : <>
+        <p>{item.generationSnapshot.reused ? '复用原始调用' : '实际调用'} · 来源 run {item.generationSnapshot.sourceRunId || '临时测试'} · case {item.generationSnapshot.sourceCaseId || item.caseId}</p>
+        {item.generationSnapshot.attempts.map((attempt) => <section key={attempt.id} className="my-3 space-y-2">
+          <p>{attempt.recordedAt} · {attempt.body.model} · {attempt.status} {attempt.httpStatus ?? ''}</p>
+          <p className="text-xs text-slate-500">prepared 仅表示发送前已保存；transport_uncertain 无法确认服务端收到；response_received 表示收到 HTTP 响应，不保证模型成功处理。</p>
+          {attempt.body.messages.map((message, index) => <div key={index}>
+            <strong>{message.role === 'system' ? 'System' : index === attempt.body.messages.length - 1 && message.role === 'user' ? '末尾 User' : '历史对话'} · {message.role}</strong>
+            <pre className="whitespace-pre-wrap break-words">{message.content}</pre>
+          </div>)}
+          <details><summary>原始 JSON（请求体及状态）</summary><pre className="whitespace-pre-wrap break-words">{JSON.stringify(attempt, null, 2)}</pre></details>
+        </section>)}
+      </>}
+    </details>
     <CaseConversation item={item} useGenerator={run.useGenerator !== false} />
     {!inFlight && (
       <details className="group rounded-xl border border-slate-200 bg-white">
@@ -1084,6 +1121,12 @@ export function RunItemDetailView({ item, run, runId, onOverwrite, onSaveAndNext
           重新测试此 case（低频工具：单独跑一次生成 + 评测，不影响当前结果）
         </summary>
         <div className="border-t border-slate-100 p-4">
+          {runId && <div className="mb-4 space-y-2 rounded border p-3">
+            <p>按已保存配置重测并覆盖此条结果；默认复用已有生成输出，仅重新评测。</p>
+            {run.useGenerator !== false && <label className="flex gap-2"><input type="checkbox" checked={forceRegenerate} onChange={(event) => setForceRegenerate(event.target.checked)} disabled={rerunning} />强制重新生成（不复用）：会调用生成模型并产生费用，覆盖原结果</label>}
+            <button type="button" disabled={rerunning} onClick={rerunSavedItem} className="rounded border px-3 py-2">{rerunning ? '运行中…' : '按保存配置重测并覆盖'}</button>
+            {rerunError && <p role="alert">{rerunError}</p>}
+          </div>}
           <RetestPanel caseId={item.caseId} run={run} runId={runId} onOverwrite={onOverwrite} />
         </div>
       </details>
