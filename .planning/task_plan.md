@@ -1,3 +1,8 @@
+# 生成闭环
+- in_progress Case 参数与历史样本注入
+- pending 工作台预览与实际生成
+- pending 测试构建
+
 # 任务：追加评测支持重选评测模型输入内容（judgeFieldVisibility）
 
 ## 用户需求

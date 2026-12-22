@@ -369,6 +369,64 @@ function promptEntryLabel(entry?: Prompt) {
   return entry ? `${entry.groupName || ''} ${entry.name}`.trim() : '已选';
 }
 
+type PreviewResult = {
+  cases: { id: string; title: string }[];
+  caseId: string;
+  system: string;
+  messages: { role: string; content: string }[];
+  warnings: string[];
+};
+
+function GeneratorPreview({ request }: { request: string }) {
+  const [result, setResult] = useState<PreviewResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+
+  async function preview(caseId?: string) {
+    controller.current?.abort();
+    const current = new AbortController();
+    controller.current = current;
+    setLoading(true);
+    setError('');
+    setResult(null);
+    try {
+      const response = await fetch('/api/generator-preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...JSON.parse(request), caseId }), signal: current.signal,
+      });
+      const data: PreviewResult | { error: string } = await response.json();
+      if ('error' in data) throw new Error(data.error);
+      if (!response.ok) throw new Error('预览失败');
+      if (!current.signal.aborted) setResult(data);
+    } catch (e) {
+      if (!current.signal.aborted) setError(e instanceof Error ? e.message : '预览失败');
+    } finally {
+      if (!current.signal.aborted) setLoading(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 space-y-2 border-t border-slate-200 pt-2 text-xs text-slate-600">
+      <button type="button" className="rounded border border-blue-200 bg-white px-2 py-1 text-blue-700 disabled:opacity-50" disabled={!request || loading} onClick={() => preview(result?.caseId)}>
+        {loading ? '预览中…' : result ? '刷新预览' : '按 case 预览生成输入'}
+      </button>
+      {!request && <span className="ml-2">请先选择数据集和生成模型</span>}
+      {error && <p role="alert" className="text-red-600">{error}</p>}
+      {result && <>
+        <Select value={result.caseId} onChange={preview} options={result.cases.map(c => ({ value: c.id, label: c.title || c.id }))} placeholder="选择 case" />
+        {result.warnings.map((warning, i) => <p key={i} className="text-amber-700">{warning}</p>)}
+        <div className="max-h-80 space-y-2 overflow-auto rounded border border-slate-200 bg-white p-2">
+          {[{ role: 'system', content: result.system || '（无）' }, ...result.messages].map((message, i) => (
+            <div key={i}><b>{message.role}</b><pre className="whitespace-pre-wrap break-all font-sans">{message.content}</pre></div>
+          ))}
+        </div>
+      </>}
+    </div>
+  );
+}
+
 export default function WorkbenchPage() {
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [selectedPromptIds, setSelectedPromptIds] = useState<string[]>([]);
@@ -389,6 +447,12 @@ export default function WorkbenchPage() {
   /** 评测模型输入长度上限（字符；null = 不限制） */
   const [judgeInputMaxChars, setJudgeInputMaxChars] = useState<number | null>(DEFAULT_JUDGE_INPUT_MAX_CHARS);
   /** 是否经过生成模型（false = 跳过第一步生成，直接评 case 错误轮次输出） */
+  const [historyConfig, setHistoryConfig] = useState({ enabled: false, maxSamples: 3, maxChars: 2000, signals: ['FP', 'FN', 'TP'] });
+  const generationFields = { ...generatorFieldVisibility, historyConfig };
+  const previewRequest = selectedDatasetId && generatorModel ? JSON.stringify({
+    datasetId: selectedDatasetId, generatorPromptId: generatorPromptId || null,
+    model: generatorModel, generatorFieldVisibility: generationFields,
+  }) : '';
   const [useGenerator, setUseGenerator] = useState<boolean>(DEFAULT_USE_GENERATOR);
   const [availableModels, setAvailableModels] = useState<AvailableModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);

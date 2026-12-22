@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -135,6 +135,10 @@ export default function ModelsConfigPage() {
   const [testingKey, setTestingKey] = useState('');
   // 最近一次接口测试返回的模型数量。测试可以使用未保存的地址 / Key，不能混同于当前列表数量。
   const [testCounts, setTestCounts] = useState<Record<string, number>>({});
+  // 仅记录自动发现模型在成功刷新后消失的情况；手动模型不参与失效判断。
+  const [expiredModels, setExpiredModels] = useState<Set<string>>(new Set());
+  const settingsRef = useRef<Settings | null>(null);
+  const discoveredModelsRef = useRef<ModelRow[]>([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -146,7 +150,7 @@ export default function ModelsConfigPage() {
         setError(data.error || '读取模型配置失败（需要管理员权限）');
         return;
       }
-      setSettings({
+      const nextSettings: Settings = {
         apiEndpoints: Array.isArray(data.apiEndpoints) ? data.apiEndpoints : [],
         defaultEndpointId: String(data.defaultEndpointId || ''),
         defaultKeyFromEnv: Boolean(data.defaultKeyFromEnv),
@@ -154,7 +158,9 @@ export default function ModelsConfigPage() {
         modelCategories: data.modelCategories || {},
         modelDisplayNames: data.modelDisplayNames || {},
         discoveredModelsRemoved: Array.isArray(data.discoveredModelsRemoved) ? data.discoveredModelsRemoved : [],
-      });
+      };
+      settingsRef.current = nextSettings;
+      setSettings(nextSettings);
     } catch (err) {
       setError(err instanceof Error ? err.message : '读取模型配置失败');
     }
@@ -173,8 +179,23 @@ export default function ModelsConfigPage() {
         setEndpointErrors(Array.isArray(data.endpointErrors) ? data.endpointErrors : []);
         return;
       }
-      setModels(Array.isArray(data.models) ? data.models : []);
-      setEndpointErrors(Array.isArray(data.endpointErrors) ? data.endpointErrors : []);
+      const nextModels = Array.isArray(data.models) ? (data.models as ModelRow[]) : [];
+      const nextErrors = Array.isArray(data.endpointErrors) ? data.endpointErrors : [];
+      setModels(nextModels);
+      setEndpointErrors(nextErrors);
+      if (force) {
+        const currentDiscovered = new Set(nextModels.filter((model) => model.source === 'discovered').map((model) => `${model.endpointId}:${model.id}`));
+        const manualIds = new Set((settingsRef.current?.apiEndpoints || []).flatMap((endpoint) => endpoint.models.map((model) => `${endpoint.id}:${model.id}`)));
+        const expired = new Set<string>();
+        for (const previous of discoveredModelsRef.current) {
+          const key = `${previous.endpointId}:${previous.id}`;
+          if (!currentDiscovered.has(key) && !manualIds.has(key) && !nextErrors.some((item: EndpointModelsError) => item.endpointId === previous.endpointId)) {
+            expired.add(key);
+          }
+        }
+        discoveredModelsRef.current = nextModels.filter((model) => model.source === 'discovered');
+        setExpiredModels(expired);
+      }
     } catch (err) {
       setModelsError(err instanceof Error ? err.message : '加载模型列表失败');
     } finally {
@@ -574,8 +595,9 @@ export default function ModelsConfigPage() {
               const isManual = item.source === 'manual';
               const editingName = editingNameId === item.id;
               const endpointFailed = errorByEndpoint.has(item.endpointId);
+              const expired = !isManual && expiredModels.has(`${item.endpointId}:${item.id}`) && !endpointFailed;
               return (
-                <tr key={item.id} className={`border-b border-slate-100 ${hidden ? 'opacity-50' : ''}`}>
+                <tr key={item.id} className={`border-b border-slate-100 ${hidden || expired ? 'opacity-50' : ''}`}>
                   <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-800">{item.id}</td>
 
                   {/* 展示名：手动 / 自动发现模型都可改（自动发现模型的改名存全局覆盖表，不影响归属） */}
@@ -679,12 +701,15 @@ export default function ModelsConfigPage() {
                   <td className="px-3 py-2.5">
                     <span
                       className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${
-                        hidden
-                          ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
-                          : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                        expired
+                          ? 'bg-slate-100 text-slate-500 ring-1 ring-slate-300'
+                          : hidden
+                            ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+                            : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
                       }`}
+                      title={expired ? '自动发现接口已不再提供该模型' : hidden ? '模型仍可用，仅从下拉列表隐藏' : '模型可正常使用'}
                     >
-                      {hidden ? '已隐藏' : '启用中'}
+                      {expired ? '已失效' : hidden ? '已隐藏' : '启用中'}
                     </span>
                   </td>
                   <td className="px-3 py-2.5 text-right">

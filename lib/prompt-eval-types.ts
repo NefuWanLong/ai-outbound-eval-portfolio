@@ -98,7 +98,7 @@ export const GENERATOR_FIELD_VISIBILITY_META: Array<{ key: keyof GeneratorFieldV
 ];
 
 /** 归一化可见性配置：缺失/非法字段回退默认值（老 run 的 null 也按默认解释） */
-export function normalizeGeneratorFieldVisibility(input: unknown): GeneratorFieldVisibility {
+export function normalizeGeneratorFieldVisibility(input: unknown): GeneratorFieldVisibility & { historyConfig?: {enabled:boolean; signals:string[]; maxSamples:number; maxChars:number} } {
   const source = (input && typeof input === 'object' ? (input as Record<string, unknown>) : {});
   const result: GeneratorFieldVisibility = { ...DEFAULT_GENERATOR_FIELD_VISIBILITY };
   for (const key of Object.keys(DEFAULT_GENERATOR_FIELD_VISIBILITY) as Array<keyof GeneratorFieldVisibility>) {
