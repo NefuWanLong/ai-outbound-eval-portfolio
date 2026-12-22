@@ -572,6 +572,12 @@ export default function ModelsConfigPage() {
   function renderModelTable(rows: ModelRow[]) {
     return (
       <div className="thin-scrollbar overflow-x-auto">
+        <div className="mb-2 flex flex-wrap items-center gap-3 px-3 text-xs text-slate-500">
+          <span className="font-semibold text-slate-600">状态说明：</span>
+          <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />启用中：可正常使用</span>
+          <span className="inline-flex items-center gap-1.5"><EyeOff className="h-3.5 w-3.5 text-amber-600" />已隐藏：暂不出现在模型下拉中</span>
+          <span className="inline-flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5 text-slate-500" />已失效：接口已不再提供</span>
+        </div>
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-400">
@@ -704,6 +710,7 @@ export default function ModelsConfigPage() {
                             ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
                             : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
                       }`}
+                      title={expired ? '接口已不再提供该模型' : hidden ? '已从模型下拉中隐藏，但模型仍可用' : '模型可正常使用'}
                     >
                       {expired ? '已失效' : hidden ? '已隐藏' : '启用中'}
                     </span>

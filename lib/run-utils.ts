@@ -18,6 +18,7 @@ import { queryOne, queryRows, query } from './db';
 import { runEvaluation, isRetryableModelError, ModelApiError, RunCancelledDuringQueueError, type ChatMessage, type ReasoningEffort, type EvaluateResponse } from './model-gateway';
 import { coerceVerdictCode, codeToMatched, matchedToCode, isVerdictCode, type RunFailedReason, type UnscorableReason, type VerdictCode } from './verdict';
 import { isRunCancelRequested, requestRunCancel, clearRunCancel } from './run-cancel';
+import { buildFailureSampleInjection } from './failure-sample-injection';
 import {
   normalizeGeneratorFieldVisibility,
   normalizeJudgeFieldVisibility,
@@ -271,6 +272,8 @@ type RunInput = {
   generatorPromptVersionId?: string | null;
   /** 第一步生成模型 system prompt（与 generatorPromptId 对应；空 = zero-shot） */
   generatorSystemPrompt?: string | null;
+  /** 方案三动态失败样本参考块；为空时保持旧行为 */
+  failureSampleInjection?: string | null;
   /** 生成模型可见字段开关（不传按默认：只给 messages + user_prompt） */
   generatorFieldVisibility?: GeneratorFieldVisibility | null;
   /** 评测模型输入可见字段开关（不传按默认：只给 messages + user_prompt 作参考，模型输出恒可见） */
@@ -297,8 +300,8 @@ type RunInput = {
 // 评审 Prompt 模板见 lib/prompt-templates.ts（JUDGE_PROMPT_TEMPLATE，与迁移种子一致）。
 
 /** 合并系统 Prompt 与可见的任务背景/参考信息；两者均为空时不带 system 消息。 */
-export function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemPrompt'>, messages: ChatMessage[] = []): string {
-  return [String(input.generatorSystemPrompt || '').trim(), ...messages.filter((m) => m.role === 'system').map((m) => m.content)]
+export function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemPrompt' | 'failureSampleInjection'>, messages: ChatMessage[] = []): string {
+  return [String(input.generatorSystemPrompt || '').trim(), ...messages.filter((m) => m.role === 'system').map((m) => m.content), String(input.failureSampleInjection || '').trim()]
     .filter(Boolean).join('\n\n');
 }
 
