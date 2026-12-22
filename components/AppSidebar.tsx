@@ -8,6 +8,7 @@ import { useCurrentUser } from '@/lib/use-current-user';
 const navItems = [
   { href: '/workbench', label: '评测工作台', icon: Activity },
   { href: '/scenarios', label: '场景评测', icon: FlaskConical },
+  { href: '/scenarios/compare', label: '场景评测对比', icon: PieChart },
   { href: '/models', label: '模型配置', icon: Cpu },
   { href: '/prompts', label: 'Prompt 管理', icon: TerminalSquare },
   { href: '/datasets', label: 'Dataset 管理', icon: Database },
