@@ -29,9 +29,9 @@ export async function loadHistory(
 ): Promise<Sample[]> {
   const opts = options(config);
   if (!opts) return [];
-  const rows = await queryRows<{ case_id: string; run_id: string; signal: Signal; manual_comment: string | null }>(
+  const rows = await queryRows<{ case_id: string; item_id:string; run_id: string; signal: Signal; manual_comment: string | null }>(
     `with feedback as (
-       select i.case_id, i.run_id, i.manual_comment, r.finished_at,
+       select i.id as item_id, i.case_id, i.run_id, i.manual_comment, r.finished_at,
               case when i.manual_verdict = '1' and i.judge_verdict = '0' then 'FP'
                    when i.manual_verdict = '0' and i.judge_verdict = '1' then 'FN'
                    when i.manual_verdict = '0' and i.judge_verdict = '0' then 'TP' end as signal
@@ -41,7 +41,7 @@ export async function loadHistory(
          and r.generator_model = $3 and r.use_generator
          and r.status = 'completed' and i.status = 'completed'
      )
-     select case_id, run_id, signal, manual_comment from feedback
+     select item_id, case_id, run_id, signal, manual_comment from feedback
      where signal = any($4::text[])
      order by finished_at desc nulls last, run_id, case_id limit 100`,
     [datasetId, generatorPromptId, model, opts.allowed],
@@ -49,7 +49,7 @@ export async function loadHistory(
   return rows.map(row => {
     const tags = categories.filter(tag => row.manual_comment?.includes(tag));
     const detail = tags.length ? `：${tags.join('、')}` : '';
-    return { caseId: row.case_id, text: `[${row.signal}] ${descriptions[row.signal]}${detail}（来源：运行 ${row.run_id}）` };
+    return { caseId: row.case_id, text: `[${row.signal}] ${descriptions[row.signal]}${detail}（来源：运行 ${row.run_id} / 明细 ${row.item_id}）` };
   });
 }
 
