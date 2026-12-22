@@ -29,7 +29,7 @@ function parameters(source: string) {
   }
   // Case user_prompt 常是“字段为值”的背景说明，而不是键值表。
   // 例如“孩子称呼为沐杉”“最终价格为9元”；兼容中文字段名和末尾标点。
-  const aliases: Record<string, string> = { 原价格: '原价', 两本实物书名目: '两本实物书' };
+  const aliases: Record<string, string> = { 两本实物书名目: '两本实物书' };
   const byValue = /(?:^|[\n；;，,。])\s*[-*•]?\s*([^：:，,。；;\n]{2,30}?)\s*为\s*([^\n；;，,。]+)/g;
   let match: RegExpExecArray | null;
   while ((match = byValue.exec(text))) {
@@ -50,6 +50,11 @@ export function renderCaseTemplate(template: string, raw: string) {
   const sourceIndex = heading?.index ?? -1;
   const source = heading ? text.slice(heading.end).replace(/^\s*[:：]?\s*/, '') : text;
   const values = parameters(source);
+  const original = values.get('原价') ?? values.get('原价格');
+  if (original !== undefined) {
+    if (!values.has('原价')) values.set('原价', original);
+    if (!values.has('原价格')) values.set('原价格', original);
+  }
   // 外呼模板优先使用同名字段；仅在缺少该字段时读取 Case 中的别名。
   if (start) {
     const aliases = [

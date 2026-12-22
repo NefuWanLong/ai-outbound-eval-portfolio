@@ -149,6 +149,7 @@ export default function ModelsConfigPage() {
   }
   // 仅记录自动发现模型在成功刷新后消失的情况；手动模型不参与失效判断。
   const [expiredModels, setExpiredModels] = useState<Set<string>>(new Set());
+  const [callTests, setCallTests] = useState<Record<string, { loading?: boolean; ok?: boolean; latencyMs?: number; error?: string }>>({});
   const settingsRef = useRef<Settings | null>(null);
   const discoveredModelsRef = useRef<ModelRow[]>([]);
   const [message, setMessage] = useState('');
@@ -291,6 +292,27 @@ export default function ModelsConfigPage() {
     } finally {
       setSaving(false);
       setSavingKey('');
+    }
+  }
+
+  async function testModelCall(item: ModelRow) {
+    const key = `${item.endpointId}:${item.id}`;
+    setCallTests((prev) => ({ ...prev, [key]: { loading: true } }));
+    try {
+      const response = await fetch('/api/model-settings/test-call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpointId: item.endpointId, model: item.id }),
+      });
+      const data = await response.json().catch(() => ({}));
+      setCallTests((prev) => ({
+        ...prev,
+        [key]: response.ok && data.ok
+          ? { ok: true, latencyMs: Number(data.latencyMs) || 0 }
+          : { ok: false, error: String(data.error || '模型调用失败') },
+      }));
+    } catch (error) {
+      setCallTests((prev) => ({ ...prev, [key]: { ok: false, error: error instanceof Error ? error.message : '请求失败' } }));
     }
   }
 
@@ -751,6 +773,20 @@ export default function ModelsConfigPage() {
                   </td>
                   <td className="px-3 py-2.5 text-right">
                     <div className="inline-flex items-center justify-end gap-1.5">
+                      {(() => {
+                        const callTest = callTests[`${item.endpointId}:${item.id}`];
+                        return (
+                          <button
+                            onClick={() => testModelCall(item)}
+                            disabled={callTest?.loading}
+                            className={smallBtnCls}
+                            title="实际调用该模型发送最小测试请求"
+                          >
+                            {callTest?.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
+                            {callTest?.loading ? '测试中' : '测试调用'}
+                          </button>
+                        );
+                      })()}
                       <button
                         onClick={() => removeModel(item)}
                         disabled={!canEdit}
