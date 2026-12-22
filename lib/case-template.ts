@@ -1,4 +1,11 @@
-const heading = '【本通电话的实际情况】';
+function lastCallHeading(text: string) {
+  const pattern = /^[ \t]*#{1,6}[ \t]*(?:【本通电话的实际情况】|本通电话的实际情况)[ \t]*(?:（[^\r\n]*?）|\([^\r\n]*?\))?[ \t]*[:：]?[ \t]*$|【本通电话的实际情况】/gm;
+  let last = null;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    last = {index: match.index, end: pattern.lastIndex};
+  }
+  return last;
+}
 const slot = /(?<!\{)\{\s*([\w.\-\u3400-\u9fff]+)\s*\}(?!\})/g;
 
 function parameters(source: string) {
@@ -14,7 +21,7 @@ function parameters(source: string) {
     } catch { /* A line such as {家长称呼}：李女士 is not JSON. */ }
   }
   for (const line of text.split(/\r?\n|[；;，,](?=\s*[\w.\-\u3400-\u9fff]{1,50}\s*[:：=])/)) {
-    const row = line.trim().replace(/^(?:[-*•]\s+|\d+[、.)）]\s*)/, '');
+    const row = line.trim().replace(/^(?:[-*•]\s*|\d+[、.)）]\s*)/, '');
     const pair = row.match(/^\|\s*([^|]+)\|\s*([^|]+)\|/) ?? row.match(/^([^:=：]{1,100}?)\s*[:=：]\s*(.+)$/);
     if (!pair) continue;
     const key = pair[1].replace(/[*`【】{}"']/g, '').trim();
@@ -26,12 +33,12 @@ function parameters(source: string) {
 // Only interpolate the template once. Values from a case are never templates.
 export function renderCaseTemplate(template: string, raw: string) {
   const text = raw.trim();
-  const index = template.lastIndexOf(heading);
-  const start = index < 0 ? 0 : index + heading.length;
+  const start = lastCallHeading(template)?.end ?? 0;
   const prefix = template.slice(0, start);
   const body = template.slice(start);
-  const sourceIndex = start ? text.lastIndexOf(heading) : -1;
-  const source = sourceIndex < 0 ? text : text.slice(sourceIndex + heading.length).replace(/^\s*[:：]?\s*/, '');
+  const heading = start ? lastCallHeading(text) : null;
+  const sourceIndex = heading?.index ?? -1;
+  const source = heading ? text.slice(heading.end).replace(/^\s*[:：]?\s*/, '') : text;
   const values = parameters(source);
   if (text) values.set('user_prompt', text);
   const missing = new Set<string>();
@@ -58,5 +65,5 @@ export function renderCaseTemplate(template: string, raw: string) {
   if (start && source && sourceIndex >= 0 && !matched && !missing.size) {
     return {system: prefix + '\n' + source, embedded: sourceIndex === 0, missing: [] as string[]};
   }
-  return {system, embedded: embedded || (start > 0 && matched && sourceIndex <= 0), missing: Array.from(missing)};
+  return {system, callSection: start > 0, embedded: embedded || (start > 0 && matched && sourceIndex <= 0), missing: Array.from(missing)};
 }

@@ -1,4 +1,6 @@
 # 外呼注入
+- in_progress 兼容 Markdown 标题并统一提示
+- pending 回归、构建
 - complete 核查本地案例格式
 - complete 限定末段注入
 - complete 回归

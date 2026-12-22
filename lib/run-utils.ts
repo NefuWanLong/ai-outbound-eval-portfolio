@@ -305,7 +305,7 @@ export function composeGenerator(template: string | null | undefined, content: G
   const messages = buildGeneratorMessages(content, visibility);
   const context = rendered.embedded ? buildGeneratorMessages({...content, userPrompt:''}, visibility) : messages;
   const base = resolveGeneratorSystemPrompt({generatorSystemPrompt: rendered.system}, context);
-  const warnings = rendered.missing.length && template?.includes('【本通电话的实际情况】')
+  const warnings = rendered.missing.length && rendered.callSection
     ? [`本通电话缺少参数：${rendered.missing.join('、')}。已标记为“未注入”，按“已知信息”表格兜底。`]
     : rendered.missing.map(key => `未找到参数 ${key}，保留原占位符`);
   if (!raw) warnings.push(visibility.userPrompt ? '该 Case 的 user_prompt 为空' : 'user_prompt 已隐藏，不注入参数');
