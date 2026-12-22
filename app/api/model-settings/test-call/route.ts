@@ -17,7 +17,6 @@ export async function POST(request: Request) {
       model,
       systemPrompt: '只回复 OK，不要输出其它内容。',
       messages: [{ role: 'user', content: '连通性测试' }],
-      reasoningEffort: 'minimal',
     });
 
     return NextResponse.json({ ok: true, latencyMs: result.latencyMs });
