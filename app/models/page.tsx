@@ -189,12 +189,18 @@ export default function ModelsConfigPage() {
         setModelsError(String(data.error || '加载模型列表失败'));
         setModels([]);
         setEndpointErrors(Array.isArray(data.endpointErrors) ? data.endpointErrors : []);
+        setTestCounts({});
         return;
       }
       const nextModels = Array.isArray(data.models) ? (data.models as ModelRow[]) : [];
       const nextErrors = Array.isArray(data.endpointErrors) ? data.endpointErrors : [];
       setModels(nextModels);
       setEndpointErrors(nextErrors);
+      setTestCounts((prev) => {
+        const next = { ...prev };
+        for (const item of nextErrors) delete next[item.endpointId];
+        return next;
+      });
       if (force) {
         const currentDiscovered = new Set(nextModels.filter((model) => model.source === 'discovered').map((model) => `${model.endpointId}:${model.id}`));
         const manualIds = new Set((settingsRef.current?.apiEndpoints || []).flatMap((endpoint) => endpoint.models.map((model) => `${endpoint.id}:${model.id}`)));
