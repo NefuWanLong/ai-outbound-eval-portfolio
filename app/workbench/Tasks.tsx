@@ -1385,7 +1385,7 @@ export default function WorkbenchPage() {
             <div>
               <div className="mb-1 flex items-center gap-2 text-xs font-bold tracking-wide text-blue-700"><Activity className="h-4 w-4" />AI 外呼模型评测平台</div>
               <h1 className="text-2xl font-bold tracking-tight">单论评测</h1>
-              <nav className="mt-3 flex gap-5 text-sm font-semibold"><span className="text-blue-700">评测任务</span><Link className="text-slate-500 hover:text-blue-700" href="/workbench?tab=results">结果汇总</Link></nav>
+              <nav className="mt-3 flex gap-5 text-sm font-semibold"><span className="text-blue-700">评测任务</span><Link className="text-slate-500 hover:text-blue-700" href="/workbench/results">结果汇总</Link></nav>
             </div>
             <div id="run-actions" className="relative flex flex-wrap gap-2 scroll-mt-4">
               <GuidePulse active={guideHighlight === 'run'} token={guideHighlightToken} badge="点这里运行" />

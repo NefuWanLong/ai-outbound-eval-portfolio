@@ -10,7 +10,6 @@ const navItems = [
   { href: '/scenarios', label: '场景评测', icon: FlaskConical },
   { href: '/models', label: '模型配置', icon: Cpu },
   { href: '/prompts', label: 'Prompt 管理', icon: TerminalSquare },
-  { href: '/datasets', label: 'Dataset 管理', icon: Database },
 ];
 
 // 「评测集标注」：指向外部标注平台
@@ -22,7 +21,7 @@ const adminNavItems = [
 ];
 
 function isActive(pathname: string, href: string) {
-  if (href === '/workbench') return pathname === '/' || pathname === '/workbench' || pathname === '/analytics' || pathname === '/runs' || pathname.startsWith('/runs/');
+  if (href === '/workbench') return pathname === '/' || pathname === '/workbench' || pathname.startsWith('/workbench/') || pathname === '/analytics' || pathname === '/runs' || pathname.startsWith('/runs/');
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
