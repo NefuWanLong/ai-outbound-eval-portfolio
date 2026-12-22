@@ -1969,7 +1969,7 @@ export default function WorkbenchPage() {
                         Prompt：{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : '不使用System Prompt'}
                       </div>
                       {useGenerator && <>
-                        <p className="my-2 text-[11px] leading-5 text-slate-500">{'生成 Prompt 支持 {参数名}，从 case 的 user_prompt（JSON 或键值行）提取；{user_prompt} 引用全文。默认追加背景。'}</p>
+                        <p className="my-2 text-[11px] leading-5 text-slate-500">{'外呼模板只替换最后一个【本通电话的实际情况】下的参数，例如 {家长称呼} 对应 user_prompt 中的“家长称呼：李女士”。标题下留空可整段填入。无此标题时全文匹配，{user_prompt} 引用全文。'}</p>
                         <div className="space-y-2 text-xs text-slate-600">
                           <label className="flex items-center gap-2 font-semibold">
                             <input type="checkbox" checked={historyConfig.enabled} onChange={e => setHistoryConfig({ ...historyConfig, enabled: e.target.checked })} />追加历史样例

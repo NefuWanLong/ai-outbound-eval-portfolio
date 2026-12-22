@@ -1,3 +1,6 @@
+# 外呼
+本地 case_1036_15 缺少背景字段，生产请求未登录 401。原逻辑全篇匹配导致示例误报。
+
 # 生成预览
 按版本读取系统 Prompt，使用 target_turn.user_prompt。历史过滤用 sample_id 而非 case_db_id。预览与请求共用 composeGenerator。
 

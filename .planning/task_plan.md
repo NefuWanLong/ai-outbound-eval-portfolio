@@ -1,3 +1,9 @@
+# 外呼注入
+- complete 核查本地案例格式
+- complete 限定末段注入
+- complete 回归
+- in_progress 构建
+
 # 模型列表统计一致性
 - complete：检查测试与列表链路，统一统计，提示未保存配置和重复地址。
 - complete：实现并验证生产构建及日志。

@@ -305,7 +305,9 @@ export function composeGenerator(template: string | null | undefined, content: G
   const messages = buildGeneratorMessages(content, visibility);
   const context = rendered.embedded ? buildGeneratorMessages({...content, userPrompt:''}, visibility) : messages;
   const base = resolveGeneratorSystemPrompt({generatorSystemPrompt: rendered.system}, context);
-  const warnings = rendered.missing.map(key => `未找到参数 ${key}，保留原占位符`);
+  const warnings = rendered.missing.length && template?.includes('【本通电话的实际情况】')
+    ? [`本通电话缺少参数：${rendered.missing.join('、')}。已保留占位符，请检查该 Case 的 user_prompt 是否包含同名字段，例如“家长称呼：李女士”。`]
+    : rendered.missing.map(key => `未找到参数 ${key}，保留原占位符`);
   if (!raw) warnings.push(visibility.userPrompt ? '该 Case 的 user_prompt 为空' : 'user_prompt 已隐藏，不注入参数');
   if (!messages.length) warnings.push(EMPTY_GENERATOR_INPUT_ERROR);
   return {messages, system:[base,history].filter(Boolean).join('\n\n'), warnings};

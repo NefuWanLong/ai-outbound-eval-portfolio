@@ -1,4 +1,5 @@
 # 进度日志
+外呼末段 composeGenerator 回归通过：JSON、列表、表格、缺失、空标题。
 参数、可见性、自身样本排除与最后一轮消息断言通过。未登录预览 API 返回 401，未发送付费请求。
 
 ## 2026-12-11 Actual generation snapshots

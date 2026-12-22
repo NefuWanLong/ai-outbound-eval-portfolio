@@ -1,31 +1,59 @@
-// Only interpolate the template once. Values from a case are never templates.
-export function renderCaseTemplate(template: string, raw: string) {
-  const text = raw.trim();
+const heading = '【本通电话的实际情况】';
+const slot = /(?<!\{)\{\s*([\w.\-\u3400-\u9fff]+)\s*\}(?!\})/g;
+
+function parameters(source: string) {
   const values = new Map<string, string>();
+  const text = source.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
   if (text.startsWith('{')) {
     try {
       const parsed = JSON.parse(text);
       for (const [key, value] of Object.entries(parsed)) {
-        if (value != null) values.set(key, typeof value === 'string' ? value : JSON.stringify(value));
+        if (value != null) values.set(key.trim(), typeof value === 'string' ? value : JSON.stringify(value));
       }
-    } catch { /* Unstructured background remains available in full. */ }
-  } else {
-    for (const line of text.split(/\r?\n/)) {
-      const pair = line.match(/^\s*([^:=：]{1,100}?)\s*[:=：]\s*(.+)$/);
-      if (pair) values.set(pair[1].trim(), pair[2].trim());
-    }
+      return values;
+    } catch { /* A line such as {家长称呼}：李女士 is not JSON. */ }
   }
+  for (const line of text.split(/\r?\n|[；;，,](?=\s*[\w.\-\u3400-\u9fff]{1,50}\s*[:：=])/)) {
+    const row = line.trim().replace(/^(?:[-*•]\s+|\d+[、.)）]\s*)/, '');
+    const pair = row.match(/^\|\s*([^|]+)\|\s*([^|]+)\|/) ?? row.match(/^([^:=：]{1,100}?)\s*[:=：]\s*(.+)$/);
+    if (!pair) continue;
+    const key = pair[1].replace(/[*`【】{}"']/g, '').trim();
+    values.set(key, pair[2].replace(/^\*\*\s+/, '').trim());
+  }
+  return values;
+}
+
+// Only interpolate the template once. Values from a case are never templates.
+export function renderCaseTemplate(template: string, raw: string) {
+  const text = raw.trim();
+  const index = template.lastIndexOf(heading);
+  const start = index < 0 ? 0 : index + heading.length;
+  const prefix = template.slice(0, start);
+  const body = template.slice(start);
+  const sourceIndex = start ? text.lastIndexOf(heading) : -1;
+  const source = sourceIndex < 0 ? text : text.slice(sourceIndex + heading.length).replace(/^\s*[:：]?\s*/, '');
+  const values = parameters(source);
   if (text) values.set('user_prompt', text);
   const missing = new Set<string>();
   let embedded = false;
+  let matched = false;
   let budget = 500000;
-  const system = template.replace(/(?<!\{)\{\s*([\w.\-\u3400-\u9fff]+)\s*\}(?!\})/g, (token, key) => {
+  // An empty final section accepts the entire case background without a placeholder.
+  if (start && source && /^\s*[:：]?\s*$/.test(body)) {
+    return {system: prefix + '\n' + source, embedded: sourceIndex <= 0, missing: [] as string[]};
+  }
+  const system = prefix + body.replace(slot, (token, key) => {
     const value = values.get(key);
     if (!value) { missing.add(key); return token; }
+    matched = true;
     budget -= value.length;
     if (budget < 0) throw new Error('参数替换超过 50 万字符，请缩短模板或参数');
     if (key === 'user_prompt') embedded = true;
     return value;
   });
-  return {system, embedded, missing: Array.from(missing)};
+  // A complete case section is authoritative when its format is free text.
+  if (start && source && sourceIndex >= 0 && !matched && !missing.size) {
+    return {system: prefix + '\n' + source, embedded: sourceIndex === 0, missing: [] as string[]};
+  }
+  return {system, embedded: embedded || (start > 0 && matched && sourceIndex <= 0), missing: Array.from(missing)};
 }
