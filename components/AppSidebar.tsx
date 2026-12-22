@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Cpu, Database, ExternalLink, PieChart, Tags, TerminalSquare, Users } from 'lucide-react';
+import { Activity, Cpu, Database, ExternalLink, PieChart, Tags, TerminalSquare, Users, FlaskConical } from 'lucide-react';
 import { useCurrentUser } from '@/lib/use-current-user';
 
 const navItems = [
   { href: '/workbench', label: '评测工作台', icon: Activity },
+  { href: '/scenarios', label: '场景评测', icon: FlaskConical },
   { href: '/models', label: '模型配置', icon: Cpu },
   { href: '/prompts', label: 'Prompt 管理', icon: TerminalSquare },
   { href: '/datasets', label: 'Dataset 管理', icon: Database },

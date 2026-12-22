@@ -1,3 +1,8 @@
+# 场景评测
+- complete 独立存储与类别
+- complete 导演、演绎、评分与页面
+- complete 隔离测试与类型检查
+
 # 外呼注入
 - in_progress 兼容 Markdown 标题并统一提示
 - pending 回归、构建

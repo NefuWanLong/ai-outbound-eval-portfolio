@@ -31,8 +31,11 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# logs
+# logs and runtime artifacts
 *.log
+/public/uploads/
+/exports/
+/tmp/
 
 # env files (can opt-in for committing if needed)
 .env*.local

@@ -37,7 +37,7 @@ type Endpoint = {
   rateLimitTier: RateLimitTier;
 };
 
-type ModelCategory = 'generator' | 'eval' | 'both';
+type ModelCategory = 'generator' | 'eval' | 'scenario' | 'both';
 
 type ModelRow = {
   id: string;
@@ -68,11 +68,13 @@ const MODEL_CATEGORY_OPTIONS = [
   { value: 'both', label: '生成+测试' },
   { value: 'generator', label: '仅生成' },
   { value: 'eval', label: '仅测试' },
+  { value: 'scenario', label: '场景评测' },
 ];
 
 const CATEGORY_LABEL: Record<ModelCategory, string> = {
   generator: '仅生成',
   eval: '仅测试',
+  scenario: '场景评测',
   both: '生成+测试',
 };
 

@@ -502,7 +502,8 @@ export default function PromptsPage() {
                   </label>
                   <label className="text-sm font-bold">
                     标签
-                    <input value={tags} onChange={(e) => setTags(e.target.value)} disabled={!selectedId} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2 disabled:opacity-40" placeholder="课堂,badcase" />
+                    <datalist id="prompt-tag-options"><option value="场景评测" /></datalist>
+                    <input list="prompt-tag-options" value={tags} onChange={(e) => setTags(e.target.value)} disabled={!selectedId} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2 disabled:opacity-40" placeholder="课堂,badcase" />
                   </label>
                 </div>
                 <label className="mt-4 block text-sm font-bold">

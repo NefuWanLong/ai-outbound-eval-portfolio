@@ -121,14 +121,15 @@ export type CustomModel = LegacyCustomModel;
  * 模型分类（两步评测）：
  * - generator：仅第一步「生成模型」可用（跑 Case 产出回答）
  * - eval：仅第二步「测试模型」可用（评审生成输出）
+ * - scenario：仅场景评测使用，不参与旧两步评测角色
  * - both：两者皆可（缺省值，向后兼容）
  */
-export type ModelCategory = 'generator' | 'eval' | 'both';
-export const MODEL_CATEGORIES: ModelCategory[] = ['generator', 'eval', 'both'];
+export type ModelCategory = 'generator' | 'eval' | 'scenario' | 'both';
+export const MODEL_CATEGORIES: ModelCategory[] = ['generator', 'eval', 'scenario', 'both'];
 export const DEFAULT_MODEL_CATEGORY: ModelCategory = 'both';
 
 export function isModelCategory(value: unknown): value is ModelCategory {
-  return value === 'generator' || value === 'eval' || value === 'both';
+  return value === 'generator' || value === 'eval' || value === 'scenario' || value === 'both';
 }
 
 /** 某角色（generator/eval）是否可见该分类的模型 */

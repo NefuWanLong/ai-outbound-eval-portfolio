@@ -1,0 +1,10 @@
+export type SceneNode = {name:string; trigger:string; action:string; event:string; required:boolean; wait:number; criterion:string};
+export type Script = {name:string; persona:string; params:string; rubric:string; max:number; first:'target'|'user'; nodes:SceneNode[]};
+export type Scene = {id:string; family:string; version:number; script:Script};
+export type Role = {model:string; prompt:string};
+export type Config = {target:Role; user:Role; judge:Role};
+export type State = {lines:{role:'target'|'user'; text:string; event?:string; node?:number}[]; cursor:number; waiting:number; end?:string; error?:string; report?:{score:number; pass:boolean; valid:boolean; summary:string; nodes:string[]}};
+export type Run = {id:string; scenario:string; config:Config; state:State; review:string|null; created_at:string};
+export type Option = {id:string; name:string};
+export type Data = {models:Option[]; prompts:Option[]; scenes:Scene[]; runs:Run[]};
+export const events = ['用户加微成功','用户无法被加微','用户打开了购课链接','用户打开了购课链接（未登录）','用户选择年级进入了待支付页面','用户点击了确认支付按钮','用户支付成功','用户沉默'];
