@@ -1244,7 +1244,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           labelComment: item.label_comment ? String(item.label_comment) : null,
           note: targetTurn.note || '',
         },
-        fieldVisibility, renderHistory(pool, String(item.id), config)
+        fieldVisibility, renderHistory(pool, String(item.sample_id), config)
       );
       await query(
         `update jotl97ayswo1_evaluation_run_items
@@ -1572,7 +1572,7 @@ export async function executeEvaluationRun(input: RunInput) {
 }
 
 export interface SingleCaseEvaluationInput {
-  historySource?: {datasetId:string; generatorPromptId:string|null; caseDbId:string};
+  historySource?: {datasetId:string; generatorPromptId:string|null; sampleId:string};
   onGenerationAttempt?: GenerationObserver;
   /** 第二步评测模型（judge） */
   model: string;
@@ -1653,7 +1653,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   // 生成模型输入严格按可见性开关构造（跳过生成时也构建，供「生成模型输入」参考块使用）
   const src = input.historySource;
   const config = fieldVisibility.historyConfig;
-  const history = src && config && useGenerator ? renderHistory(await loadHistory(src.datasetId, src.generatorPromptId, input.generatorModel, config), src.caseDbId, config) : '';
+  const history = src && config && useGenerator ? renderHistory(await loadHistory(src.datasetId, src.generatorPromptId, input.generatorModel, config), src.sampleId, config) : '';
   const {messages: generatorMessages, system: finalSystem} = composeGenerator(input.generatorSystemPrompt,
     {
       messages: dialogueMessages,
@@ -1974,7 +1974,7 @@ export async function rerunRunItem(runRow: Record<string, unknown>, item: Record
   let result: SingleCaseEvaluationResult;
   try {
     result = await runSingleCaseEvaluation({
-      historySource: {datasetId:String(runRow.dataset_id), generatorPromptId, caseDbId},
+      historySource: {datasetId:String(runRow.dataset_id), generatorPromptId, sampleId:caseSampleId},
       model: String(runRow.model),
       generatorModel: runRow.generator_model ? String(runRow.generator_model) : '',
       generatorSystemPrompt,
