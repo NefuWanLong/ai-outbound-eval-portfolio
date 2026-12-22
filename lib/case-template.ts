@@ -44,7 +44,10 @@ export function renderCaseTemplate(template: string, raw: string) {
   }
   const system = prefix + body.replace(slot, (token, key) => {
     const value = values.get(key);
-    if (!value) { missing.add(key); return token; }
+    if (!value || (start && !value.trim())) {
+      missing.add(key);
+      return start ? '未注入' : token;
+    }
     matched = true;
     budget -= value.length;
     if (budget < 0) throw new Error('参数替换超过 50 万字符，请缩短模板或参数');
