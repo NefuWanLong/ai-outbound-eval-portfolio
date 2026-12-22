@@ -516,7 +516,7 @@ export default function DatasetsPage() {
               <p className="mt-1 text-sm text-slate-500">对话标注数据集：支持 YAML 导入，包含多轮对话、目标轮次和问题标注。</p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">返回工作台</a>
+              <a href="/workbench/tasks" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm">返回评测任务</a>
               <a href={selectedId ? `/runs?datasetId=${selectedId}` : '/runs'} className={`inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm ${!selectedId ? 'pointer-events-none opacity-40' : 'hover:bg-slate-50'}`}>
                 <BarChart3 className="h-4 w-4" />查看运行结果
               </a>

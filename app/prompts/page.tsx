@@ -377,7 +377,7 @@ export default function PromptsPage() {
               <p className="mt-1 text-xs text-slate-500">以 Prompt 为单位管理；每个 Prompt 内置多个版本，可自由切换、新增、删除。左侧列表与版本标签都支持按住拖动排序，改动由底部「保存」一次性提交。</p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <a href="/workbench" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">返回工作台</a>
+              <a href="/workbench/tasks" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">返回评测任务</a>
               <button onClick={createUnit} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white"><Plus className="h-4 w-4" />新建 Prompt</button>
             </div>
           </div>

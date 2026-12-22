@@ -330,8 +330,7 @@ export default function AnalyticsPage() {
         <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">单论评测</h1>
-              <nav className="mt-3 flex gap-5 text-sm font-semibold"><Link className="text-slate-500 hover:text-blue-700" href="/workbench">评测任务</Link><span className="text-blue-700">结果汇总</span></nav>
+              <h1 className="text-2xl font-bold tracking-tight">单轮评测 · 结果汇总</h1>
             </div>
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-slate-700">

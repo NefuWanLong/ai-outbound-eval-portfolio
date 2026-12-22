@@ -1,3 +1,8 @@
+# 单轮评测二级目录（2026-12-22）
+- complete 侧边栏「单轮评测」内嵌可展开二级目录（评测任务/结果汇总/Dataset 管理），所在页自动展开，/runs、/analytics 归入结果汇总高亮
+- complete 删除 app/workbench/layout.tsx 顶部横向目录；Tasks/Results 标题改为「单轮评测 · 评测任务/结果汇总」
+- complete 全局「单论」改「单轮」；Dataset/Prompt 页「返回工作台」改指 /workbench/tasks
+
 # 预览排错
 - complete 日志确认旧菜单引用及入口移动期间的错误，当前源码已恢复
 - complete 重启后两个页签与场景页体检、tsc 通过
