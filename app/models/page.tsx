@@ -133,6 +133,8 @@ export default function ModelsConfigPage() {
   /** 正在执行的按钮标识：只让对应按钮转圈，其余按钮置灰 */
   const [savingKey, setSavingKey] = useState('');
   const [testingKey, setTestingKey] = useState('');
+  // 最近一次接口测试返回的模型数量。测试可以使用未保存的地址 / Key，不能混同于当前列表数量。
+  const [testCounts, setTestCounts] = useState<Record<string, number>>({});
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -334,6 +336,9 @@ export default function ModelsConfigPage() {
       });
       const data = await res.json();
       if (data.ok) {
+        if (typeof data.count === 'number') {
+          setTestCounts((prev) => ({ ...prev, [id]: data.count }));
+        }
         flash(data.warning ? `连接成功：${data.warning}` : `连接成功：接口可达，当前可列出 ${data.count} 个模型`);
       } else {
         flash(data.error || '连接失败', true);
@@ -944,10 +949,13 @@ export default function ModelsConfigPage() {
                             ) : (
                               <span
                                 className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
-                                title={`自动发现 ${discoveredCount(ep.id)} 个 · 手动 ${ep.models.length} 个`}
+                                title={`当前列表 ${connectedCount(ep.id)} 个 · 自动发现 ${discoveredCount(ep.id)} 个 · 手动 ${ep.models.length} 个${testCounts[ep.id] !== undefined ? ` · 最近测试可列出 ${testCounts[ep.id]} 个` : ''}`}
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                已连通 {connectedCount(ep.id)} 个模型
+                                当前列表 {connectedCount(ep.id)} 个模型
+                                {testCounts[ep.id] !== undefined && (
+                                  <span className="ml-1 font-medium">（最近测试 {testCounts[ep.id]} 个）</span>
+                                )}
                               </span>
                             )}
                           </td>
