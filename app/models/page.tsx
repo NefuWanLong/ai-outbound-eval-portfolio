@@ -1014,13 +1014,12 @@ export default function ModelsConfigPage() {
                             ) : (
                               <span
                                 className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
-                                title={`当前列表 ${connectedCount(ep.id)} 个 · 自动发现 ${discoveredCount(ep.id)} 个 · 手动 ${ep.models.length} 个${testCounts[ep.id] && testCounts[ep.id].revision === endpointRevision(ep.id) && testCounts[ep.id].url === endpointUrl(ep.id) ? ` · 最近测试可列出 ${testCounts[ep.id].count} 个` : ''}`}
+                                title="仅统计最近一次接口测试返回的模型数量，不代表模型实际调用成功"
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                当前列表 {connectedCount(ep.id)} 个模型 · 自动发现 {discoveredCount(ep.id)} 个 · 手动 {ep.models.length} 个
-                                {testCounts[ep.id] && testCounts[ep.id].revision === endpointRevision(ep.id) && testCounts[ep.id].url === endpointUrl(ep.id) && (
-                                  <span className="ml-1 font-medium">（最近测试 {testCounts[ep.id].count} 个）</span>
-                                )}
+                                {testCounts[ep.id] && testCounts[ep.id].revision === endpointRevision(ep.id) && testCounts[ep.id].url === endpointUrl(ep.id)
+                                  ? `接口返回 ${testCounts[ep.id].count} 个模型`
+                                  : '待测试接口'}
                               </span>
                             )}
                           </td>
@@ -1030,10 +1029,10 @@ export default function ModelsConfigPage() {
                                 onClick={() => testEndpoint(ep.id)}
                                 disabled={!isAdmin || Boolean(testingKey)}
                                 className={smallBtnCls}
-                                title="按当前填写的地址 / Key 测试连接（无需先保存）"
+                                title="获取接口模型列表并统计返回数量，不执行模型调用（无需先保存）"
                               >
                                 {testingKey === ep.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
-                                测试
+                                测试接口
                               </button>
                               <button
                                 onClick={() => saveEndpoint(ep.id)}
