@@ -1,3 +1,8 @@
+# 场景评测二级目录（2026-12-22）
+- complete 拆分 /scenarios（场景）与 /scenarios/runs（评测结果）两个页面，侧边栏「场景评测」内嵌二级目录，所在页自动展开
+- complete 历史统计评估：与评测结果对比表重复度高，降级为评测结果页折叠区，不再单独立页
+- complete /scenarios/compare 与 ?tab=run 旧链接兼容跳转；tsc、build、页面体检通过
+
 # 单轮评测二级目录（2026-12-22）
 - complete 侧边栏「单轮评测」内嵌可展开二级目录（评测任务/结果汇总/Dataset 管理），所在页自动展开，/runs、/analytics 归入结果汇总高亮
 - complete 删除 app/workbench/layout.tsx 顶部横向目录；Tasks/Results 标题改为「单轮评测 · 评测任务/结果汇总」

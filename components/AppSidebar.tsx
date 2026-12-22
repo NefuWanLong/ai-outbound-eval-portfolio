@@ -20,6 +20,12 @@ const workbenchSubItems = [
   { href: '/workbench/datasets', label: '评测数据' },
 ];
 
+// 场景评测的二级目录
+const scenarioSubItems = [
+  { href: '/scenarios', label: '场景' },
+  { href: '/scenarios/runs', label: '评测结果' },
+];
+
 // 「评测集标注」：指向外部标注平台
 const annotationUrl = 'https://aiwh.rush.zhenguanyu.com/admin/data';
 
@@ -30,13 +36,15 @@ const adminNavItems = [
 
 function isActive(pathname: string, href: string) {
   if (href === '/workbench') return pathname === '/' || pathname === '/workbench' || pathname.startsWith('/workbench/') || pathname === '/analytics' || pathname === '/runs' || pathname.startsWith('/runs/');
+  if (href === '/scenarios') return pathname === '/scenarios' || pathname.startsWith('/scenarios/');
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-// 二级目录高亮：旧的结果/运行记录路径归入「结果汇总」
-function isSubActive(pathname: string, href: string) {
+// 二级目录高亮：旧的结果/运行记录路径归入「结果汇总」；/scenarios 及旧对比页归入「场景」
+function isSubActive(pathname: string, href: string, kind: 'workbench' | 'scenario') {
   if (pathname === href || pathname.startsWith(`${href}/`)) return true;
-  if (href === '/workbench/results') return pathname === '/analytics' || pathname === '/runs' || pathname.startsWith('/runs/');
+  if (kind === 'workbench' && href === '/workbench/results') return pathname === '/analytics' || pathname === '/runs' || pathname.startsWith('/runs/');
+  if (kind === 'scenario' && href === '/scenarios') return pathname === '/scenarios/compare';
   return false;
 }
 
@@ -50,6 +58,8 @@ export function AppSidebar() {
   const items = isAdmin ? adminNavItems : [];
   const workbenchActive = isActive(pathname, '/workbench');
   const workbenchOpen = manualOpen ?? workbenchActive;
+  const scenarioActive = isActive(pathname, '/scenarios');
+  const scenarioOpen = manualOpen ?? scenarioActive;
 
   return (
     <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col self-start overflow-y-auto border-r border-slate-200/70 bg-slate-50 px-4 py-5 text-slate-600">
@@ -77,6 +87,11 @@ export function AppSidebar() {
           const Icon = item.icon;
           const active = isActive(pathname, item.href);
           const isWorkbench = item.href === '/workbench';
+          const isScenario = item.href === '/scenarios';
+          const expandable = isWorkbench || isScenario;
+          const open = isWorkbench ? workbenchOpen : scenarioOpen;
+          const subItems = isWorkbench ? workbenchSubItems : scenarioSubItems;
+          const kind = isWorkbench ? 'workbench' : 'scenario';
           return (
             <div key={item.href}>
               <div
@@ -91,21 +106,21 @@ export function AppSidebar() {
                   <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
                   <span>{item.label}</span>
                 </Link>
-                {isWorkbench && (
+                {expandable && (
                   <button
                     type="button"
-                    aria-label={workbenchOpen ? '收起单轮评测子目录' : '展开单轮评测子目录'}
-                    onClick={() => setManualOpen(!workbenchOpen)}
+                    aria-label={open ? `收起${item.label}子目录` : `展开${item.label}子目录`}
+                    onClick={() => setManualOpen(!open)}
                     className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                   >
-                    {workbenchOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                    {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                   </button>
                 )}
               </div>
-              {isWorkbench && workbenchOpen && (
+              {expandable && open && (
                 <div className="mt-0.5 mb-1 space-y-0.5 pl-7">
-                  {workbenchSubItems.map((sub) => {
-                    const subActive = isSubActive(pathname, sub.href);
+                  {subItems.map((sub) => {
+                    const subActive = isSubActive(pathname, sub.href, kind);
                     return (
                       <Link
                         key={sub.href}
