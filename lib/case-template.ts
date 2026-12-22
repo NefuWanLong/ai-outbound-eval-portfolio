@@ -50,6 +50,21 @@ export function renderCaseTemplate(template: string, raw: string) {
   const sourceIndex = heading?.index ?? -1;
   const source = heading ? text.slice(heading.end).replace(/^\s*[:：]?\s*/, '') : text;
   const values = parameters(source);
+  // 外呼模板优先使用同名字段；仅在缺少该字段时读取 Case 中的别名。
+  if (start) {
+    const aliases = [
+      ['系统记录年级', '孩子年级'],
+      ['小程序名', '小程序名称'],
+      ['落地页封面', '落地页封面名称'],
+      ['用户微信昵称', '家长微信昵称'],
+      ['你的企业微信昵称', '你的企微昵称'],
+      ['你的企微手机号', '你的企业微信手机号'],
+    ];
+    for (const [slotName, sourceName] of aliases) {
+      const value = values.get(sourceName);
+      if (!values.has(slotName) && value?.trim()) values.set(slotName, value);
+    }
+  }
   if (text) values.set('user_prompt', text);
   const missing = new Set<string>();
   let embedded = false;
