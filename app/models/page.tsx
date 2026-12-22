@@ -198,7 +198,7 @@ export default function ModelsConfigPage() {
     } finally {
       setModelsLoading(false);
     }
-  }, [settings]);
+  }, []);
 
   useEffect(() => {
     // 只读：页面加载只发 GET，不会写配置
