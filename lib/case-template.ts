@@ -79,7 +79,22 @@ export function renderCaseTemplate(template: string, raw: string) {
   if (start && source && /^\s*[:：]?\s*$/.test(body)) {
     return {system: prefix + '\n' + source, embedded: sourceIndex <= 0, missing: [] as string[]};
   }
-  const system = prefix + body.replace(slot, (token, key) => {
+  // 只计算模板中的价格差，不对 Case 文本执行表达式。
+  function cents(key: string) {
+    const parts = values.get(key)?.trim().match(/^[¥￥]?\s*(\d{1,12})(?:\.(\d{1,2}))?\s*元?$/);
+    return parts ? Number(parts[1]) * 100 + Number((parts[2] || '').padEnd(2, '0')) : null;
+  }
+  const priced = body.replace(/(?<!\{)\{\s*(原价格?)\s*\}[ \t]*[-−][ \t]*\{\s*最终价格\s*\}(?!\})/g, (_, key) => {
+    const before = cents(key);
+    const after = cents('最终价格');
+    if (before === null || after === null || before < after) {
+      missing.add('大额优惠券面额');
+      return '未注入';
+    }
+    matched = true;
+    return String((before - after) / 100);
+  });
+  const system = prefix + priced.replace(slot, (token, key) => {
     const value = values.get(key);
     if (!value || (start && !value.trim())) {
       missing.add(key);
