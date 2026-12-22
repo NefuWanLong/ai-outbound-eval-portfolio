@@ -1,3 +1,7 @@
+# 合并入口
+- in_progress 场景对比内嵌
+- pending 单论评测汇总与构建
+
 # 场景评测
 - complete 独立存储与类别
 - complete 导演、演绎、评分与页面

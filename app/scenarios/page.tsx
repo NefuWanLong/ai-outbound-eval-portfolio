@@ -36,6 +36,7 @@ export default function Scenarios(){
   const {isAdmin}=useCurrentUser();
   const select=(v?:Scene,draft=blank)=>{setScene(v);edit(v?.script||draft);msg('')};
   useEffect(()=>{
+    if(new URLSearchParams(location.search).get('tab')==='run') setTab('运行与回放');
     let live=true;
     api<Data>().then(d=>{if(live){setData(d);if(d.scenes.length)select(d.scenes[0])}}).catch(e=>msg(e.message));
     return ()=>{live=false;stop.current=true};
@@ -100,10 +101,23 @@ export default function Scenarios(){
     {tab==='运行与回放'&&<div className="grid items-start gap-5 xl:grid-cols-[340px_1fr]"><fieldset disabled={busy||!isAdmin} className={card}>
       <h2 className="font-bold">{scene?title(scene.id):'请先到剧本库保存剧本'}</h2>
       {(['target','user','judge'] as const).map(k=><div key={k}><b>{{target:'被测模型',user:'用户模拟',judge:'整通裁判'}[k]}</b>{(['model','prompt'] as const).map(f=><select key={f} value={config[k][f]} className={field} onChange={e=>setConfig({...config,[k]:{...config[k],[f]:e.target.value}})}><option value="">{f==='model'?'选择模型':k==='target'?'选择 Prompt 版本':'使用内置 Prompt'}</option>{(f==='model'?data.models:data.prompts).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>)}</div>)}
-      <details><summary className="cursor-pointer">追加被测模型与 Prompt 组合</summary>{(['model','prompt'] as const).map(k=><div key={k} className="mt-2 max-h-44 overflow-auto"><b>{k==='model'?'模型':'Prompt'}</b>{(k==='model'?data.models:data.prompts).map(x=><label key={x.id} className="block py-1"><input type="checkbox" checked={extra[k].includes(x.id)} onChange={e=>setExtra({...extra,[k]:e.target.checked?[...extra[k],x.id]:extra[k].filter(v=>v!==x.id)})}/> {x.name}</label>)}</div>)}</details>
+      <details><summary className="cursor-pointer">场景评测对比 · 追加模型和 Prompt</summary>{(['model','prompt'] as const).map(k=><div key={k} className="mt-2 max-h-44 overflow-auto"><b>{k==='model'?'模型':'Prompt'}</b>{(k==='model'?data.models:data.prompts).map(x=><label key={x.id} className="block py-1"><input type="checkbox" checked={extra[k].includes(x.id)} onChange={e=>setExtra({...extra,[k]:e.target.checked?[...extra[k],x.id]:extra[k].filter(v=>v!==x.id)})}/> {x.name}</label>)}</div>)}</details>
       <label className="block">每组重复次数<input type="number" className={field} value={repeat} onChange={e=>setRepeat(Math.min(10,Math.max(1,Math.trunc(+e.target.value))))}/></label>
       <button className={primary+' w-full'} onClick={start}>开始评测 · {count} 通</button></fieldset>
-      <article className={card}>{run?<><b>{title(run.scenario)} · {label(run)}</b>
+      <article className={'min-w-0 '+card}>
+      <h2 className="font-bold">场景评测对比</h2>
+      <p className="text-xs text-slate-500">最近 200 通中，匹配当前剧本版本、用户模拟和裁判模型及其 Prompt 的记录。均分、通过率和平均轮数仅统计有效演绎。点击序号回放。</p>
+      <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-xs [&_td]:p-2 [&_th]:p-2">
+        <thead className="bg-slate-50"><tr>{['被测模型 / Prompt','有效 / 完成','平均分','通过率','有效率','平均轮数','回放'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{Array.from(groups.entries()).filter(([, [r]])=>r.scenario===scene?.id && (['user','judge'] as const).every(k=>r.config[k].model===config[k].model && r.config[k].prompt===config[k].prompt)).map(([key,rs])=>{
+          const done=rs.filter(r=>r.state.report);
+          const valid=done.filter(r=>r.state.report?.valid);
+          const avg=(value:(r:Run)=>number)=>valid.length?(valid.reduce((sum,r)=>sum+value(r),0)/valid.length).toFixed(1):'—';
+          const pct=(n:number,d:number)=>d?`${Math.round(100*n/d)}%`:'—';
+          return <tr key={key} className="border-b border-slate-100"><td>{label(rs[0])}</td><td>{valid.length} / {done.length}</td><td className="font-bold text-indigo-600">{avg(r=>r.state.report!.score)}</td><td>{pct(valid.filter(r=>r.state.report?.pass).length,valid.length)}</td><td>{pct(valid.length,done.length)}</td><td>{avg(r=>Math.ceil(r.state.lines.length/2))}</td>
+            <td className="max-w-40 whitespace-normal">{rs.map((r,i)=><button key={r.id} disabled={busy} title={new Date(r.created_at).toLocaleString()} className={`p-1 ${run?.id===r.id?'bg-indigo-600 text-white':'text-indigo-600'}`} onClick={()=>show(r)}>#{i+1}{r.state.error?'异常':!r.state.report?'未完成':!r.state.report.valid?'无效':''}</button>)}</td></tr>
+        })}</tbody></table><p className="hidden py-4 text-center text-slate-500 [table:has(tbody:empty)+&]:block">暂无匹配记录，请选择用户模拟和裁判配置或开始评测。</p></div>
+      {run?<><b>{title(run.scenario)} · {label(run)}</b>
       {busy?<button className={btn} onClick={()=>{stop.current=true;msg('当前步骤后暂停，未开始的组合将取消')}}>暂停</button>:!report&&isAdmin&&<button className={btn} onClick={()=>work(()=>play(run))}>继续本通</button>}
       {run.state.lines.map((l,i)=><div key={i} className={`w-fit max-w-[85%] whitespace-pre-wrap rounded-xl px-4 py-3 ${l.role==='user'?'ml-auto bg-indigo-50':'bg-slate-100'}`}><div className="mb-1 text-xs text-slate-500">第 {Math.floor(i/2)+1} 轮 · {l.role==='user'?'用户':'被测'} {l.node!==undefined&&`· ${lookup(run.scenario)?.script.nodes[l.node].name}`}</div>{l.text}{l.event&&<p className="text-indigo-700">回传：{l.event}</p>}</div>)}
       {run.state.end&&<p>结束原因：{run.state.end}</p>}{run.state.error&&<p className="text-rose-600">{run.state.error}</p>}

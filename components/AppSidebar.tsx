@@ -2,17 +2,15 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Cpu, Database, ExternalLink, PieChart, Tags, TerminalSquare, Users, FlaskConical } from 'lucide-react';
+import { Activity, Cpu, Database, ExternalLink, Tags, TerminalSquare, Users, FlaskConical } from 'lucide-react';
 import { useCurrentUser } from '@/lib/use-current-user';
 
 const navItems = [
-  { href: '/workbench', label: '评测工作台', icon: Activity },
+  { href: '/workbench', label: '单论评测', icon: Activity },
   { href: '/scenarios', label: '场景评测', icon: FlaskConical },
-  { href: '/scenarios/compare', label: '场景评测对比', icon: PieChart },
   { href: '/models', label: '模型配置', icon: Cpu },
   { href: '/prompts', label: 'Prompt 管理', icon: TerminalSquare },
   { href: '/datasets', label: 'Dataset 管理', icon: Database },
-  { href: '/analytics', label: '结果汇总', icon: PieChart },
 ];
 
 // 「评测集标注」：指向外部标注平台
@@ -24,9 +22,7 @@ const adminNavItems = [
 ];
 
 function isActive(pathname: string, href: string) {
-  if (href === '/workbench') return pathname === '/' || pathname === '/workbench';
-  // 结果汇总已合并运行结果：/runs 及运行详情 /runs/[id] 也高亮到「结果汇总」
-  if (href === '/analytics') return pathname === '/analytics' || pathname === '/runs' || pathname.startsWith('/runs/');
+  if (href === '/workbench') return pathname === '/' || pathname === '/workbench' || pathname === '/analytics' || pathname === '/runs' || pathname.startsWith('/runs/');
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
