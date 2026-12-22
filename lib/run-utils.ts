@@ -206,10 +206,10 @@ export type GenerationResult =
 export type GenerationCache = Map<string, Promise<GenerationResult>>;
 
 /** 生成缓存 key：生成配置（模型 / system prompt / 可见字段 / reasoning） + case 数据库 id */
-function generationCacheKey(input: RunInput, item: Record<string, unknown>, messages: ChatMessage[]): string {
+function generationCacheKey(input: RunInput, item: Record<string, unknown>, messages: ChatMessage[], systemPrompt: string): string {
   const config = JSON.stringify({
     model: input.generatorModel,
-    systemPrompt: resolveGeneratorSystemPrompt(input, messages),
+    systemPrompt,
     messages: messages.filter((m) => m.role !== 'system'),
     visibility: normalizeGeneratorFieldVisibility(input.generatorFieldVisibility),
     reasoningEffort: input.reasoningEffort || null,
@@ -295,6 +295,21 @@ type RunInput = {
 
 // ── 两步评测：第一步生成 + 第二步评审 ──
 // 评审 Prompt 模板见 lib/prompt-templates.ts（JUDGE_PROMPT_TEMPLATE，与迁移种子一致）。
+
+import { renderCaseTemplate } from './case-template';
+import { loadHistory, renderHistory } from './failure-history';
+
+export function composeGenerator(template: string | null | undefined, content: GeneratorCaseContent, visibility: GeneratorFieldVisibility, history = '') {
+  const raw = visibility.userPrompt ? String(content.userPrompt || '').trim() : '';
+  const rendered = renderCaseTemplate(template || '', raw);
+  const messages = buildGeneratorMessages(content, visibility);
+  const context = rendered.embedded ? buildGeneratorMessages({...content, userPrompt:''}, visibility) : messages;
+  const base = resolveGeneratorSystemPrompt({generatorSystemPrompt: rendered.system}, context);
+  const warnings = rendered.missing.map(key => `未找到参数 ${key}，保留原占位符`);
+  if (!raw) warnings.push(visibility.userPrompt ? '该 Case 的 user_prompt 为空' : 'user_prompt 已隐藏，不注入参数');
+  if (!messages.length) warnings.push(EMPTY_GENERATOR_INPUT_ERROR);
+  return {messages, system:[base,history].filter(Boolean).join('\n\n'), warnings};
+}
 
 /** 合并系统 Prompt 与可见的任务背景/参考信息；两者均为空时不带 system 消息。 */
 export function resolveGeneratorSystemPrompt(input: Pick<RunInput, 'generatorSystemPrompt'>, messages: ChatMessage[] = []): string {
@@ -1201,6 +1216,8 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
   const stopWatching = watchRunCancellation(runId);
   const throttledRefresh = createThrottledRefresh(runId);
   try {
+    const config = fieldVisibility.historyConfig;
+    const pool = useGenerator && config ? await loadHistory(input.datasetId, input.generatorPromptId || null, input.generatorModel, config) : [];
     await mapWithConcurrency(runnable, input.concurrency, async (item) => {
       // 用户点了「停止运行」：不再发起后续 case 的模型调用，直接把剩余 case 标为跳过
       if (await isRunCancelled(runId)) {
@@ -1216,7 +1233,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
       const originalText = targetTurn.original_text || '';
       const messages = (item.messages || []) as DialogueMessage[];
       // 生成模型输入严格按可见性开关构造（默认不含 original_text / expected_behavior 等敏感字段）
-      const generatorMessages = buildGeneratorMessages(
+      const {messages: generatorMessages, system: finalSystem} = composeGenerator(input.generatorSystemPrompt,
         {
           messages,
           userPrompt: targetTurn.user_prompt || '',
@@ -1227,7 +1244,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
           labelComment: item.label_comment ? String(item.label_comment) : null,
           note: targetTurn.note || '',
         },
-        fieldVisibility
+        fieldVisibility, renderHistory(pool, String(item.id), config)
       );
       await query(
         `update jotl97ayswo1_evaluation_run_items
@@ -1296,10 +1313,10 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
             // run 级停止由生成前后的 isRunCancelled 检查点处理。
             const shared = await getSharedGeneration(
               input.generationCache,
-              generationCacheKey(input, item, generatorMessages),
+              generationCacheKey(input, item, generatorMessages, finalSystem),
               () => runEvaluation({
                 model: input.generatorModel,
-                systemPrompt: resolveGeneratorSystemPrompt(input, generatorMessages),
+                systemPrompt: finalSystem,
                 messages: generatorMessages.filter((m) => m.role !== 'system'),
                 onGenerationAttempt,
                 reasoningEffort: input.reasoningEffort || undefined,
@@ -1320,7 +1337,7 @@ export async function processEvaluationRun(runId: string, input: RunInput, runna
             genRetry = await runWithRetry(
               () => runEvaluation({
                 model: input.generatorModel,
-                systemPrompt: resolveGeneratorSystemPrompt(input, generatorMessages),
+                systemPrompt: finalSystem,
                 messages: generatorMessages.filter((m) => m.role !== 'system'),
                 onGenerationAttempt,
                 reasoningEffort: input.reasoningEffort || undefined,
@@ -1555,6 +1572,7 @@ export async function executeEvaluationRun(input: RunInput) {
 }
 
 export interface SingleCaseEvaluationInput {
+  historySource?: {datasetId:string; generatorPromptId:string|null; caseDbId:string};
   onGenerationAttempt?: GenerationObserver;
   /** 第二步评测模型（judge） */
   model: string;
@@ -1633,7 +1651,10 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
   const useGenerator = normalizeUseGenerator(input.useGenerator);
 
   // 生成模型输入严格按可见性开关构造（跳过生成时也构建，供「生成模型输入」参考块使用）
-  const generatorMessages = buildGeneratorMessages(
+  const src = input.historySource;
+  const config = fieldVisibility.historyConfig;
+  const history = src && config && useGenerator ? renderHistory(await loadHistory(src.datasetId, src.generatorPromptId, input.generatorModel, config), src.caseDbId, config) : '';
+  const {messages: generatorMessages, system: finalSystem} = composeGenerator(input.generatorSystemPrompt,
     {
       messages: dialogueMessages,
       userPrompt,
@@ -1644,7 +1665,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
       labelComment: input.labelComment,
       note: input.note,
     },
-    fieldVisibility
+    fieldVisibility, history
   );
 
   // ── 第一步：生成（未选生成 Prompt = zero-shot；useGenerator=false 时跳过）──
@@ -1677,7 +1698,7 @@ export async function runSingleCaseEvaluation(input: SingleCaseEvaluationInput):
       () => runEvaluation({
         model: input.generatorModel,
         onGenerationAttempt: input.onGenerationAttempt,
-        systemPrompt: resolveGeneratorSystemPrompt(input, generatorMessages),
+        systemPrompt: finalSystem,
         messages: generatorMessages.filter((m) => m.role !== 'system'),
         reasoningEffort: input.reasoningEffort || undefined,
       }),
@@ -1953,6 +1974,7 @@ export async function rerunRunItem(runRow: Record<string, unknown>, item: Record
   let result: SingleCaseEvaluationResult;
   try {
     result = await runSingleCaseEvaluation({
+      historySource: {datasetId:String(runRow.dataset_id), generatorPromptId, caseDbId},
       model: String(runRow.model),
       generatorModel: runRow.generator_model ? String(runRow.generator_model) : '',
       generatorSystemPrompt,

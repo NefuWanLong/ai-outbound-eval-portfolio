@@ -1167,7 +1167,7 @@ export default function WorkbenchPage() {
           generatorPromptId: generatorEntry?.groupId || null,
           generatorPromptVersionId: generatorEntry?.id || null,
           // 生成模型可见字段开关（默认只给 messages + user_prompt，防泄漏）
-          generatorFieldVisibility,
+          generatorFieldVisibility: generationFields,
           // 评测模型（第二步）输入可见字段开关 + 长度限制（模型输出恒可见）
           judgeFieldVisibility,
           judgeInputMaxChars,
@@ -1968,6 +1968,27 @@ export default function WorkbenchPage() {
                       <div className="mt-1.5 text-[11px] leading-4 text-slate-400">
                         Prompt：{generatorPromptId ? promptEntryLabel(prompts.find((item) => item.id === generatorPromptId)) : '不使用System Prompt'}
                       </div>
+                      {useGenerator && <>
+                        <p className="my-2 text-[11px] leading-5 text-slate-500">{'生成 Prompt 支持 {{参数名}}，从 case 的 user_prompt（JSON 或键值行）提取；{{user_prompt}} 引用全文。默认追加背景。'}</p>
+                        <div className="space-y-2 text-xs text-slate-600">
+                          <label className="flex items-center gap-2 font-semibold">
+                            <input type="checkbox" checked={historyConfig.enabled} onChange={e => setHistoryConfig({ ...historyConfig, enabled: e.target.checked })} />追加历史样例
+                          </label>
+                          {historyConfig.enabled && <div className="flex flex-wrap items-center gap-3">
+                            {(['maxSamples', 'maxChars'] as const).map(field => (
+                              <label key={field}>{field === 'maxSamples' ? '最多样例数' : '最大字符数'}
+                                <input type="number" min={1} className="ml-1 w-20 rounded border border-slate-200 bg-white px-2 py-1" value={historyConfig[field]} onFocus={e => e.target.select()} onChange={e => setHistoryConfig({ ...historyConfig, [field]: Math.max(1, Math.floor(e.target.valueAsNumber || 1)) })} />
+                              </label>
+                            ))}
+                            {['FP', 'FN', 'TP'].map(signal => (
+                              <label key={signal} className="flex items-center gap-1">
+                                <input type="checkbox" checked={historyConfig.signals.includes(signal)} onChange={e => setHistoryConfig({ ...historyConfig, signals: e.target.checked ? [...historyConfig.signals, signal] : historyConfig.signals.filter(s => s !== signal) })} />{signal}
+                              </label>
+                            ))}
+                          </div>}
+                        </div>
+                        <GeneratorPreview key={previewRequest} request={previewRequest} />
+                      </>}
 
                     </div>
 

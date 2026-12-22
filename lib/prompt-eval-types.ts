@@ -104,6 +104,13 @@ export function normalizeGeneratorFieldVisibility(input: unknown): GeneratorFiel
   for (const key of Object.keys(DEFAULT_GENERATOR_FIELD_VISIBILITY) as Array<keyof GeneratorFieldVisibility>) {
     if (typeof source[key] === 'boolean') result[key] = source[key] as boolean;
   }
+  const h = source.historyConfig as Record<string, unknown> | undefined;
+  if (h?.enabled === true) {
+    const signals = ['FP','FN','TP'].filter(s => Array.isArray(h.signals) ? h.signals.includes(s) : s !== 'TP');
+    if (signals.length) return { ...result, historyConfig: { enabled:true, signals,
+      maxSamples: Math.max(1, Math.min(20, Math.floor(Number(h.maxSamples) || 3))),
+      maxChars: Math.max(500, Math.min(30000, Math.floor(Number(h.maxChars) || 6000))) } };
+  }
   return result;
 }
 

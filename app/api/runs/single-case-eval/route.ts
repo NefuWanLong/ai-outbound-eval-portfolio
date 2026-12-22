@@ -107,6 +107,7 @@ export async function POST(request: Request) {
   const evidenceId = crypto.randomUUID();
   const snapshot: GenerationSnapshot = { version: 1, sourceCaseId: caseRow.id, attempts: [] };
   const result = await runSingleCaseEvaluation({
+    historySource: {datasetId, generatorPromptId, caseDbId:caseRow.id},
     onGenerationAttempt: async (attempt) => {
       const index = snapshot.attempts.findIndex(a => a.id === attempt.id);
       if (index < 0) snapshot.attempts.push(attempt);
