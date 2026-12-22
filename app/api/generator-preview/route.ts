@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   const fields = normalizeGeneratorFieldVisibility(body.generatorFieldVisibility);
   const config = fields.historyConfig;
   const pool = config ? await loadHistory(body.datasetId, version?.prompt_id || null, String(body.model || ''), config) : [];
-  const history = renderHistory(pool, caseId, config);
+  const history = renderHistory(pool, String(row.sample_id), config);
   const turn = row.target_turn || {};
   const {system,messages,warnings} = composeGenerator(version?.system_prompt, {
     messages: row.messages || [], userPrompt: turn.user_prompt, originalText: turn.original_text || '',
