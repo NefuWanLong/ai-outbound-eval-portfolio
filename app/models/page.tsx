@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -135,6 +135,9 @@ export default function ModelsConfigPage() {
   const [testingKey, setTestingKey] = useState('');
   // 最近一次接口测试返回的模型数量。测试可以使用未保存的地址 / Key，不能混同于当前列表数量。
   const [testCounts, setTestCounts] = useState<Record<string, number>>({});
+  // 最近一次成功刷新中未被接口返回的手动模型，视为已失效（接口请求失败时不误判）。
+  const [expiredModels, setExpiredModels] = useState<Set<string>>(new Set());
+  const settingsRef = useRef<Settings | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -146,7 +149,7 @@ export default function ModelsConfigPage() {
         setError(data.error || '读取模型配置失败（需要管理员权限）');
         return;
       }
-      setSettings({
+      const nextSettings: Settings = {
         apiEndpoints: Array.isArray(data.apiEndpoints) ? data.apiEndpoints : [],
         defaultEndpointId: String(data.defaultEndpointId || ''),
         defaultKeyFromEnv: Boolean(data.defaultKeyFromEnv),
@@ -154,7 +157,9 @@ export default function ModelsConfigPage() {
         modelCategories: data.modelCategories || {},
         modelDisplayNames: data.modelDisplayNames || {},
         discoveredModelsRemoved: Array.isArray(data.discoveredModelsRemoved) ? data.discoveredModelsRemoved : [],
-      });
+      };
+      settingsRef.current = nextSettings;
+      setSettings(nextSettings);
     } catch (err) {
       setError(err instanceof Error ? err.message : '读取模型配置失败');
     }
@@ -173,14 +178,27 @@ export default function ModelsConfigPage() {
         setEndpointErrors(Array.isArray(data.endpointErrors) ? data.endpointErrors : []);
         return;
       }
-      setModels(Array.isArray(data.models) ? data.models : []);
+      const nextModels = Array.isArray(data.models) ? (data.models as ModelRow[]) : [];
+      setModels(nextModels);
       setEndpointErrors(Array.isArray(data.endpointErrors) ? data.endpointErrors : []);
+      if (force) {
+        const discoveredIds = new Set(nextModels.filter((model) => model.source === 'discovered').map((model) => model.id));
+        const failedEndpoints = new Set((Array.isArray(data.endpointErrors) ? data.endpointErrors : []).map((item: EndpointModelsError) => item.endpointId));
+        const expired = new Set<string>();
+        for (const endpoint of settingsRef.current?.apiEndpoints || []) {
+          if (failedEndpoints.has(endpoint.id)) continue;
+          for (const model of endpoint.models) {
+            if (!discoveredIds.has(model.id)) expired.add(model.id);
+          }
+        }
+        setExpiredModels(expired);
+      }
     } catch (err) {
       setModelsError(err instanceof Error ? err.message : '加载模型列表失败');
     } finally {
       setModelsLoading(false);
     }
-  }, []);
+  }, [settings]);
 
   useEffect(() => {
     // 只读：页面加载只发 GET，不会写配置
@@ -574,8 +592,9 @@ export default function ModelsConfigPage() {
               const isManual = item.source === 'manual';
               const editingName = editingNameId === item.id;
               const endpointFailed = errorByEndpoint.has(item.endpointId);
+              const expired = expiredModels.has(item.id) && isManual && !endpointFailed;
               return (
-                <tr key={item.id} className={`border-b border-slate-100 ${hidden ? 'opacity-50' : ''}`}>
+                <tr key={item.id} className={`border-b border-slate-100 ${hidden || expired ? 'opacity-50' : ''}`}>
                   <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-800">{item.id}</td>
 
                   {/* 展示名：手动 / 自动发现模型都可改（自动发现模型的改名存全局覆盖表，不影响归属） */}
@@ -679,12 +698,14 @@ export default function ModelsConfigPage() {
                   <td className="px-3 py-2.5">
                     <span
                       className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${
-                        hidden
-                          ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
-                          : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                        expired
+                          ? 'bg-slate-100 text-slate-500 ring-1 ring-slate-300'
+                          : hidden
+                            ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+                            : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
                       }`}
                     >
-                      {hidden ? '已隐藏' : '启用中'}
+                      {expired ? '已失效' : hidden ? '已隐藏' : '启用中'}
                     </span>
                   </td>
                   <td className="px-3 py-2.5 text-right">
