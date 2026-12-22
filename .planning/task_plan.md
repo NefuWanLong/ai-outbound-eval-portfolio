@@ -1,15 +1,36 @@
-# Task Plan
+# 任务：追加评测支持重选评测模型输入内容（judgeFieldVisibility）
 
-## Goal
-实现方案三：失败样本动态注入，不改写原 Prompt。
+## 用户需求
+评测模型输入的内容配置范围之前可能配置有误。追加评测（跑评测模型）时保留生成模型的结果，
+但允许重新选择评测模型的输入内容范围（如之前配的是「【输入（仅供参考）】【当前错的输出】」，
+后续可能要改成其他组合）。在追加评测功能里加这个配置模块。
 
-## Phases
-- [in_progress] 梳理运行链路与现有 schema
-- [pending] 实现失败样本选择和注入
-- [pending] 增加配置/API/UI 与快照
-- [pending] 测试、构建和日志验收
+## 现状分析
+- 评测输入内容范围 = `judge_field_visibility`（JSONB，10 个开关）+ `judge_input_max_chars`，随 Run 落库
+- 追加评测（AppendModal：追加评测模型 Judge / 裁判调优 Prompt 两标签页）克隆基准 run 的生成结果，
+  但 `judge_field_visibility` 等配置一律原样克隆基准 run —— 用户无法修正错误的输入范围配置
+- workbench 页已有同款 UI（JUDGE_FIELD_VISIBILITY_META 开关列表 + VisibilitySwitch），可参考样式
+- `lib/prompt-eval-types.ts` 的类型/常量/normalize 是纯模块，客户端组件可直接 import
 
-## Constraints
-- Migration-first；不在 API 中内联 DDL
-- 默认关闭，历史 run 行为不变
-- 失败样本受数量/字符上限限制并可追溯
+## 设计决策
+- **UI**：AppendModal 的 model / prompt 两标签页顶部提示条内加「评测模型输入配置」折叠区，
+  列出 10 个模块开关（含敏感标签、评判对象恒开置灰）+ 一键重置；默认展开为基准 run 当前配置
+- **基准当前配置回显**：append GET 的 existingRuns 元素带出 `judgeFieldVisibility`
+  （SQL 多带一列 r.judge_field_visibility；前后端类型定义同步）
+- **payload**：新增 `judgeFieldVisibility`（仅在 model / prompt 分支随请求发送）
+- **后端**：POST 的 models / prompts 两分支，body 合法时用提交值覆盖 `judge_field_visibility`
+  落库列与 RunInput（非法/缺省回退克隆基准 run 原配置，兼容旧前端）；judge_input_max_chars 不动
+- 不改 use_generator / generator_field_visibility / 生成结果克隆逻辑
+
+## Phase 1: 后端 append 路由（pending）
+- [ ] GET：existingRuns 带 judgeFieldVisibility
+- [ ] POST：解析 body.judgeFieldVisibility，models / prompts 两分支合法时覆盖落库 + RunInput
+
+## Phase 2: 前端 AppendModal（pending）
+- [ ] 引入 JUDGE_FIELD_VISIBILITY_META / normalize，新增折叠配置区（两标签页共用）
+- [ ] 打开弹窗后用基准 run（无基准则明细最多 run）的配置初始化
+- [ ] payload 在 model / prompt 分支携带 judgeFieldVisibility
+
+## Phase 3: 自检（pending）
+- [ ] dev 日志 / RUM 无新增错误
+- [ ] pnpm run build 通过

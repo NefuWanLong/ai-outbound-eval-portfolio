@@ -10,32 +10,6 @@ export type DuplicateStrategy = 'overwrite' | 'skip' | 'version';
 export type Severity = '高' | '中' | '低';
 export type ReviewStatus = 'approved' | 'pending' | 'rejected' | string;
 
-/** 方案三：运行时动态注入历史失败样本，不改写 Prompt 正文。默认关闭以兼容历史运行。 */
-export interface FailureSampleInjectionConfig {
-  enabled: boolean;
-  maxSamples: number;
-  maxChars: number;
-  signals: Array<'false_positive' | 'false_negative' | 'true_positive'>;
-}
-
-export const DEFAULT_FAILURE_SAMPLE_INJECTION: FailureSampleInjectionConfig = {
-  enabled: false,
-  maxSamples: 3,
-  maxChars: 6000,
-  signals: ['false_positive', 'false_negative'],
-};
-
-export interface FailureSample {
-  id: string;
-  signal: 'false_positive' | 'false_negative' | 'true_positive';
-  problemTypes?: string[];
-  input?: string | null;
-  output?: string | null;
-  reason?: string | null;
-  sourceRunId?: string | null;
-  sourceItemId?: string | null;
-}
-
 // YAML 数据集：对话消息
 export interface DialogueMessage {
   role: 'assistant' | 'user' | 'system';
