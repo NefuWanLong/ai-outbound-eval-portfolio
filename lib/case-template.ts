@@ -19,7 +19,7 @@ export function renderCaseTemplate(template: string, raw: string) {
   const missing = new Set<string>();
   let embedded = false;
   let budget = 500000;
-  const system = template.replace(/\{\{\s*([\w.\-\u3400-\u9fff]+)\s*\}\}/g, (token, key) => {
+  const system = template.replace(/(?<!\{)\{\s*([\w.\-\u3400-\u9fff]+)\s*\}(?!\})/g, (token, key) => {
     const value = values.get(key);
     if (!value) { missing.add(key); return token; }
     budget -= value.length;
