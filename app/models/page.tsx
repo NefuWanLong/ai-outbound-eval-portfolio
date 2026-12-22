@@ -776,6 +776,7 @@ export default function ModelsConfigPage() {
                       {(() => {
                         const callTest = callTests[`${item.endpointId}:${item.id}`];
                         return (
+                          <>
                           <button
                             onClick={() => testModelCall(item)}
                             disabled={callTest?.loading}
@@ -783,8 +784,12 @@ export default function ModelsConfigPage() {
                             title="实际调用该模型发送最小测试请求"
                           >
                             {callTest?.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
-                            {callTest?.loading ? '测试中' : '测试调用'}
+                            {callTest?.loading ? '测试中' : callTest?.ok ? `成功 · ${callTest.latencyMs}ms` : '测试调用'}
                           </button>
+                          {callTest && !callTest.loading && !callTest.ok && callTest.error && (
+                            <span className="max-w-40 truncate text-xs text-rose-600" title={callTest.error}>{callTest.error}</span>
+                          )}
+                          </>
                         );
                       })()}
                       <button

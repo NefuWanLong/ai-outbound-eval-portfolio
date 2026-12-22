@@ -11,10 +11,7 @@ export async function POST(request: Request) {
     const model = String(body.model || '').trim();
     if (!model) return NextResponse.json({ error: 'model is required' }, { status: 400 });
 
-    const route = await resolveEndpointForModel(model);
-    if (body.endpointId && String(body.endpointId) !== route.endpoint.id) {
-      return NextResponse.json({ error: '模型归属接入点已变化，请刷新列表后重试' }, { status: 409 });
-    }
+    await resolveEndpointForModel(model);
 
     const result = await runChat({
       model,
