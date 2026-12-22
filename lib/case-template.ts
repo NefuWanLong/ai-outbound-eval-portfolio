@@ -27,6 +27,16 @@ function parameters(source: string) {
     const key = pair[1].replace(/[*`【】{}"']/g, '').trim();
     values.set(key, pair[2].replace(/^\*\*\s+/, '').trim());
   }
+  // Case user_prompt 常是“字段为值”的背景说明，而不是键值表。
+  // 例如“孩子称呼为沐杉”“最终价格为9元”；兼容中文字段名和末尾标点。
+  const aliases: Record<string, string> = { 原价格: '原价', 两本实物书名目: '两本实物书' };
+  const byValue = /(?:^|[\n；;，,。])\s*[-*•]?\s*([^：:，,。；;\n]{2,30}?)\s*为\s*([^\n；;，,。]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = byValue.exec(text))) {
+    const key = aliases[match[1].trim()] ?? match[1].trim();
+    const value = match[2].trim();
+    if (key && value) values.set(key, value);
+  }
   return values;
 }
 
