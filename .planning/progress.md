@@ -11,6 +11,11 @@ Validation: pnpm build passed (including TypeScript); test-generation-snapshots 
 
 Health: localhost:8000 home 200, unauthenticated /api/runs 401. Inspected .next/dev/logs/next-development.log: existing middleware deprecation and pg SSL warning; no snapshot runtime/client error recorded. Dedicated dev-server.log and rum-events.log not present. Browser automation unavailable in exposed tools; interactive expand/click verification not claimed. No git commits or deployment.
 
+## 2026-12-22 模型页统计修复
+- `app/models/page.tsx`：测试结果绑定当前地址/Key 配置指纹；编辑或重测先清除旧值；未保存配置的测试只显示临时结果，不写入当前模型列表统计；保存配置测试成功后强制刷新 `/api/models?includeHidden=1&refresh=1`。
+- 已保留服务端既有自动发现/手动/去重及主动移除语义，未改数据库 schema、权限或生产数据。
+- `pnpm run build` 通过；`rum-events.log` 不存在属正常；未使用浏览器工具，未声称页面交互验证。
+
 
 ## 2026-12-04 会话
 

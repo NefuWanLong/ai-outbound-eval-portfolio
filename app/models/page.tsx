@@ -20,6 +20,7 @@ import {
 import { AppSidebar } from '@/components/AppSidebar';
 import { Select } from '@/components/Select';
 import { useCurrentUser } from '@/lib/use-current-user';
+import { normalizeBaseUrl } from '@/lib/model-endpoints';
 
 type RateLimitTier = 'global' | 'dedicated';
 
@@ -133,8 +134,19 @@ export default function ModelsConfigPage() {
   /** 正在执行的按钮标识：只让对应按钮转圈，其余按钮置灰 */
   const [savingKey, setSavingKey] = useState('');
   const [testingKey, setTestingKey] = useState('');
-  // 最近一次接口测试返回的模型数量。测试可以使用未保存的地址 / Key，不能混同于当前列表数量。
-  const [testCounts, setTestCounts] = useState<Record<string, number>>({});
+  // 测试结果绑定到地址/Key 编辑指纹；Key 只参与指纹，不会展示或发送到客户端状态。
+  const [testCounts, setTestCounts] = useState<Record<string, { count: number; revision: number; url: string }>>({});
+  const editRevisionRef = useRef<Record<string, number>>({});
+
+  function endpointRevision(id: string): number {
+    return editRevisionRef.current[id] || 0;
+  }
+
+  function endpointUrl(id: string): string {
+    const edit = endpointEdits[id];
+    const saved = settingsRef.current?.apiEndpoints.find((ep) => ep.id === id);
+    return normalizeBaseUrl(edit?.baseUrl.trim() || saved?.baseUrl || '');
+  }
   // 仅记录自动发现模型在成功刷新后消失的情况；手动模型不参与失效判断。
   const [expiredModels, setExpiredModels] = useState<Set<string>>(new Set());
   const settingsRef = useRef<Settings | null>(null);
@@ -277,6 +289,8 @@ export default function ModelsConfigPage() {
   }
 
   function updateEndpointEdit(id: string, patch: Partial<EndpointEdit>) {
+    editRevisionRef.current[id] = endpointRevision(id) + 1;
+    setTestCounts((prev) => { const next = { ...prev }; delete next[id]; return next; });
     setEndpointEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
   }
 
@@ -347,6 +361,15 @@ export default function ModelsConfigPage() {
     const body: Record<string, unknown> = { endpointId: id };
     if (edit?.baseUrl.trim()) body.baseUrl = edit.baseUrl.trim();
     if (edit?.apiKey.trim()) body.apiKey = edit.apiKey.trim();
+    const saved = settings?.apiEndpoints.find((ep) => ep.id === id);
+    const hasUnsavedConnection = Boolean(edit && (edit.baseUrl.trim() !== saved?.baseUrl || edit.apiKey.trim()));
+    const revision = endpointRevision(id);
+    const url = endpointUrl(id);
+    setTestCounts((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     setTestingKey(id);
     flash(`正在测试接入点「${edit?.name || id}」的连接…`);
     try {
@@ -357,10 +380,15 @@ export default function ModelsConfigPage() {
       });
       const data = await res.json();
       if (data.ok) {
-        if (typeof data.count === 'number') {
-          setTestCounts((prev) => ({ ...prev, [id]: data.count }));
+        if (typeof data.count === 'number' && !hasUnsavedConnection && endpointRevision(id) === revision && endpointUrl(id) === url) {
+          setTestCounts((prev) => ({ ...prev, [id]: { count: data.count, revision, url } }));
+          await loadModels(true);
         }
-        flash(data.warning ? `连接成功：${data.warning}` : `连接成功：接口可达，当前可列出 ${data.count} 个模型`);
+        flash(
+          data.warning
+            ? `连接成功：${data.warning}${hasUnsavedConnection ? '；这是未保存配置的临时结果，未计入当前模型列表' : ''}`
+            : `连接成功：接口可达，当前可列出 ${data.count} 个模型${hasUnsavedConnection ? '（未保存配置的临时结果，未计入当前模型列表）' : ''}`
+        );
       } else {
         flash(data.error || '连接失败', true);
       }
@@ -549,6 +577,9 @@ export default function ModelsConfigPage() {
   const categoryOf = (id: string): ModelCategory => settings?.modelCategories?.[id] || 'both';
   const endpointName = (id: string): string => endpoints.find((ep) => ep.id === id)?.name ?? id;
   const errorByEndpoint = new Map(endpointErrors.map((item) => [item.endpointId, item.error]));
+  const duplicateEndpointIds = new Set(
+    endpoints.map((ep) => normalizeBaseUrl(ep.baseUrl)).filter((url, index, all) => all.indexOf(url) !== index)
+  );
   const canEdit = isAdmin && !saving;
 
   // 各接入点自动发现的模型数（某接入点拉取失败时显示错误，而不是误导性的 0）
@@ -913,6 +944,9 @@ export default function ModelsConfigPage() {
                               className={`${inlineInputCls} min-w-[280px] font-mono`}
                             />
                             <span className="mt-1 block text-[11px] text-slate-400">
+                              {duplicateEndpointIds.has(normalizeBaseUrl(ep.baseUrl)) && (
+                                <span className="mb-1 block font-semibold text-amber-600">重复 API 地址：模型发现可能重复，请保留一个接入点</span>
+                              )}
                               {fetchError ? (
                                 <span className="inline-flex items-center gap-1 font-semibold text-rose-600">
                                   <AlertTriangle className="h-3 w-3" />
@@ -974,12 +1008,12 @@ export default function ModelsConfigPage() {
                             ) : (
                               <span
                                 className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
-                                title={`当前列表 ${connectedCount(ep.id)} 个 · 自动发现 ${discoveredCount(ep.id)} 个 · 手动 ${ep.models.length} 个${testCounts[ep.id] !== undefined ? ` · 最近测试可列出 ${testCounts[ep.id]} 个` : ''}`}
+                                title={`当前列表 ${connectedCount(ep.id)} 个 · 自动发现 ${discoveredCount(ep.id)} 个 · 手动 ${ep.models.length} 个${testCounts[ep.id] && testCounts[ep.id].revision === endpointRevision(ep.id) && testCounts[ep.id].url === endpointUrl(ep.id) ? ` · 最近测试可列出 ${testCounts[ep.id].count} 个` : ''}`}
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                当前列表 {connectedCount(ep.id)} 个模型
-                                {testCounts[ep.id] !== undefined && (
-                                  <span className="ml-1 font-medium">（最近测试 {testCounts[ep.id]} 个）</span>
+                                当前列表 {connectedCount(ep.id)} 个模型 · 自动发现 {discoveredCount(ep.id)} 个 · 手动 {ep.models.length} 个
+                                {testCounts[ep.id] && testCounts[ep.id].revision === endpointRevision(ep.id) && testCounts[ep.id].url === endpointUrl(ep.id) && (
+                                  <span className="ml-1 font-medium">（最近测试 {testCounts[ep.id].count} 个）</span>
                                 )}
                               </span>
                             )}
