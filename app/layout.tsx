@@ -7,7 +7,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'AI 外呼模型评测平台',
-  description: 'AI 外呼模型评测平台：Prompt 调试、Dataset 管理与回归评测',
+  description: 'AI 外呼模型评测平台：Prompt 调试、评测数据管理与回归评测',
 };
 
 export default function RootLayout({

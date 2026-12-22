@@ -512,7 +512,7 @@ export default function DatasetsPage() {
         <header className="border-b border-slate-200 bg-white px-5 py-4 md:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">Dataset 管理</h1>
+              <h1 className="text-2xl font-bold tracking-tight">评测数据</h1>
               <p className="mt-1 text-sm text-slate-500">对话标注数据集：支持 YAML 导入，包含多轮对话、目标轮次和问题标注。</p>
             </div>
             <div className="flex flex-wrap gap-2">

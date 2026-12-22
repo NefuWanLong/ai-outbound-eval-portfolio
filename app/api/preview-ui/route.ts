@@ -67,7 +67,7 @@ const html = String.raw`<!doctype html>
   <div class="app">
     <aside class="side">
       <div class="brand"><div class="logo">AI</div><div><strong>AI 外呼模型评测平台</strong><span>Model Evaluation</span></div></div>
-      <nav class="nav"><a class="active" href="#">评测工作台 <span>●</span></a><a href="#">Prompt 管理</a><a href="#">Dataset 管理</a><a href="#">对比报告</a></nav>
+      <nav class="nav"><a class="active" href="#">评测工作台 <span>●</span></a><a href="#">Prompt 管理</a><a href="#">评测数据</a><a href="#">对比报告</a></nav>
       <div class="status"><h3>能力状态</h3><div><span>登录认证</span><b class="ok">已接入</b></div><div><span>权限控制</span><b class="ok">已接入</b></div><div><span>Model API</span><b class="ok">已接入</b></div></div>
     </aside>
     <main class="main">

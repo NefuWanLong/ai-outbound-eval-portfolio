@@ -1816,7 +1816,7 @@ export default function WorkbenchPage() {
                         <span className="text-[11px] font-semibold text-slate-400">选好后右侧 Case List 会列出这批数据</span>
                       )}
                       <Link href="/datasets" prefetch className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 transition hover:bg-slate-50">
-                        Dataset 管理
+                        评测数据
                       </Link>
                     </div>
                   </ConfigSection>
@@ -2336,7 +2336,7 @@ export default function WorkbenchPage() {
                         ? '先在左侧运行配置的「Dataset」里选一个数据集，这里会列出它的 case。'
                         : problemTypeFilter || severityFilter || search
                           ? '当前筛选条件下没有 case，试试清空筛选。'
-                          : '该数据集暂无 case，请到 Dataset 管理页导入 YAML 数据。'}
+                          : '该数据集暂无 case，请到评测数据页导入 YAML 数据。'}
                     </div>
                   )}
                 </div>

@@ -17,7 +17,7 @@ const navItems = [
 const workbenchSubItems = [
   { href: '/workbench/tasks', label: '评测任务' },
   { href: '/workbench/results', label: '结果汇总' },
-  { href: '/workbench/datasets', label: 'Dataset 管理' },
+  { href: '/workbench/datasets', label: '评测数据' },
 ];
 
 // 「评测集标注」：指向外部标注平台
