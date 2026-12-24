@@ -3,11 +3,14 @@ import { queryOne } from '@/lib/db';
 import { createPromptVersion, fetchPromptUnitsWithVersions, mapPromptUnit, syncPromptDraft } from '@/lib/prompt-store';
 import { normalizeTags } from '@/lib/case-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
+import { isLocalMockMode, mockPrompts } from '@/lib/mock-data';
 
 // Prompt 单元列表（每个 Prompt 内置多个版本）
 export async function GET(request: Request) {
   const denied = await guardMember(request);
   if (denied) return denied;
+
+  if (isLocalMockMode()) return NextResponse.json({ prompts: mockPrompts });
 
   const prompts = await fetchPromptUnitsWithVersions();
   return NextResponse.json({ prompts });

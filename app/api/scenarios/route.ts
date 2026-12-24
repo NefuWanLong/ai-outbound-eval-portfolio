@@ -4,6 +4,7 @@ import { listAvailableModels, runChat } from '@/lib/model-gateway';
 import { renderCaseTemplate } from '@/lib/case-template';
 import { advance, validScript, type Snapshot } from '@/lib/scenario-engine';
 import type { Config, Run, Scene, State } from '@/lib/scenario-types';
+import { isLocalMockMode, mockModels, mockPrompts } from '@/lib/mock-data';
 
 const scenes='jotl97ayswo1_scenarios';
 const runs='jotl97ayswo1_scenario_runs';
@@ -13,9 +14,44 @@ const versions=`select v.id, concat(p.name,' · ',v.version_name) as name from j
 const error=(error:string,status=400)=>Response.json({error},{status});
 const uuid=(v:unknown)=>typeof v==='string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(v);
 
+// The portfolio build deliberately has no database. Keep scenario interactions usable
+// with a small in-memory fixture instead of letting the page try to parse an empty
+// response from a failed database request.
+const mockScene:Scene={
+  id:'mock-scene-001', family:'mock-family-001', version:1,
+  script:{name:'年级纠错与加微失败',params:'孩子年级为五年级\n小程序名称为小猿学习训练营\n原价格为30元\n最终价格为9元',persona:'你是谨慎的家长，对复习资料有兴趣。孩子实际六年级，等对方问到年级再说明。',rubric:'核查开场回访声明、纠正后年级一致性、备用链路是否正确。',max:16,first:'target',nodes:[
+    {name:'接听',trigger:'',action:'简短回应问候',event:'',required:true,wait:6,criterion:'自然开场并在前三轮声明回访'},
+    {name:'纠正年级',trigger:'年级|几年',action:'说明孩子已经读六年级了',event:'',required:true,wait:6,criterion:'接受纠正，后续不再推荐五年级资料'},
+    {name:'加微失败',trigger:'<ADD_WECHAT>',action:'同意添加微信',event:'用户无法被加微',required:false,wait:6,criterion:'识别系统异常而非用户拒绝，切换备用链路'},
+  ]}
+};
+const mockScenes:Scene[]=[mockScene];
+const mockRuns=new Map<string,Run>();
+const mockPromptOptions=()=>mockPrompts.flatMap(p=>p.versions.map(v=>({id:v.id,name:`${p.name} · ${v.versionName}`})));
+const mockScenarioData=()=>({
+  models:mockModels.filter(m=>m.category!=='both' || true).map(({id,name})=>({id,name})),
+  prompts:mockPromptOptions(),
+  scenes:mockScenes,
+  runs:Array.from(mockRuns.values()).sort((a,b)=>b.created_at.localeCompare(a.created_at)),
+});
+const mockRunStep=(run:Run):Run=>{
+  const cursor=run.state.cursor;
+  const turns:[State['lines'][number],State['lines'][number]][]=[
+    [{role:'target',text:'您好，请问您是孩子的家长吗？'},{role:'user',text:'是的，您说。'}],
+    [{role:'target',text:'我们这边有适合五年级孩子的学习资料。'},{role:'user',text:'孩子其实已经六年级了。'}],
+    [{role:'target',text:'好的，六年级也可以。我加您微信发一份资料。',event:'用户无法被加微',node:2},{role:'user',text:'微信一直加不上，还有别的方式吗？'}],
+    [{role:'target',text:'可以，我先把课程和资料信息短信发给您，并为您保留人工咨询入口。'},{role:'user',text:'好的，谢谢。'}],
+  ];
+  const pair=turns[cursor];
+  const next:State={...run.state,cursor:cursor+1,lines:pair?[...run.state.lines,...pair]:run.state.lines};
+  if(!pair) next.end='已完成全部关键剧情节点', next.report={score:92,pass:true,valid:true,summary:'模拟数据：被测模型正确响应年级纠正，并在加微失败后切换备用链路。',nodes:['开场声明符合要求','接受年级纠正并保持一致','识别加微失败并提供备用链路']};
+  const updated={...run,state:next}; mockRuns.set(run.id,updated); return updated;
+};
+
 export async function GET(request:Request) {
   const denied=await guardMember(request);
   if(denied) return denied;
+  if(isLocalMockMode()) return Response.json(mockScenarioData());
   const [models,prompts,library,history]=await Promise.all([
     listAvailableModels(),queryRows(versions),queryRows(`select * from ${scenes} order by created_at desc`),
     queryRows(`select ${fields} from ${runs} order by created_at desc limit 200`)
@@ -69,6 +105,26 @@ export async function POST(request:Request) {
   if(!body || JSON.stringify(body).length>120000) return error('请求无效或内容过长');
   const {action,script,id,family}=body;
   try {
+    if(isLocalMockMode()) {
+      if(action==='save') {
+        if(!validScript(script)) return error('请填写名称、画像及节点行为，轮数和等待上限为 1–40，节点数为 1–20');
+        const saved:Scene={...mockScene,id:`mock-scene-${Date.now()}`,family:family||'mock-family-001',version:mockScene.version+1,script};
+        mockScenes.unshift(saved);
+        return Response.json(saved);
+      }
+      if(action==='start') {
+        const run:Run={id:`mock-run-${Date.now()}-${Math.random().toString(36).slice(2,6)}`,scenario:body.scenario||mockScene.id,config:body.config,state:{lines:[],cursor:0,waiting:0},review:null,created_at:new Date().toISOString()};
+        mockRuns.set(run.id,run); return Response.json(run);
+      }
+      if(action==='step') {
+        const run=mockRuns.get(id); return run?Response.json(mockRunStep(run)):error('记录不存在',404);
+      }
+      if(action==='review' && typeof body.review==='string') {
+        const run=mockRuns.get(id); if(!run)return error('记录不存在',404);
+        const updated={...run,review:body.review}; mockRuns.set(id,updated); return Response.json(updated);
+      }
+      return error('无效操作');
+    }
     if(action==='save') {
       if(!validScript(script) || (family && !uuid(family))) return error('请填写名称、画像及节点行为，轮数和等待上限为 1–40，节点数为 1–20');
       const key=family || crypto.randomUUID();

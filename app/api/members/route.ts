@@ -6,6 +6,7 @@ import {
   requireAdmin,
   type MemberRole,
 } from '@/lib/current-user';
+import { isLocalMockMode } from '@/lib/mock-data';
 
 const VALID_ROLES: MemberRole[] = ['admin', 'visitor'];
 
@@ -13,6 +14,7 @@ const VALID_ROLES: MemberRole[] = ['admin', 'visitor'];
 export async function GET(request: Request) {
   try {
     await requireAdmin(request);
+    if (isLocalMockMode()) return NextResponse.json({ members: [{ userId: 'local-dev', displayName: '万龙', role: 'admin', addedBy: 'local-dev' }] });
     const members = await listMembers();
     return NextResponse.json({ members });
   } catch (error) {

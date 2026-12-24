@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { listAvailableModels, listEndpointModelErrors } from '@/lib/model-gateway';
 import { guardMember } from '@/lib/current-user';
+import { isLocalMockMode, mockModels } from '@/lib/mock-data';
 
 // 模型列表：服务端按「API 接入点」逐个拉模型平台 GET /models（自动发现），再与各接入点的手动模型清单取并集。
 // Key 只在服务端使用，不下发到浏览器。
@@ -9,6 +10,8 @@ import { guardMember } from '@/lib/current-user';
 export async function GET(request: Request) {
   const denied = await guardMember(request);
   if (denied) return denied;
+
+  if (isLocalMockMode()) return NextResponse.json({ models: mockModels, count: mockModels.length, endpointErrors: [] });
 
   const { searchParams } = new URL(request.url);
   const force = searchParams.get('refresh') === '1';

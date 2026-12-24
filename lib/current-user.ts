@@ -12,6 +12,23 @@ import { query, queryOne, queryRows } from './db';
 
 const USER_INFO_URL = 'https://www.zhenguanyu.com/api/home/v2/user/info';
 
+// 本地开发专用虚拟身份。由 .env.local 显式开启，不影响线上 Rush。
+const LOCAL_DEV_MEMBER: Member = {
+  userId: 'local-dev',
+  displayName: '万龙',
+  role: 'admin',
+  addedBy: 'local-dev',
+};
+const LOCAL_DEV_USER: CurrentUser = {
+  userId: 'local-dev',
+  loginName: 'local-dev',
+  realName: '万龙',
+  displayName: '万龙',
+};
+function isLocalAuthBypass() {
+  return process.env.LOCAL_AUTH_BYPASS === '1';
+}
+
 export type MemberRole = 'admin' | 'visitor';
 
 export interface Member {
@@ -113,6 +130,7 @@ function pruneUserCache(now: number) {
  * 带 60s 短时缓存：同一 cookie 在窗口内复用上次解析结果，避免每个请求都打外部接口。
  */
 export async function getCurrentUser(request: Request): Promise<CurrentUser | null> {
+  if (isLocalAuthBypass()) return LOCAL_DEV_USER;
   const cookies = request.headers.get('cookie') || '';
   if (!cookies) return null;
 
@@ -190,6 +208,7 @@ async function countMembers(): Promise<number> {
  * 5. 已登录但登录名不在成员表 → 返回 null（上层 403，需管理员开通）。
  */
 export async function getCurrentMember(request: Request): Promise<Member | null> {
+  if (isLocalAuthBypass()) return LOCAL_DEV_MEMBER;
   const user = await getCurrentUser(request);
   if (!user) return null;
 

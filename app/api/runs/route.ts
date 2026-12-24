@@ -4,10 +4,15 @@ import { executeEvaluationRun, summarizeRunItems, toRunRecord, validateGenerator
 import { getCurrentMember, guardAdmin, guardMember } from '@/lib/current-user';
 import { isReasoningEffort } from '@/lib/model-gateway';
 import { normalizeGeneratorFieldVisibility, normalizeJudgeFieldVisibility, normalizeJudgeInputMaxChars, normalizeUseGenerator } from '@/lib/prompt-eval-types';
+import { isLocalMockMode, mockCases, mockDatasets, mockModels, mockPrompts } from '@/lib/mock-data';
 
 export async function GET(request: Request) {
   const denied = await guardMember(request);
   if (denied) return denied;
+
+  if (isLocalMockMode()) {
+    return NextResponse.json({ runs: [{ id: 'mock-run-0274-a', datasetId: mockDatasets[0].id, datasetName: mockDatasets[0].name, promptId: mockPrompts[0].id, promptName: mockPrompts[0].name, versionName: 'v18', model: mockModels[1].id, status: 'completed', actualRunCases: mockCases().length, matchedCases: 287, mismatchedCases: 23, undecidedCases: 3, parseFailedCases: 1, apiFailedCases: 1, skippedCases: 0, accuracy: 0.912, batchKey: 'mock-batch-0274', batchRunCount: 2, batchPromptCount: 2, batchModelCount: 1 }] });
+  }
 
   const { searchParams } = new URL(request.url);
   const datasetId = searchParams.get('datasetId');

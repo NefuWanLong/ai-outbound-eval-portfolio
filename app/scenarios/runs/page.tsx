@@ -11,7 +11,10 @@ const btn='rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-se
 const primary='rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-40';
 async function api<T,>(body?:object):Promise<T>{
   const res=await fetch('/api/scenarios',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-  const data=await res.json(); if(!res.ok) throw Error(data.error||'请求失败'); return data;
+  const raw=await res.text();
+  let data: any;
+  try { data=raw?JSON.parse(raw):{} } catch { throw Error(`服务返回了无效响应（HTTP ${res.status}）`) }
+  if(!res.ok) throw Error(data.error||'请求失败'); return data;
 }
 const empty={model:'',prompt:''};
 export default function ScenarioRuns(){

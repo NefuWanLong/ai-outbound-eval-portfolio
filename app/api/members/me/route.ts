@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentMember, getCurrentUser } from '@/lib/current-user';
+import { isLocalMockMode } from '@/lib/mock-data';
 
 // 返回当前登录用户的身份 + 角色，供前端渲染权限
 //
@@ -9,6 +10,7 @@ import { getCurrentMember, getCurrentUser } from '@/lib/current-user';
 // - authenticated=true,  member={...}      → 已登录且为平台成员（admin / visitor）
 export async function GET(request: Request) {
   try {
+    if (isLocalMockMode()) return NextResponse.json({ authenticated: true, member: { userId: 'local-dev', displayName: '万龙', role: 'admin' } });
     const member = await getCurrentMember(request);
     if (!member) {
       // 区分「未登录」与「已登录但非成员」：前者应被网关拦截，后者需管理员开通权限。

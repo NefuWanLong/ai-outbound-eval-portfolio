@@ -8,6 +8,7 @@ import { Select } from '@/components/Select';
 import { RunItemDetailView, SkippedBadge, VerdictBadge, InFlightBadge, isItemInFlight, itemVerdictCode, type RunItemDetailData, type RunSummary } from '@/components/RunItemDetail';
 import { VERDICT_CODES, VERDICT_META } from '@/lib/verdict';
 import AppendModal from '@/components/AppendModal';
+import { isLocalMockMode, mockCases, mockModels, mockPrompts, mockRuns } from '@/lib/mock-data';
 
 const SEVERITY_OPTIONS = [
   { value: '', label: '全部严重度' },
@@ -257,6 +258,78 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
     if (!silent) setLoading(true);
     setMessage('');
     try {
+      if (isLocalMockMode() && id.startsWith('mock-run-')) {
+        const source = mockRuns.find((item) => item.id === id) || mockRuns[0];
+        const sourceCases = mockCases(source.dataset_id);
+        const localRun = {
+          id: source.id,
+          name: source.name,
+          matrixBatchId: source.batch_key,
+          datasetId: source.dataset_id,
+          datasetName: source.dataset_name,
+          promptId: source.prompt_id,
+          promptName: source.prompt_name,
+          versionName: source.version_name,
+          model: source.model,
+          status: source.status,
+          totalCases: source.actual_run_cases,
+          testableCases: source.actual_run_cases,
+          actualRunCases: source.actual_run_cases,
+          matchedCases: source.matched_cases,
+          mismatchedCases: source.mismatched_cases,
+          undecidedCases: 3,
+          unscorableCases: 0,
+          judgeUnscorableCases: 0,
+          noEvalTargetCases: 0,
+          runFailedCases: source.parse_failed_cases + source.api_failed_cases,
+          generatorApiFailedCases: 1,
+          judgeApiFailedCases: 0,
+          judgeEmptyOutputCases: 0,
+          parseFailedCases: source.parse_failed_cases,
+          apiFailedCases: source.api_failed_cases,
+          skippedCases: 0,
+          skippedItems: 0,
+          skippedSummary: {},
+          accuracy: source.matched_cases / (source.matched_cases + source.mismatched_cases),
+          manualMatchedCases: source.matched_cases,
+          manualMismatchedCases: source.mismatched_cases,
+          manualAccuracy: source.matched_cases / (source.matched_cases + source.mismatched_cases),
+          startedAt: source.started_at,
+          finishedAt: source.finished_at,
+          creatorName: source.creator_display_name,
+          unparticipatedCases: [],
+          unparticipatedCount: 0,
+        } as unknown as Run;
+        const localItems = sourceCases.map((item, index) => ({
+          id: `mock-item-${source.id}-${index + 1}`,
+          caseId: item.sampleId,
+          sampleId: item.sampleId,
+          messages: item.messages,
+          targetTurn: item.targetTurn,
+          problemTypes: item.problemTypes,
+          severity: item.severity,
+          labelComment: item.labelComment,
+          expectedBehavior: item.expectedBehavior,
+          status: index > 15 ? 'failed' : 'completed',
+          matched: index % 11 !== 0,
+          judgeVerdict: index % 11 === 0 ? '0' : '1',
+          judgeVerdictCode: index % 11 === 0 ? '0' : '1',
+          judgeOutput: index % 11 === 0 ? '0：未通过。AI 未回答用户当前问题。' : '1：通过。',
+          rawModelOutput: index % 11 === 0 ? '用户明确询问联系方式，但回答转向课程介绍。' : '回答符合当前问题。',
+          generatorOutput: item.targetTurn.original_text,
+          originalText: item.targetTurn.original_text,
+          errorMessage: index > 15 ? '本地模拟：评测模型返回超时后重试失败' : null,
+          latencyMs: 680 + index * 13,
+          manualVerdictCode: null,
+          manualComment: null,
+          expectedLabel: '1',
+          predictedLabel: index % 11 === 0 ? '0' : '1',
+          retryAttempts: 0,
+        }));
+        setRun(localRun);
+        setItems(localItems as unknown as RunItemDetailData[]);
+        return;
+      }
       const response = await fetch(`/api/runs/${id}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '加载运行详情失败');

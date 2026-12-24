@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryRows } from '@/lib/db';
 import { getCurrentMember, guardMember } from '@/lib/current-user';
 import { summarizeRunItems } from '@/lib/run-utils';
+import { isLocalMockMode, mockRuns } from '@/lib/mock-data';
 
 function accuracy(matched: number, mismatched: number): number | null {
   const denom = matched + mismatched;
@@ -16,6 +17,48 @@ function accuracy(matched: number, mismatched: number): number | null {
 export async function GET(request: Request) {
   const denied = await guardMember(request);
   if (denied) return denied;
+
+  if (isLocalMockMode()) {
+    const batches = new Map<string, any>();
+    for (const run of mockRuns) {
+      const item = {
+        runId: run.id,
+        promptId: run.prompt_id,
+        promptName: run.prompt_name,
+        groupName: null,
+        versionName: run.version_name,
+        model: run.model,
+        status: run.status,
+        createdBy: run.created_by,
+        creatorName: run.creator_display_name,
+        matched: run.matched_cases,
+        mismatched: run.mismatched_cases,
+        undecided: 3,
+        unscorable: 0,
+        judgeUnscorable: 0,
+        noEvalTarget: 0,
+        runFailed: run.parse_failed_cases + run.api_failed_cases,
+        generatorApiFailed: 1,
+        judgeApiFailed: 0,
+        judgeEmptyOutput: 0,
+        parseFailed: run.parse_failed_cases,
+        actualCases: run.actual_run_cases,
+        accuracy: run.matched_cases / (run.matched_cases + run.mismatched_cases),
+        manualMatched: run.matched_cases,
+        manualMismatched: run.mismatched_cases,
+        manualAccuracy: run.matched_cases / (run.matched_cases + run.mismatched_cases),
+        manualAdjustedPassRate: (run.matched_cases + 2) / (run.matched_cases + run.mismatched_cases + 2),
+        manualAdjustedDecisive: run.actual_run_cases,
+        isBaseline: run.is_baseline,
+        startedAt: run.started_at,
+        finishedAt: run.finished_at,
+      };
+      const b = batches.get(run.batch_key) || { batchKey: run.batch_key, name: null, datasetId: run.dataset_id, datasetName: run.dataset_name, startedAt: run.started_at, finishedAt: run.finished_at, promptCount: 0, modelCount: 0, runCount: 0, isPinned: run.batch_key === 'mock-batch-0274', runs: [] };
+      b.runs.push(item); b.runCount = b.runs.length; b.promptCount = new Set(b.runs.map((x: any) => x.promptId)).size; b.modelCount = new Set(b.runs.map((x: any) => x.model)).size;
+      batches.set(run.batch_key, b);
+    }
+    return NextResponse.json({ batches: Array.from(batches.values()) });
+  }
 
   // 当前登录人：置顶（pins）是个人视图偏好，isPinned 只按「当前用户自己」的置顶计算，
   // 不同用户各自的置顶互不冲突、互不影响。

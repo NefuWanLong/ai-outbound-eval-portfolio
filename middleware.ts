@@ -100,6 +100,12 @@ function getFullUrl(request: NextRequest) {
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // 仅限本地开发：通过 .env.local 的显式开关跳过 Rush 登录校验。
+  // 不要将 LOCAL_AUTH_BYPASS=1 带到线上部署。
+  if (process.env.LOCAL_AUTH_BYPASS === '1') {
+    return NextResponse.next();
+  }
+
   // 说明：此前为方便本地/预览调试，曾对 PromptEval 应用页与业务 API 做过 dev 免登放行。
   // 现按需求「必须登录才能访问，本地也得登录」移除该放行，所有环境统一走登录认证与权限校验。
 

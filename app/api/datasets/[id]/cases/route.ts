@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { computeCaseState, normalizeSeverity, hasTargetTurnContent } from '@/lib/case-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
+import { isLocalMockMode, mockCases } from '@/lib/mock-data';
 
 function mapCase(row: Record<string, unknown>, includeDetail = false) {
   return {
@@ -32,6 +33,18 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (denied) return denied;
 
   const { id } = await params;
+  if (isLocalMockMode()) {
+    const { searchParams } = new URL(request.url);
+    const cases = mockCases(id).filter((item) => {
+      const status = searchParams.get('status');
+      const severity = searchParams.get('severity');
+      const problemType = searchParams.get('problemType');
+      const search = searchParams.get('search')?.toLowerCase();
+      return (!status || item.status === status) && (!severity || item.severity === severity) && (!problemType || item.problemTypes.some((type) => type === problemType)) && (!search || `${item.sampleId} ${item.labelComment}`.toLowerCase().includes(search));
+    });
+    const problemTypeCounts = Object.fromEntries(mockCases(id).flatMap((item) => item.problemTypes).map((type) => [type, mockCases(id).filter((item) => item.problemTypes.includes(type)).length]));
+    return NextResponse.json({ cases, problemTypeCounts });
+  }
   const { searchParams } = new URL(request.url);
   const status = searchParams.get('status');
   const severity = searchParams.get('severity');

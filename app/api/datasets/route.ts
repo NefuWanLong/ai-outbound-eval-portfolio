@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { normalizeTags } from '@/lib/case-utils';
 import { guardAdmin, guardMember } from '@/lib/current-user';
+import { isLocalMockMode, mockDatasets } from '@/lib/mock-data';
 
 function mapDataset(row: Record<string, unknown>) {
   return {
@@ -22,6 +23,8 @@ function mapDataset(row: Record<string, unknown>) {
 export async function GET(request: Request) {
   const denied = await guardMember(request);
   if (denied) return denied;
+
+  if (isLocalMockMode()) return NextResponse.json({ datasets: mockDatasets });
 
   try {
     const rows = await queryRows<Record<string, unknown>>(

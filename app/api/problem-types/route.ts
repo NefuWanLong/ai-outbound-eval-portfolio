@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server';
 import { queryOne, queryRows } from '@/lib/db';
 import { guardAdmin, guardMember } from '@/lib/current-user';
+import { isLocalMockMode, mockProblemTypes } from '@/lib/mock-data';
 
 export async function GET(request: Request) {
   const denied = await guardMember(request);
   if (denied) return denied;
+
+  if (isLocalMockMode()) return NextResponse.json({ problemTypes: mockProblemTypes });
 
   const rows = await queryRows<Record<string, unknown>>(
     `select * from jotl97ayswo1_problem_type_dict order by sort_order asc, code asc`
