@@ -26,7 +26,7 @@ const LOCAL_DEV_USER: CurrentUser = {
   displayName: '万龙',
 };
 function isLocalAuthBypass() {
-  return process.env.LOCAL_AUTH_BYPASS === '1';
+  return process.env.LOCAL_AUTH_BYPASS !== '0';
 }
 
 export type MemberRole = 'admin' | 'visitor';

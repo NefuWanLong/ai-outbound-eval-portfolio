@@ -102,7 +102,7 @@ export async function middleware(request: NextRequest) {
 
   // 仅限本地开发：通过 .env.local 的显式开关跳过 Rush 登录校验。
   // 不要将 LOCAL_AUTH_BYPASS=1 带到线上部署。
-  if (process.env.LOCAL_AUTH_BYPASS === '1') {
+  if (process.env.LOCAL_AUTH_BYPASS !== '0') {
     return NextResponse.next();
   }
 

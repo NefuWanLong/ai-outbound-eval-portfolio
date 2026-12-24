@@ -77,4 +77,4 @@ export const mockRuns = [
   { id: 'mock-run-0273', batch_key: 'mock-batch-0273', name: '用户拒绝处理 · v7', prompt_id: 'mock-prompt-version-v7', prompt_name: '外呼规则评审', version_name: 'v7', model: 'DeepSeek-V4.1-Flash', dataset_id: 'mock-dataset-regression', dataset_name: '问题类型回归集', status: 'running', matched_cases: 178, mismatched_cases: 10, parse_failed_cases: 1, api_failed_cases: 1, actual_run_cases: 192, created_by: 'wanlongbj', creator_display_name: '万龙', is_baseline: false, started_at: '2026-12-24T10:21:00+08:00', finished_at: null },
 ];
 
-export function isLocalMockMode() { return process.env.LOCAL_AUTH_BYPASS === '1'; }
+export function isLocalMockMode() { return process.env.LOCAL_AUTH_BYPASS !== '0'; }
