@@ -27,7 +27,7 @@ const scenarioSubItems = [
 ];
 
 // 「评测集标注」：指向外部标注平台
-const annotationUrl = 'https://aiwh.rush.zhenguanyu.com/admin/data';
+const annotationUrl = 'https://nefuwanlong.github.io/ai-outbound-annotation-portfolio/admin/data/';
 
 // 仅管理员可见的导航项
 const adminNavItems = [
